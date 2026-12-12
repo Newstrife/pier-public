@@ -2,26 +2,28 @@ import type { MeResponse, RunDto } from "@pier/shared/protocol";
 
 import type { BoardColumn, BoardColumnId } from "../tasks/board.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
+import { ICON_BUTTON_SM } from "./bits.tsx";
+import { BoardIcon } from "./BoardIcon.tsx";
 import { Card } from "./BoardCard.tsx";
 import { boardColumnClasses, boardColumnLayout } from "./boardColumnClasses.ts";
 
-/** Each column's color, as a dot by its title. */
-export const COLUMN_DOT: Record<BoardColumn["id"], string> = {
-  backlog: "border border-dashed border-ink-400",
-  todo: "border-[1.5px] border-ink-400",
-  requests: "bg-signal-600 dark:bg-signal-300",
-  running: "bg-working",
-  waiting: "bg-sky-600",
-  unattended: "bg-amber-700 dark:bg-amber-300",
-  in_progress: "bg-ink-400",
-  closed: "bg-emerald-500",
+const ICON_TONE: Record<BoardColumnId, string> = {
+  backlog: "text-ink-500 dark:text-ink-300",
+  todo: "text-ink-400 dark:text-ink-300",
+  requests: "text-signal-700 dark:text-signal-300",
+  running: "text-working dark:text-purple-300",
+  waiting: "text-sky-800 dark:text-sky-300",
+  unattended: "text-amber-800 dark:text-amber-300",
+  in_progress: "text-ink-400 dark:text-ink-300",
+  closed: "text-emerald-700 dark:text-emerald-300",
 };
 
-/** A column of the Board. One `pulled` out of the bookmarks is never a narrow rail, so its tab's column shows even empty. */
+/** Each group has a separately scrollable list, even when two groups share a column. */
 export function Column({
   column,
   singleColumn,
-  pulled = false,
+  stacked,
+  onFold,
   me,
   agents,
   runs,
@@ -37,7 +39,8 @@ export function Column({
 }: {
   readonly column: BoardColumn;
   readonly singleColumn: boolean;
-  readonly pulled?: boolean;
+  readonly stacked: boolean;
+  readonly onFold?: (() => void) | undefined;
   readonly me: MeResponse["actor"];
   readonly agents: ReadonlySet<string>;
   readonly runs: readonly RunDto[] | undefined;
@@ -52,23 +55,48 @@ export function Column({
   onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
 }) {
   const titleId = `board-column-${column.id}`;
-  const layout = boardColumnLayout({ id: column.id, singleColumn, empty: column.cards.length === 0 && !pulled, hasNote: note !== undefined });
-  const classes = boardColumnClasses(layout);
+  const layout = boardColumnLayout({ id: column.id, singleColumn, empty: column.cards.length === 0 && !onFold, hasNote: note !== undefined });
+  const classes = boardColumnClasses(layout, column.id, stacked);
+  const requests = column.id === "requests";
   return (
     <section
       id={`${titleId}-list`}
       aria-labelledby={titleId}
-      className={`flex max-h-full shrink-0 snap-start flex-col rounded-xl bg-ink-100/70 dark:bg-ink-950/60 ${classes.section}`}
+      className={`flex max-h-full flex-col ${classes.section}`}
     >
-      <h2 id={titleId} className={`flex items-center gap-2 pt-3 text-[13px] font-semibold text-ink-800 dark:text-ink-200 ${classes.heading}`}>
-        <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${COLUMN_DOT[column.id]}`} />
-        <span className={classes.title}>{column.title}</span>
-        <span className="text-xs font-medium text-ink-500 tabular-nums dark:text-ink-400">{column.cards.length}</span>
-      </h2>
+      <div className={`flex shrink-0 items-center justify-between ${classes.heading}`}>
+        <h2
+          id={titleId}
+          className={`flex items-center gap-1.5 font-semibold ${layout === "rail" ? "flex-col" : ""} ${requests ? ICON_TONE.requests : "text-ink-900 dark:text-ink-50"}`}
+        >
+          <BoardIcon name={column.id} className={`size-4 ${ICON_TONE[column.id]}`} />
+          {column.title}
+          <span className={`text-xs font-medium tabular-nums ${requests ? "" : "text-ink-500 dark:text-ink-300"}`}>{column.cards.length}</span>
+        </h2>
+        {onFold && (
+          <button
+            type="button"
+            title={`Fold ${column.title}`}
+            aria-label={`Fold ${column.title}`}
+            data-board-bookmark={column.id}
+            aria-expanded="true"
+            aria-controls={`${titleId}-list`}
+            className={`${ICON_BUTTON_SM} border border-ink-200 dark:border-ink-700 dark:text-ink-300`}
+            onClick={onFold}
+          >
+            <BoardIcon name="fold" />
+          </button>
+        )}
+      </div>
+      {column.id === "unattended" && (
+        <p className="shrink-0 rounded-t-lg border border-b-0 border-ink-200 bg-ink-100 px-3 py-1.5 text-xs leading-[18px] text-ink-500 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-300">
+          No follow-up scheduled
+        </p>
+      )}
       <ul
         ref={(element) => onRegisterList(column.id, element)}
         onScroll={(event) => onColumnScroll(column.id, event.currentTarget)}
-        className={`min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2 ${classes.list}`}
+        className={`min-h-0 flex-auto divide-y divide-ink-200/75 overflow-y-auto border dark:divide-ink-700/70 ${classes.list}`}
       >
         {column.cards.map((card) => (
           <Card
@@ -87,12 +115,12 @@ export function Column({
           />
         ))}
         {column.cards.length === 0 && (
-          <li className="rounded-lg border border-dashed border-ink-200 py-6 text-center text-xs text-ink-400 dark:border-ink-800">
+          <li className="py-6 text-center text-xs text-ink-500 dark:text-ink-300">
             Nothing here
           </li>
         )}
       </ul>
-      {note !== undefined && <p className="px-3 pb-2.5 text-xs text-ink-400">{note}</p>}
+      {note !== undefined && <p className="shrink-0 px-2 pt-2 text-xs text-ink-500 dark:text-ink-300">{note}</p>}
     </section>
   );
 }

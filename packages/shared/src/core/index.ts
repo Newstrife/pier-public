@@ -15,6 +15,7 @@ import {
   MAX_RECEIPTS_SPAN,
   MAX_TASK_REFS_QUERIED,
   MAX_TASK_SLOTS,
+  MAX_IDLE_STOP_MINUTES,
   MODEL_USAGE_LIMIT,
   MACHINE_DISK_PATH_LIMIT,
   RUNTIME_CATALOG_LIMITS,
@@ -235,9 +236,12 @@ export const runnerPauseBodySchema: z.ZodType<RunnerPauseBody, unknown> = z.stri
 
 export const approvePairingBodySchema: z.ZodType<ApprovePairingBody, unknown> = z.strictObject({ name: nameSchema });
 
+const idleStopMinutes = z.number().int().min(0).max(MAX_IDLE_STOP_MINUTES);
+
 export const updateRunnerBodySchema: z.ZodType<UpdateRunnerBody, unknown> = z
   .strictObject({
     name: nameSchema.optional(),
+    idle_stop_minutes: idleStopMinutes.nullable().optional(),
     task_slots: z
       .number()
       .int("Give a whole number of Task slots.")
@@ -245,7 +249,7 @@ export const updateRunnerBodySchema: z.ZodType<UpdateRunnerBody, unknown> = z
       .max(MAX_TASK_SLOTS, `At most ${MAX_TASK_SLOTS} Task slots per runtime may be set.`)
       .optional(),
   })
-  .refine((body) => body.name !== undefined || body.task_slots !== undefined, { message: "Give a new name, task_slots, or both." });
+  .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Give a name, task_slots or idle_stop_minutes." });
 
 export const createAgentBodySchema: z.ZodType<CreateAgentBody, unknown> = z.strictObject({
   handle: nameSchema,
@@ -618,6 +622,7 @@ const runtimeName = z.string().min(1).max(40);
 export const daemonFrameSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("runner:ready"),
+    default_idle_stop_minutes: z.number().min(0).max(MAX_IDLE_STOP_MINUTES).optional(),
     runner_version: z.string().max(100),
     active_run_ids: z.array(runId).max(1_000),
     received_through: z.record(runId, deliverySeq).optional(),
@@ -830,6 +835,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("run:start"),
+    idle_stop_minutes: idleStopMinutes.optional(),
     run_id: runId,
     agent_handle: z.string().min(1),
     runtime: z.string().min(1),

@@ -100,6 +100,11 @@ function parsedJson(text: string): unknown {
 /** An answer with `body` as its JSON. */
 export const json = (status: number, body: unknown): ProxyAnswer => ({ status, body: JSON.stringify(body) });
 const errorBody = (code: ApiErrorCode, message: string): ApiErrorResponse => ({ error: { code, message } });
+/**
+ * The server began to answer and went away before the answer was whole: what it did is as unknown as when it cannot be
+ * reached, and is said with the same code, so that `pier` tells a write's caller to look before trying again (T-496).
+ */
+const brokenOff = (serverUrl: string): ProxyAnswer => json(502, errorBody("SERVER_UNREACHABLE", `The Pier server at ${serverUrl} broke off its answer.`));
 const FENCED = errorBody("LEASE_FENCED", "This Run is no longer live. Stop working: nothing further from it will be accepted.");
 
 export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy> {
@@ -123,7 +128,12 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
     } catch {
       return json(502, errorBody("SERVER_UNREACHABLE", `The Pier server at ${options.serverUrl} cannot be reached.`));
     }
-    const text = await upstream.text();
+    let text: string;
+    try {
+      text = await upstream.text();
+    } catch {
+      return brokenOff(options.serverUrl);
+    }
     let answer: unknown;
     try {
       answer = JSON.parse(text);
@@ -238,7 +248,12 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
     }
     const isAnswer = sends || !upstream.ok;
     if (isAnswer && upstream.headers.get("content-type")?.startsWith("application/json") === true) {
-      const text = await upstream.text();
+      let text: string;
+      try {
+        text = await upstream.text();
+      } catch {
+        return brokenOff(options.serverUrl);
+      }
       if (upstream.status === 409 && text.includes('"LEASE_FENCED"')) {
         run.fenced = true;
         options.onFenced(run.id);

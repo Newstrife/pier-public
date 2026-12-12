@@ -230,6 +230,29 @@ describe("the Run proxy", () => {
     expect(refused).toEqual([`${RUN_ID} SERVER_UNREACHABLE`]);
   });
 
+  it("says the server cannot be reached when it breaks off its answer to a write, so whoever sent it looks first (T-496)", async () => {
+    // The server has done the write, then goes away before its answer is whole.
+    const server = createServer((request, response) => {
+      request.resume();
+      request.on("end", () => {
+        response.writeHead(201, { "content-type": "application/json", "content-length": "200" });
+        response.write('{"wake":{');
+        setTimeout(() => response.socket?.destroy(), 20);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise((resolve) => server.close(() => resolve())));
+    const { proxy, refused } = await proxyTo(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const runToken = proxy.registerRun(RUN_ID);
+
+    for (const path of ["/api/wakes", "/api/attachments?to=T-4&name=x.txt"]) {
+      const response = await call(proxy, runToken, "POST", path, { in_seconds: 60 });
+      expect(response.status).toBe(502);
+      expect(await response.json()).toMatchObject({ error: { code: "SERVER_UNREACHABLE", message: expect.stringContaining("broke off its answer") } });
+    }
+    expect(refused).toEqual([`${RUN_ID} SERVER_UNREACHABLE`]);
+  });
+
   it("survives a download the server drops halfway, and ends that download", async () => {
     // The server starts a file, then goes away.
     const server = createServer((_request, response) => {

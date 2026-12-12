@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import type { ReadMessagesResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("a card of several questions (T-473)", () => {
@@ -62,10 +62,24 @@ describeWeb("a card of several questions (T-473)", () => {
         '3. Deploy after merging? → "Not yet"',
       ].join("\n");
       await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("in_progress");
-      // The answer shows in the workroom, a line per question.
-      const answered = page.locator("li", { hasText: "answered: 1. Merge PR #312 now?" }).last();
+      // The stored event still has every quote and separator that an agent reads.
+      const history = await api<ReadMessagesResponse>("GET", `/api/conversations/${ref}/messages`);
+      expect(history.messages.at(-1)?.content).toBe(`answered: ${answer}; waiting → in progress`);
+      const answered = page.locator("li[data-conv-seq]").filter({ has: page.locator("dl") }).last();
       await answered.waitFor();
-      expect(await answered.innerText()).toContain(answer.split("\n")[1]);
+      expect(await answered.locator("dt").allTextContents()).toEqual(["Merge PR #312 now?", "Which docs change?", "Deploy after merging?"]);
+      expect(await answered.locator("dd strong").allTextContents()).toEqual(["After screenshots", "pier manual", "README", 'the "API" doc', "Not yet"]);
+      expect(await answered.innerText()).not.toContain("Merge now");
+
+      const request = page.getByRole("button", { name: `@${agent.handle} asked @${owner.handle} 3 questions` });
+      expect(await request.getAttribute("aria-expanded")).toBe("false");
+      const detail = page.getByText("About 20 minutes more", { exact: true });
+      expect(await detail.count()).toBe(0);
+      await request.tap();
+      await detail.waitFor();
+      expect(await request.getAttribute("aria-expanded")).toBe("true");
+      await request.tap();
+      await detail.waitFor({ state: "hidden" });
       expect(await page.locator(`[data-question-card="${ref}"]`).count()).toBe(0);
       expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
     } finally {

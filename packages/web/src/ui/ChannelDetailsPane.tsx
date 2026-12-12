@@ -240,6 +240,7 @@ export function ChannelDetailsPane({
           </div>
           {guide !== null && (
             <a
+              data-pane-link
               href={hashForDoc(guide.doc)}
               className="mt-2 flex min-w-0 items-center gap-2.5 rounded-lg border border-ink-200 bg-white px-3 py-2.5 shadow-2xs transition-colors hover:border-ink-300 hover:bg-ink-50 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700 dark:hover:bg-ink-800/50"
             >
@@ -446,6 +447,7 @@ export function ChannelDetailsPane({
                   return (
                     <li key={doc.id}>
                       <a
+                        data-pane-link
                         href={hashForDoc(doc.ref)}
                         className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-ink-100 dark:hover:bg-ink-800/60"
                       >

@@ -124,7 +124,8 @@ async function setRole(role: "admin" | "member"): Promise<void> {
 
 // One Run, one conversation: the tests are steps and run in order.
 /** The number a message got, from what `pier send` printed. */
-const sentSeq = (output: string): number => Number(/as message (\d+)\./.exec(output)?.[1]);
+/** The number a receipt gives: `Sent to #ch as message 4.`, or in a Task's workroom `Sent as T-3:4.` */
+const sentSeq = (output: string): number => Number(/(?:as message |^Sent as T-\d+:)(\d+)\./m.exec(output)?.[1]);
 
 describe("pier, used by an agent inside a Run", () => {
   it("runs with the Run's own token and neither the runner's nor the owner's", async () => {
@@ -250,10 +251,11 @@ describe("pier, used by an agent inside a Run", () => {
     expect(closed.stdout).toContain("  │ It is in 0004.");
     expect((await asAgent(["task", "claim", build])).code).toBe(0);
 
-    // Its workroom is a conversation like any other, and holds the Task's record.
-    expect((await asAgent(["send", build, "The", "lockfile", "is", "stale."])).stdout.trim()).toMatch(
-      new RegExp(`^Sent to ${build} as message \\d+\\.$`),
-    );
+    // Its workroom is a conversation like any other, and holds the Task's record. The receipt is the reference to
+    // cite, the number taken: the claim before it took one too (T-496).
+    const background = await asAgent(["send", build, "The", "lockfile", "is", "stale."]);
+    expect(background.stdout.trim()).toMatch(new RegExp(`^Sent as ${build}:\\d+\\.$`));
+    expect((await asAgent(["read", `${build}:${sentSeq(background.stdout)}`])).stdout).toContain("│ The lockfile is stale.");
     const blocked = await asAgent(["task", "block", build, "--reason", "Regenerate the lockfile, or pin?"]);
     expect(blocked.stdout).toContain(`  status      waiting for an answer from @${workspace.owner.handle}`);
     expect(blocked.stdout).toContain("  waits for   Regenerate the lockfile, or pin?");

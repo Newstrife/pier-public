@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { taskNumberOf, type InboxEntry, type MessageDto } from "@pier/shared/protocol";
 
@@ -26,7 +26,6 @@ import {
 import {
   hashForAgentDetails,
   hashForChannelDetails,
-  hashForChannelTask,
   hashForDoc,
   hashForTarget,
   hashForTaskView,
@@ -57,10 +56,10 @@ import {
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { toasts } from "./kit.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
-import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyMessageTracePaneSlot, LazyTaskFlowSlot, LazyTaskOverviewSlot, LazyTaskPaneSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
+import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskFlowSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { type LocateMessageRequest, MessageList, type ThreadControls } from "./MessageList.tsx";
-import type { MessageTraceTarget } from "./MessageTracePane.tsx";
+import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useInbox, useLookOnRefresh, useRuns, useSession, useTask } from "./session.ts";
 import { SaveAllowedContext } from "./savedActions.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
@@ -80,13 +79,13 @@ const report = (error: unknown): void => console.error("Updating the conversatio
  */
 export function Conversation({
   target,
-  openTask,
+  asDetail = false,
   openDetails = false,
   focusMessage,
   taskView = "conversation",
 }: {
   readonly target: string;
-  readonly openTask?: string | undefined;
+  readonly asDetail?: boolean;
   readonly openDetails?: boolean | undefined;
   /** What a Task's page shows under its overview (T-250). */
   readonly taskView?: TaskView | undefined;
@@ -94,14 +93,13 @@ export function Conversation({
   readonly focusMessage?: number | undefined;
 }) {
   const thread = threadOf(target);
-  const showsDetails = openTask === undefined && openDetails;
-  const openThread = openTask === undefined && !showsDetails ? thread?.seq : undefined;
+  const openThread = openDetails ? undefined : thread?.seq;
   return (
     <Stream
       target={thread?.channel ?? target}
       openThread={openThread}
-      openTask={openTask}
-      openDetails={showsDetails}
+      asDetail={asDetail}
+      openDetails={openDetails}
       focusMessage={openThread === undefined && thread === undefined ? focusMessage : undefined}
       focusReply={openThread === undefined ? undefined : focusMessage}
       taskView={taskView}
@@ -113,7 +111,7 @@ export function Conversation({
 function Stream({
   target,
   openThread,
-  openTask,
+  asDetail,
   openDetails,
   focusMessage,
   focusReply,
@@ -121,7 +119,7 @@ function Stream({
 }: {
   readonly target: string;
   readonly openThread: number | undefined;
-  readonly openTask: string | undefined;
+  readonly asDetail: boolean;
   readonly openDetails: boolean;
   /** A message of this conversation to bring into view. */
   readonly focusMessage: number | undefined;
@@ -143,17 +141,7 @@ function Stream({
     staleTime: Infinity,
     gcTime: 0,
   });
-  /** The message or event whose wake timeline is open in the right sidebar. */
-  const [debugTarget, setDebugTarget] = useState<MessageTraceTarget | undefined>();
-  const rightSlot = `${openThread ?? ""}:${openTask ?? ""}:${openDetails ? "details" : ""}`;
-  const [prevRightSlot, setPrevRightSlot] = useState(rightSlot);
-  if (rightSlot !== prevRightSlot) {
-    setPrevRightSlot(rightSlot);
-    if ((openThread !== undefined || openTask !== undefined || openDetails) && debugTarget !== undefined) {
-      setDebugTarget(undefined);
-    }
-  }
-
+  const { trace, open, show, close, inspect, maximized, setMaximized } = usePane();
   const isTask = taskNumberOf(target) !== undefined;
   const standaloneTask = useTask(target, isTask).data?.task;
   const openChannels = useChannels().data?.channels;
@@ -200,10 +188,10 @@ function Stream({
       ? timeline.data.conversation.target
       : undefined;
   useEffect(() => {
-    if (standaloneThreadTarget !== undefined) {
+    if (!asDetail && standaloneThreadTarget !== undefined) {
       navigateHash(hashForTarget(standaloneThreadTarget), "replace");
     }
-  }, [standaloneThreadTarget]);
+  }, [standaloneThreadTarget, asDetail]);
 
   const composer = isTask
     ? taskComposer(standaloneTask, me.handle, target.toUpperCase())
@@ -221,35 +209,12 @@ function Stream({
   const notAnAgent = dmTarget !== undefined && actorList !== undefined && direct?.kind !== "agent";
   const activeChannelDetails = dmTarget === undefined && openDetails && !notFoundChannel;
   const activeAgentDetails = dmTarget !== undefined && openDetails && !notAnAgent;
-  const hasRightPane =
-    openThread !== undefined ||
-    openTask !== undefined ||
-    activeChannelDetails ||
-    activeAgentDetails ||
-    debugTarget !== undefined;
-  /** Expands the floating right pane across 90% of the main workspace width. */
-  const [maximized, setMaximized] = useState(false);
-  if (!hasRightPane && maximized) setMaximized(false);
+  const hasRightPane = !asDetail && open && (!openDetails || activeChannelDetails || activeAgentDetails || trace !== undefined);
   const canOpenChannelDetails =
     !notFoundChannel && !isArchived && openChannel !== undefined && (isChannel || target.startsWith("#"));
   const channelAttention = canOpenChannelDetails ? formatChannelAttentionCounts(channelInfo) : null;
   const channelBackHref = readOnly && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
   const supportsThreads = (isChannel && (openChannel !== undefined || isArchived)) || (isDm && conversationId !== undefined);
-
-  const streamBoxRef = useRef<HTMLDivElement>(null);
-  const channelDetailsButtonRef = useRef<HTMLButtonElement>(null);
-  const agentDetailsButtonRef = useRef<HTMLButtonElement>(null);
-  const threadOpenerRef = useRef<HTMLElement | null>(null);
-  const taskOpenerRef = useRef<HTMLElement | null>(null);
-  const debugOpenerRef = useRef<HTMLElement | null>(null);
-  const pendingFocusRef = useRef<
-    | { readonly kind: "thread"; readonly seq: number }
-    | { readonly kind: "task"; readonly taskRef: string }
-    | { readonly kind: "channel-details" }
-    | { readonly kind: "agent-details" }
-    | { readonly kind: "debug" }
-    | undefined
-  >(undefined);
 
   const threadList = useQuery({
     queryKey: threadsKey(addressTarget),
@@ -285,10 +250,10 @@ function Stream({
         ? summarizeChannelHeaderUnreadThreads(
             threadParent,
             threadInboxBySeq,
-            debugTarget === undefined ? openThread : undefined,
+            trace === undefined ? openThread : undefined,
           )
         : null,
-    [threadParent, threadInboxBySeq, openThread, debugTarget],
+    [threadParent, threadInboxBySeq, openThread, trace],
   );
   const openThreadCounts = useMemo(() => {
     if ((!isChannel && !isDm) || openThread === undefined) return undefined;
@@ -303,7 +268,7 @@ function Stream({
   const locateMessageInChannel = useCallback(
     async (seq: number): Promise<void> => {
       if (maximized) setMaximized(false);
-      const isNarrow = typeof window !== "undefined" && !window.matchMedia("(min-width: 1024px)").matches;
+      const isNarrow = typeof window !== "undefined" && !widePaneLayout();
       if (isNarrow && (threadParent !== undefined || (readOnly && conversationId !== undefined))) {
         navigateHash(channelBackHref, "push");
       }
@@ -327,7 +292,7 @@ function Stream({
         report(error);
       }
     },
-    [api, queries, target, threadParent, readOnly, conversationId, channelBackHref, maximized],
+    [api, queries, target, threadParent, readOnly, conversationId, channelBackHref, maximized, setMaximized],
   );
   useFocusMessage(target, focusMessage, timeline.data !== undefined, (seq) => {
     locateNonceRef.current += 1;
@@ -345,7 +310,7 @@ function Stream({
                   inbox: (seq: number) => threadInboxBySeq.get(seq),
                   working: (seq: number) => threadRunsBySeq.get(seq),
                 }),
-            open: debugTarget === undefined ? openThread : undefined,
+            open: trace === undefined ? openThread : undefined,
             readOnly,
             href: (seq) => {
               const listed = listedThreads.get(seq);
@@ -368,10 +333,6 @@ function Stream({
                 hasReplies: (parentMessage?.thread_replies ?? 0) > 0,
               });
             },
-            onOpen: (opener) => {
-              threadOpenerRef.current = opener;
-              setDebugTarget(undefined);
-            },
           }
         : undefined,
     [
@@ -385,7 +346,7 @@ function Stream({
       threadInboxBySeq,
       threadRunsBySeq,
       openThread,
-      debugTarget,
+      trace,
     ],
   );
   const working = runs.filter((run) => run.status !== "idle" && run.conversation?.id === conversationId);
@@ -440,138 +401,21 @@ function Stream({
     }
   };
 
-  const onDebugStream = useMemo(
-    () =>
-      (message: MessageDto, opener?: HTMLElement | null): void => {
-        debugOpenerRef.current = opener ?? null;
-        setDebugTarget({
-          messageId: message.id,
-          preview: message,
-          conversationHint: { conversationId: message.conversation_id, target: channelLabel },
-        });
-      },
-    [channelLabel],
+  const onDebugStream = useCallback(
+    (message: MessageDto, opener?: HTMLElement | null) => inspect(message, channelLabel, opener),
+    [inspect, channelLabel],
   );
-  const onDebugThread = useMemo(
-    () =>
-      (message: MessageDto, where: string, opener?: HTMLElement | null): void => {
-        debugOpenerRef.current = opener ?? null;
-        setDebugTarget({
-          messageId: message.id,
-          preview: message,
-          conversationHint: { conversationId: message.conversation_id, target: where },
-        });
-      },
-    [],
+  const onOpenChannelTask = useCallback(
+    (ref: string, opener?: HTMLElement | null) => show(hashForTarget(ref), opener, asDetail),
+    [show, asDetail],
   );
-
-  const onOpenChannelTask = useMemo(
-    () =>
-      (isChannel || target.startsWith("#")) && openChannel !== undefined
-        ? (ref: string, opener?: HTMLElement | null): void => {
-            taskOpenerRef.current =
-              opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-            setDebugTarget(undefined);
-            navigateHash(hashForChannelTask(openChannel, ref), "push");
-          }
-        : undefined,
-    [isChannel, target, openChannel],
-  );
-
   const threadSidebar = useMemo<ThreadSidebarHandle | undefined>(
-    () =>
-      threadParent !== undefined
-        ? {
-            channel: threadParent,
-            openThread: (seq: number, opener?: HTMLElement | null): void => {
-              threadOpenerRef.current =
-                opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-              setDebugTarget(undefined);
-              navigateHash(hashForTarget(threadTarget(threadParent, seq)), "push");
-            },
-          }
-        : undefined,
-    [threadParent],
+    () => threadParent === undefined ? undefined : {
+      channel: threadParent,
+      openThread: (seq, opener) => show(hashForTarget(threadTarget(threadParent, seq)), opener, asDetail),
+    },
+    [threadParent, show, asDetail],
   );
-
-  const closeAgentDetails = useCallback(() => {
-    pendingFocusRef.current = { kind: "agent-details" };
-    navigateHash(hashForTarget(dmTarget ?? target), "push");
-  }, [dmTarget, target]);
-
-  const closeThread = useCallback(() => {
-    if (openThread !== undefined) {
-      pendingFocusRef.current = { kind: "thread", seq: openThread };
-    }
-    navigateHash(channelBackHref, "push");
-  }, [openThread, channelBackHref]);
-
-  const closeChannelTask = useCallback(() => {
-    if (openTask !== undefined) {
-      pendingFocusRef.current = { kind: "task", taskRef: openTask.toUpperCase() };
-    }
-    navigateHash(channelBackHref, "push");
-  }, [openTask, channelBackHref]);
-
-  const closeChannelDetails = useCallback(() => {
-    if (openChannel === undefined) return;
-    pendingFocusRef.current = { kind: "channel-details" };
-    navigateHash(hashForTarget(openChannel), "push");
-  }, [openChannel]);
-
-  const closeDebugPane = useCallback(() => {
-    pendingFocusRef.current = { kind: "debug" };
-    setDebugTarget(undefined);
-  }, []);
-
-  useLayoutEffect(() => {
-    const pending = pendingFocusRef.current;
-    if (pending === undefined) return;
-    if (pending.kind === "debug") {
-      if (debugTarget !== undefined) return;
-      pendingFocusRef.current = undefined;
-      if (debugOpenerRef.current?.isConnected === true) {
-        debugOpenerRef.current.focus({ preventScroll: true });
-      }
-      return;
-    }
-    if (pending.kind === "thread") {
-      if (openThread !== undefined) return;
-      pendingFocusRef.current = undefined;
-      const element =
-        threadOpenerRef.current?.isConnected === true
-          ? threadOpenerRef.current
-          : streamBoxRef.current?.querySelector<HTMLElement>(
-              `[data-thread-trigger="${pending.seq}"], [data-seq-anchor="${pending.seq}"]`,
-            );
-      element?.focus({ preventScroll: true });
-      return;
-    }
-    if (pending.kind === "task") {
-      if (openTask !== undefined) return;
-      pendingFocusRef.current = undefined;
-      const escaped = CSS.escape(pending.taskRef);
-      const element =
-        taskOpenerRef.current?.isConnected === true
-          ? taskOpenerRef.current
-          : streamBoxRef.current?.querySelector<HTMLElement>(
-              `[data-origin-task="${escaped}"], [data-pier-ref="${escaped}"]`,
-            );
-      element?.focus({ preventScroll: true });
-      return;
-    }
-    if (pending.kind === "channel-details") {
-      if (activeChannelDetails) return;
-      pendingFocusRef.current = undefined;
-      channelDetailsButtonRef.current?.focus({ preventScroll: true });
-      return;
-    }
-    if (pending.kind === "agent-details") {
-      if (activeAgentDetails) return;
-      pendingFocusRef.current = undefined;
-      agentDetailsButtonRef.current?.focus({ preventScroll: true });
-    }
-  }, [debugTarget, openThread, openTask, activeChannelDetails, activeAgentDetails, timeline.data]);
 
   const channelWelcome = useMemo(() => {
     if (!isChannel || openChannel === undefined) return undefined;
@@ -603,6 +447,7 @@ function Stream({
         </p>
         {guide !== null && (
           <a
+            data-pane-link
             href={hashForDoc(guide.doc)}
             className="mt-2.5 flex min-w-0 items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2 text-[13px] no-underline transition-colors hover:border-ink-300 hover:bg-ink-100/70 dark:border-ink-800 dark:bg-ink-900/70 dark:hover:border-ink-700 dark:hover:bg-ink-800/70"
           >
@@ -618,10 +463,10 @@ function Stream({
   }, [isChannel, openChannel, channelKind, channelInfo?.guide, channelLabel, timeline.data?.messages.length]);
 
   return (
-    <div className="relative flex min-h-0 flex-1 overflow-hidden">
-      <div ref={streamBoxRef} className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
+    <>
+      {!(asDetail && openThread !== undefined) && <div className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-ink-900">
-          <header className={`${HEADER} max-sm:min-h-10 max-sm:flex-nowrap max-sm:py-1 max-sm:gap-x-1.5`}>
+          {!asDetail && <header className={`${HEADER} max-sm:min-h-10 max-sm:flex-nowrap max-sm:py-1 max-sm:gap-x-1.5`}>
             <BackLink />
             {direct === undefined && !isTask && (isChannel || target.startsWith("#")) && (
               <ChannelIcon kind={channelKind} className="size-4 text-ink-600 sm:size-5 dark:text-ink-300" />
@@ -649,6 +494,7 @@ function Stream({
             {agent !== undefined && <AgentTag />}
             {canOpenChannelDetails && channelInfo?.guide != null && (
               <a
+                data-pane-link
                 href={hashForDoc(channelInfo.guide.doc)}
                 title={channelInfo.guide.title}
                 className={`${CHIP} shrink-0 max-sm:hidden ${TONE.neutral} hover:bg-ink-100 dark:hover:bg-ink-800`}
@@ -662,6 +508,7 @@ function Stream({
                 <a
                   href={headerThreadWork.href}
                   data-header-thread-work
+                  data-pane-link="thread"
                   aria-label={mobileThreadWorkLabel}
                   title={mobileThreadWorkLabel}
                   className="inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-ink-100 sm:hidden dark:hover:bg-ink-800"
@@ -693,6 +540,7 @@ function Stream({
                     {channelWorkingText !== undefined && headerThreadWork !== null && " · "}
                     {headerThreadWork !== null && (
                       <a
+                        data-pane-link="thread"
                         href={headerThreadWork.href}
                         title={headerThreadWork.label}
                         className="font-medium text-ink-600 hover:text-ink-900 hover:underline dark:text-ink-300 dark:hover:text-ink-100"
@@ -739,18 +587,11 @@ function Stream({
               )}
               {canOpenChannelDetails && openChannel !== undefined && (
                 <button
-                  ref={channelDetailsButtonRef}
                   type="button"
                   className={`${activeChannelDetails ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0 max-[360px]:px-1.5`}
                   aria-pressed={activeChannelDetails}
                   aria-controls={CHANNEL_DETAILS_ID}
-                  onClick={() => {
-                    setDebugTarget(undefined);
-                    navigateHash(
-                      activeChannelDetails ? hashForTarget(openChannel) : hashForChannelDetails(openChannel),
-                      "push",
-                    );
-                  }}
+                  onClick={(event) => activeChannelDetails ? close() : show(hashForChannelDetails(openChannel), event.currentTarget)}
                 >
                   Details
                 </button>
@@ -774,24 +615,17 @@ function Stream({
               )}
               {agent !== undefined && (
                 <button
-                  ref={agentDetailsButtonRef}
                   type="button"
                   className={`${activeAgentDetails ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0`}
                   aria-pressed={activeAgentDetails}
                   aria-controls={AGENT_DETAILS_ID}
-                  onClick={() => {
-                    setDebugTarget(undefined);
-                    navigateHash(
-                      activeAgentDetails ? hashForTarget(`@${agent.handle}`) : hashForAgentDetails(agent.handle),
-                      "push",
-                    );
-                  }}
+                  onClick={(event) => activeAgentDetails ? close() : show(hashForAgentDetails(agent.handle), event.currentTarget)}
                 >
                   Details
                 </button>
               )}
             </div>
-          </header>
+          </header>}
           {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
           {isTask && taskView === "flow" && <LazyTaskFlowSlot taskRef={target} />}
           {/* Kept while the Flow is shown, hidden: back on the conversation, it is where it was. */}
@@ -800,7 +634,7 @@ function Stream({
               <p className={PAGE_NOTICE}>Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (
               <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
-                <TaskSidebarContext value={onOpenChannelTask}>
+                <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
                   <MessageList
                     timeline={timeline.data}
                     title={target}
@@ -815,7 +649,7 @@ function Stream({
                     locateRequest={locateRequest}
                     // What a message led to is traced only where the owner is one of those who see it.
                     onDebug={between === undefined ? onDebugStream : undefined}
-                    debugMessageId={debugTarget?.messageId}
+                    debugMessageId={trace}
                   />
                   {/* A direct conversation exists from its first message: before that, nobody comes back to it. */}
                   {timeline.data.conversation !== undefined && !readOnly && <Wakes target={addressTarget} />}
@@ -844,7 +678,7 @@ function Stream({
                       draftKey={draftKey}
                       draftLabel={isChannel ? channelLabel : undefined}
                       legacyDraftKey={isChannel && openChannel !== undefined ? openChannel : undefined}
-                      autoFocus={!hasRightPane}
+                      autoFocus={!hasRightPane && !asDetail}
                       onSend={onSend}
                     />
                   )}
@@ -866,10 +700,10 @@ function Stream({
             )}
           </div>
         </div>
-      </div>
+      </div>}
       {openThread !== undefined && (
         <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
-          <TaskSidebarContext value={onOpenChannelTask}>
+          <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
             <Thread
               key={threadTarget(target, openThread)}
               channel={channelLabel}
@@ -887,32 +721,18 @@ function Stream({
               focusReply={focusReply}
               counts={openThreadCounts}
               maximized={maximized}
-              hidden={debugTarget !== undefined}
-              onLocateRoot={() => void locateMessageInChannel(openThread)}
-              onDebug={between === undefined ? onDebugThread : undefined}
-              debugMessageId={debugTarget?.messageId}
+              hidden={trace !== undefined}
+              keepListFocus={asDetail}
+              onLocateRoot={asDetail ? undefined : () => void locateMessageInChannel(openThread)}
+              onDebug={between === undefined ? inspect : undefined}
+              debugMessageId={trace}
               onToggleMaximize={() => setMaximized((now) => !now)}
-              onClose={closeThread}
+              onClose={close}
             />
           </TaskSidebarContext>
         </SaveAllowedContext></ThreadSidebarContext>
       )}
-      {openTask !== undefined && (
-        <LazyTaskPaneSlot
-          key={openTask}
-          taskRef={openTask}
-          backHref={channelBackHref}
-          backLabel={`Back to ${channelLabel}`}
-          maximized={maximized}
-          hidden={debugTarget !== undefined}
-          onOpenTask={onOpenChannelTask}
-          onDebug={onDebugThread}
-          debugMessageId={debugTarget?.messageId}
-          onToggleMaximize={() => setMaximized((now) => !now)}
-          onClose={closeChannelTask}
-        />
-      )}
-      {activeChannelDetails && openChannel !== undefined && onOpenChannelTask !== undefined && (
+      {activeChannelDetails && openChannel !== undefined && (
         <LazyChannelDetailsPaneSlot
           key={openChannel}
           channel={openChannel}
@@ -926,11 +746,11 @@ function Stream({
           threadInboxBySeq={threadInboxBySeq}
           threadRunsBySeq={threadRunsBySeq}
           maximized={maximized}
-          hidden={debugTarget !== undefined}
+          hidden={trace !== undefined}
           onOpenThread={threadSidebar?.openThread}
           onOpenTask={onOpenChannelTask}
           onToggleMaximize={() => setMaximized((now) => !now)}
-          onClose={closeChannelDetails}
+          onClose={close}
         />
       )}
       {activeAgentDetails && (
@@ -939,20 +759,11 @@ function Stream({
           handle={agent?.handle ?? target.slice(1)}
           actor={agent}
           maximized={maximized}
-          hidden={debugTarget !== undefined}
+          hidden={trace !== undefined}
           onToggleMaximize={() => setMaximized((now) => !now)}
-          onClose={closeAgentDetails}
+          onClose={close}
         />
       )}
-      {debugTarget !== undefined && (
-        <LazyMessageTracePaneSlot
-          key={debugTarget.messageId}
-          target={debugTarget}
-          maximized={maximized}
-          onToggleMaximize={() => setMaximized((now) => !now)}
-          onClose={closeDebugPane}
-        />
-      )}
-    </div>
+    </>
   );
 }

@@ -20,7 +20,7 @@ import type { LiftOutcome, PauseOutcome } from "../runs/runnerPause.ts";
 import { noteCaller, noteErrorCode } from "../slowOperations.ts";
 
 /** The orchestrator's part in pausing: it applies a pause between the frames it sends. */
-export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "acceptsWork">;
+export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "acceptsWork" | "defaultIdleStopMinutes">;
 
 export interface RunnerControlOptions {
   readonly db: DbPool;

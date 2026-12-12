@@ -27,6 +27,7 @@ import {
   WORKSPACE_USAGE_DIMENSIONS,
   WORKSPACE_USAGE_PERIODS,
   type ConversationDto,
+  type ReviewPeriod,
   type WorkspaceUsageDimension,
   type WorkspaceUsagePeriod,
 } from "@pier/shared/protocol";
@@ -47,7 +48,12 @@ export const SEARCH_HASH = "#/search";
 export const SAVED_HASH = "#/saved";
 export const COLLAB_HASH = "#/collab";
 export const TODAY_HASH = "#/today";
+export const SETTINGS_HASH = "#/settings";
 export const MANAGE_HASH = "#/manage";
+const MANAGE_SECTIONS = ["computers", "agents", "channels", "repeating-wakes"] as const;
+export type ManageSection = (typeof MANAGE_SECTIONS)[number];
+export const hashForManageSection = (section: ManageSection): string => `${MANAGE_HASH}?section=${section}`;
+export const AGENT_REVIEW_HASH = "#/manage/review";
 export const MANAGE_USAGE_HASH = "#/manage/usage";
 
 /** True when the browser opened `/` without a destination fragment (distinct from explicit `#/`). */
@@ -144,7 +150,9 @@ export type Place =
   /** The messages the reader saved, the newest first (T-410). */
   | { readonly kind: "saved" }
   /** `pairCode`: a computer's code, to approve it. */
-  | { readonly kind: "manage"; readonly pairCode?: string }
+  | { readonly kind: "settings" }
+  | { readonly kind: "manage"; readonly pairCode?: string; readonly section?: ManageSection }
+  | { readonly kind: "agent_review"; readonly period: ReviewPeriod }
   | { readonly kind: "manage_usage"; readonly filters: ManageUsageFilters }
   /**
    * `folder`: one folder and those under it, `null` for Docs with no folder; absent for all. `status`: a tab
@@ -208,6 +216,10 @@ function debugFiltersFromSearch(query: string): DebugFilters {
 export function debugHashFromLocation(pathname: string, search: string): string | undefined {
   if (pathname !== "/debug" && pathname !== "/debug/") return undefined;
   return hashForDebug(debugFiltersFromSearch(search.replace(/^\?/, "")));
+}
+
+export function hashForAgentReview(period: ReviewPeriod): string {
+  return period === "7d" ? AGENT_REVIEW_HASH : `${AGENT_REVIEW_HASH}?period=${period}`;
 }
 
 const VALID_USAGE_BY = [...WORKSPACE_USAGE_DIMENSIONS, "token_kind"] as const;
@@ -355,7 +367,15 @@ export function placeFromHash(hash: string): Place | undefined {
     const day = new URLSearchParams(query).get("day");
     return day !== null && DAY_KEY.test(day) ? { kind: "today", day } : { kind: "today" };
   }
-  if (path === MANAGE_HASH && query === "") return { kind: "manage" };
+  if (path === SETTINGS_HASH && query === "") return { kind: "settings" };
+  if (path === MANAGE_HASH) {
+    const requested = new URLSearchParams(query).get("section");
+    const section = MANAGE_SECTIONS.find((name) => name === requested);
+    return section === undefined ? { kind: "manage" } : { kind: "manage", section };
+  }
+  if (path === AGENT_REVIEW_HASH) {
+    return { kind: "agent_review", period: new URLSearchParams(query).get("period") === "30d" ? "30d" : "7d" };
+  }
   if (path === MANAGE_USAGE_HASH) return { kind: "manage_usage", filters: manageUsageFiltersFromSearch(query) };
   if (query === "") {
     const pairCode = /^#\/pair\/([A-Za-z0-9-]{1,16})$/.exec(path)?.[1];

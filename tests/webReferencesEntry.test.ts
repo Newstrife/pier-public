@@ -98,7 +98,8 @@ describeWeb("References entries in WebKit", () => {
       await desk.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
       const docEntry = `[data-doc-masthead] [data-references-entry="${doc.ref}"]`;
       await desk.locator(docEntry).waitFor();
-      expect(await desk.locator(docEntry).innerText()).toBe("Referenced in 1 place");
+      expect(await desk.locator(docEntry).innerText()).toBe("1");
+      expect(await desk.locator(docEntry).getAttribute("aria-label")).toBe("Referenced in 1 place");
       expect(await inViewport(desk, docEntry)).toBe(true);
       expect(await desk.locator(`[data-referenced-in="${doc.ref}"]`).count()).toBe(1);
       expect(await listedFrom(desk, docEntry)).toEqual([`${channel}:${citing}`]);

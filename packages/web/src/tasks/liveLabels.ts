@@ -40,8 +40,20 @@ export function prLabel(entries: TaskDto["watched_prs"], now: number) {
   const names = new Set(numbers).size === prs.length ? numbers : prs;
   const latest = entries.reduce((a, b) => a.last_event_at > b.last_event_at ? a : b);
   const age = elapsed(latest.last_event_at, now);
+  const name = `PR ${names.join(", ")}`;
+  const detail = age && ` · Last event ${age} ago`;
   return {
-    label: `PR ${names.join(", ")}${age ? ` · Last event ${age} ago` : ""}`,
+    name,
+    detail,
+    label: name + (detail ?? ""),
     title: entries.map(({ pr, last_event_at }) => `${pr} · ${last_event_at}`).join("\n"),
   };
+}
+
+/** Drop a repeated Task prefix from a one-line preview, preserving references to messages or other Tasks. */
+export function wakePreview(ref: string, reason: string | null): string | null {
+  if (!reason?.startsWith(ref)) return reason;
+  const suffix = reason.slice(ref.length);
+  const match = /^(?:[:：](?!\d)|。|\s)\s*(.+)$/u.exec(suffix);
+  return match?.[1] || reason;
 }

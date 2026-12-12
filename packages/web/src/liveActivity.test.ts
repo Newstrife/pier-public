@@ -4,7 +4,7 @@ import type { InboxEntry, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol
 import { filterActivityRows, groupActivityRows } from "./activityFeed.ts";
 import { activityOverview, buildActivityRows } from "./liveActivity.ts";
 import { arrangeBoard } from "./tasks/board.ts";
-import { prLabel, returnLabel, waitAge } from "./tasks/liveLabels.ts";
+import { prLabel, returnLabel, waitAge, wakePreview } from "./tasks/liveLabels.ts";
 
 const now = Date.parse("2026-12-12T13:25:00Z");
 const task: TaskDto = {
@@ -86,6 +86,14 @@ describe("the live Activity overview", () => {
     expect(activityOverview(rows, "all").map((item) => item.count)).toEqual([0, 0, 1, 0]);
   });
 
+  it("keeps useful references in a return preview and drops only its own repeated prefix", () => {
+    expect(wakePreview("T-12", "T-12：核对 PR")).toBe("核对 PR");
+    expect(wakePreview("T-12", "T-12: Check the build.")).toBe("Check the build.");
+    for (const text of [null, "T-12", "T-12:3 Check this.", "T-123: Recheck", "T-2 Check"]) {
+      expect(wakePreview("T-12", text)).toBe(text);
+    }
+  });
+
   it("shows the return date in the reader's time zone and never guesses the wait time", () => {
     const future = { ...wake, due_at: "2026-12-18T01:53:00Z" };
     expect(returnLabel(future, now, "America/Los_Angeles")).toBe("Back Dec 17 17:53");
@@ -125,5 +133,65 @@ describe("Activity next to a Board whose Task list and history pages are not equ
     const rows = buildActivityRows({ ...inputs, pages: [page(asksOwner)], work: sources });
     expect(requests(rows)).toBe(0);
     expect(rows[0]).toMatchObject({ group: "running", workingLabel: "@scout is working", chips: [] });
+  });
+});
+
+describe("requests in Activity", () => {
+  const mine: TaskDto = {
+    ...task, waiting_for: "owner", waiting_for_kind: "human", waiting_by: "scout",
+    waiting_note: "Which layout?", waiting_options: [{ text: "List" }, { text: "Grid" }],
+  };
+  const request = (overrides: Partial<TaskDto> = {}) => buildActivityRows({
+    ...inputs, pages: [], work: { ...work, open: [{ ...mine, ...overrides }] },
+  })[0]?.request;
+
+  const ask = (ref: string, waiting_since: string | null) => ({ ...mine, id: ref, workroom_conversation_id: ref, ref, waiting_since });
+  const withNote = (waiting_note: string) => request({ waiting_note });
+  it("sorts the request section by wait time, keeping undated Tasks before Docs and other groups in order", () => {
+    const doc: InboxEntry = {
+      ...history, task: undefined, conversation: { kind: "doc", id: "doc", target: "D-1", name: null },
+      doc: { title: "Guide", status: "working", version: 1, needs_me: true, open_comments: 1 },
+    };
+    const open = [ask("T-6", null), ask("T-5", "2026-12-12T11:50:00Z"), ask("T-2", "2026-12-12T08:00:00Z"), task];
+    const rows = buildActivityRows({ ...inputs, unreadDocs: [doc], work: { ...work, open } });
+    const groups = groupActivityRows(rows, new Date(now));
+    expect(groups.map((group) => group.rows.map((row) => row.target))).toEqual([["T-2", "T-5", "T-6", "D-1"], [task.ref]]);
+    expect(groups[0]?.rows.map((row) => row.request?.age)).toEqual(["5h 25m", "1h 35m", undefined, undefined]);
+    expect(activityOverview(rows, "all")[0]?.count).toBe(4);
+    expect(activityOverview(rows, "task")[0]?.count).toBe(3);
+    expect(rows.at(-1)?.request).toBeUndefined();
+  });
+
+  it("offers only complete short answers bound to the current question", () => {
+    expect(request()).toMatchObject({
+      action: "Choose", asker: "scout", prompt: "Which layout?", quick: { task: mine, options: mine.waiting_options },
+    });
+    expect(request({ waiting_note: "看板默认按什么分组？", waiting_options: [{ text: "按状态" }, { text: "按负责人" }] })?.quick).toBeDefined();
+    for (const overrides of [
+      { waiting_event_id: null }, { waiting_note: null }, { waiting_note: "Which layout?\nCheck the phone too." },
+      { waiting_note: "See [the options](https://example.com)." }, { waiting_note: "a".repeat(73) },
+      { waiting_options: [{ text: "No", detail: "Cancel the release" }] },
+      { waiting_note: "看板默认按什么分组？".repeat(4) },
+      { waiting_options: [{ text: "a".repeat(25) }] },
+      { waiting_options: [{ text: "按时间".repeat(4) }, { text: "按名称".repeat(4) }] },
+      { waiting_options: ["A", "B", "C", "D"].map((text) => ({ text })) },
+      { waiting_questions: [{ text: "First?", options: [{ text: "Yes" }] }] },
+      { waiting_on: "approval", waiting_options: [{ text: "Yes", decision: "approved" }] },
+    ] satisfies Partial<TaskDto>[]) {
+      expect(request(overrides)?.quick).toBeUndefined();
+    }
+    expect(request({ waiting_on: "approval" })?.action).toBe("Review");
+  });
+
+  it("links one explicit GitHub PR, keeping the words around it and refusing ambiguous destinations", () => {
+    const href = "https://github.com/example/pier/pull/42";
+    expect(withNote(`请合并 PR #42（${href}）。`)).toMatchObject({
+      prompt: "请合并 PR #42。", pr: { href, label: "PR #42" }, quick: undefined,
+    });
+    expect(withNote(`See [the change](${href}) and ${href}.`)?.prompt).toBe("See the change and PR #42.");
+    expect(withNote(`Merge PR #42 once ready. ${href}`)?.prompt).toBe("Merge PR #42 once ready.");
+    for (const note of [`${href} and ${href}3`, `${href} and ${href}3/files`, "PR #42", `${href}/files`, `https://example.org/?next=${href}`]) {
+      expect(withNote(note)?.pr).toBeUndefined();
+    }
   });
 });

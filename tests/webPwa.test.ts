@@ -162,17 +162,16 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         .locator('nav[aria-label="Conversations"]')
         .getByRole("button", { name: `@${workspace.owner.handle}` });
       await accountButton.click();
-      await page.getByRole("menuitem", { name: /^Device notifications/ }).click();
-      const notificationsDialog = page.getByRole("dialog", { name: "Device notifications" });
-      await notificationsDialog.waitFor();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
+      const notifications = page.getByRole("region", { name: "Device notifications" });
+      await notifications.waitFor();
       await waitForServiceWorkerShellCaches(page);
-      const preview = notificationsDialog.getByLabel("Notification preview");
+      const preview = notifications.getByLabel("Notification preview");
       expect(await preview.inputValue()).toBe("hide");
       await preview.selectOption("show");
-      await notificationsDialog.getByRole("button", { name: "Enable notifications" }).click();
-      await notificationsDialog.getByRole("button", { name: "Turn off notifications" }).waitFor();
+      await notifications.getByRole("button", { name: "Enable notifications" }).click();
+      await notifications.getByRole("button", { name: "Turn off notifications" }).waitFor();
       expect(await database.db.select({ preview: schema.pushSubscriptions.preview }).from(schema.pushSubscriptions)).toEqual([{ preview: true }]);
-      await notificationsDialog.getByRole("button", { name: "Close" }).click();
 
       // Reload directly inside a mobile conversation without ever opening the sidebar or account menu:
       // a rotated browser push endpoint must still synchronize in the background.
@@ -193,12 +192,15 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
 
       await page.goto(`${server.url}/#/`, { waitUntil: "networkidle" });
       await page.locator('nav[aria-label="Workspace"]').getByRole("button", { name: /^More\b/ }).click();
-      const enabledMenuItem = page.getByRole("menuitem", { name: /^Device notifications/ });
-      expect((await enabledMenuItem.textContent()) ?? "").toContain("On");
-      await enabledMenuItem.click();
-      await notificationsDialog.waitFor();
-      await notificationsDialog.getByRole("button", { name: "Turn off notifications" }).click();
-      await notificationsDialog.getByRole("button", { name: "Enable notifications" }).waitFor();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
+      await notifications.getByRole("button", { name: "Turn off notifications" }).waitFor();
+      expect(await preview.inputValue()).toBe("show");
+      await preview.selectOption("hide");
+      await notifications.getByRole("button", { name: "Save preview" }).click();
+      await expect.poll(() => database.db.select({ preview: schema.pushSubscriptions.preview }).from(schema.pushSubscriptions))
+        .toEqual([{ preview: false }]);
+      await notifications.getByRole("button", { name: "Turn off notifications" }).click();
+      await notifications.getByRole("button", { name: "Enable notifications" }).waitFor();
       expect(await database.db.select({ id: schema.pushSubscriptions.id }).from(schema.pushSubscriptions)).toEqual([]);
     } finally {
       await context.close();
@@ -229,7 +231,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
           await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
           await page.keyboard.press("Escape");
         } else {
-          await page.getByRole("heading", { name: "Activity" }).waitFor();
+          await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
           expect(new URL(page.url()).hash).toBe("#/inbox");
         }
       } finally {

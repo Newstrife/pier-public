@@ -21,6 +21,7 @@ import {
   sameCalendarDay,
 } from "../time.ts";
 import { parseProjection, type ParsedProjection } from "./taskCard.ts";
+import { parseTaskWait, type TaskWait } from "./taskWait.ts";
 
 /** Messages of one sender this close together are shown under one name. */
 export const SAME_BREATH_MS = 5 * 60_000;
@@ -58,6 +59,7 @@ export interface ProjectionEntry {
 export interface EventEntry {
   readonly kind: "event";
   readonly message: MessageDto;
+  readonly wait?: TaskWait | undefined;
   readonly failure?: "retrying" | "stopped" | undefined;
 }
 
@@ -255,9 +257,6 @@ export function parseJoinEvent(content: string): ParsedJoinEvent | undefined {
 }
 
 /** Only the notices written by runLifecycle.ts say whether Pier will retry this turn. */
-/** The event an answer to a Task's question is recorded as (`answered: …; waiting → in progress`). */
-const ANSWER_EVENT = /^answered: /;
-
 function runFailure(content: string): EventEntry["failure"] {
   if (!content.startsWith("Run failed ")) return undefined;
   if (/^Run failed \([\s\S]*\)\. Pier will try again in \d+ s\.$/.test(content)) return "retrying";
@@ -495,15 +494,22 @@ export function buildTimelineItems(
       return;
     }
 
-    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content) };
+    const last = items.at(-1);
+    const adjacent = last?.kind === "activity" && last.entry.kind === "event" && last.entry.message === previous &&
+      previous.conv_seq + 1 === message.conv_seq && !crossesDay && !startsNew
+      ? last.entry.wait
+      : undefined;
+    const wait = message.by_server ? undefined : parseTaskWait(message.content, adjacent);
+    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content), wait };
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
-    // and so does what the server said went live: it is news, and opening the conversation reads it. So is an answer to
-    // what a Task asked, such as what was chosen on a card of questions (T-473).
+    // and so does what the server said went live: it is news, and opening the conversation reads it. Keep Task requests and
+    // replies visible too, including answers from older servers that we can only show verbatim.
     if (
       entry.failure !== undefined ||
       parseJoinEvent(message.content) !== undefined ||
       message.by_server === true ||
-      ANSWER_EVENT.test(message.content)
+      wait !== undefined ||
+      message.content.startsWith("answered: ")
     ) {
       flushGroup();
       items.push({ kind: "activity", entry, startsNew, ...dayProp });

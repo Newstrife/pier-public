@@ -16,6 +16,24 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Requests that would change something and got no answer: the connection broke after they were sent, the daemon's
+ * proxy lost the server, or a gateway gave up waiting. They may have been done or not (T-496), so `main` says to look
+ * before trying again. A refusal with Pier's reason is an answer, and a request that never left is not one of them.
+ */
+const answersLost = new WeakSet<Error>();
+
+/** Whether `error` is a write's answer that was lost, so that the write may have been done. */
+export const answerLost = (error: unknown): boolean => error instanceof Error && answersLost.has(error);
+
+/** Connecting failed: nothing was sent, so nothing was done. */
+const NEVER_SENT = new Set(["ERR_INVALID_URL", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+
+const lost = <E extends Error>(error: E, method: string): E => {
+  if (method !== "GET") answersLost.add(error);
+  return error;
+};
+
 /** Something the person or agent at the keyboard can fix: a wrong argument or missing configuration. */
 export class UsageError extends Error {
   override readonly name = "UsageError";
@@ -50,7 +68,8 @@ export function connect(env: NodeJS.ProcessEnv): Client {
     );
   }
 
-  const send = async (method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: { type: string; content: string | Uint8Array }): Promise<Response> => {
+  type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+  const send = async (method: Method, path: string, body?: { type: string; content: string | Uint8Array }): Promise<Response> => {
     try {
       return await fetch(
         new URL(path, baseUrl),
@@ -59,22 +78,35 @@ export function connect(env: NodeJS.ProcessEnv): Client {
           : { method, headers: { authorization: `Bearer ${token}`, "content-type": body.type }, body: body.content },
       );
     } catch (cause) {
-      throw new Error(`Cannot reach Pier at ${baseUrl}. Is ${inRun ? "the daemon" : "the server"} running?`, { cause });
+      const error = new Error(`Cannot reach Pier at ${baseUrl}. Is ${inRun ? "the daemon" : "the server"} running?`, { cause });
+      const failed = cause as { code?: unknown; cause?: { code?: unknown } } | null;
+      const code = failed?.cause?.code ?? failed?.code;
+      throw typeof code === "string" && NEVER_SENT.has(code) ? error : lost(error, method);
     }
   };
-  const answer = async <T>(response: Response): Promise<T> => {
-    const text = await response.text();
+  const answer = async <T>(response: Response, method: Method): Promise<T> => {
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (cause) {
+      throw lost(new Error(`Pier at ${baseUrl} answered ${response.status}, and the answer broke off.`, { cause }), method);
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
-      throw new Error(`Pier at ${baseUrl} answered ${response.status} with something that is not JSON.`);
+      const error = new Error(`Pier at ${baseUrl} answered ${response.status} with something that is not JSON.`);
+      // A gateway's page: whatever was behind it may have done the request before it gave up.
+      throw response.status >= 500 ? lost(error, method) : error;
     }
-    if (!response.ok) throw new ApiError(response.status, parsed);
+    if (!response.ok) {
+      const error = new ApiError(response.status, parsed);
+      throw error.code === "SERVER_UNREACHABLE" || (error.code === undefined && response.status >= 500) ? lost(error, method) : error;
+    }
     return parsed as T;
   };
-  const request = async <T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> =>
-    answer<T>(await send(method, path, body === undefined ? undefined : { type: "application/json", content: JSON.stringify(body) }));
+  const request = async <T>(method: Method, path: string, body?: unknown): Promise<T> =>
+    answer<T>(await send(method, path, body === undefined ? undefined : { type: "application/json", content: JSON.stringify(body) }), method);
 
   return {
     get: (path) => request("GET", path),
@@ -82,11 +114,11 @@ export function connect(env: NodeJS.ProcessEnv): Client {
     patch: (path, body) => request("PATCH", path, body),
     put: (path, body) => request("PUT", path, body),
     delete: (path) => request("DELETE", path),
-    upload: async (path, bytes, type) => answer(await send("POST", path, { type, content: bytes })),
+    upload: async (path, bytes, type) => answer(await send("POST", path, { type, content: bytes }), "POST"),
     download: async (path) => {
       const response = await send("GET", path);
       // An error is JSON; a file, whatever its type, is not an error.
-      if (!response.ok) await answer(response);
+      if (!response.ok) await answer(response, "GET");
       const disposition = response.headers.get("content-disposition") ?? "";
       const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
       return { bytes: new Uint8Array(await response.arrayBuffer()), filename: encoded === undefined ? undefined : decodeURIComponent(encoded) };

@@ -12,6 +12,7 @@ import type {
   TaskDto,
   UsagePeriod,
   WorkspaceUsagePeriod,
+  ReviewPeriod,
 } from "@pier/shared/protocol";
 
 import { ACTIVITY_PAGE_SIZE } from "../activityFeed.ts";
@@ -177,6 +178,16 @@ export function useAgentUsage(handle: string, period: UsagePeriod, group: string
     queryFn: () => api.agentUsage(handle, { period, group }),
     enabled: enabled && handle !== "",
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === handle ? previous : undefined),
+  });
+}
+
+export function useAgentReview(period: ReviewPeriod) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["agent-review", period],
+    queryFn: () => api.agentReview(period),
+    staleTime: 30_000,
+    retry: false,
   });
 }
 

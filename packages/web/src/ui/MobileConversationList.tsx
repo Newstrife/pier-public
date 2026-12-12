@@ -254,7 +254,7 @@ export function MobileConversationList({
           title={`Pier — ${LIVENESS[liveness].label}`}
           className="inline-flex shrink-0 items-center gap-1.5"
         >
-          <PierMark className="size-4.5 text-petal" />
+          <PierMark className="size-4.5 text-brand" />
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
           <span
             className={

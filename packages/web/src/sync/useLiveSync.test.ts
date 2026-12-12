@@ -10,6 +10,7 @@ import { createConnectivityController } from "../pwa/connectivity.ts";
 import { connectEvents, RESUME_COALESCE_MS, RESUME_PROBE_TIMEOUT_MS, type SocketLike, type SocketListener } from "./eventSocket.ts";
 import {
   createLiveSyncController,
+  LIVE_SYNC_BATCH_MS,
   LIVE_SYNC_MAX_RETRIES,
   LIVE_SYNC_RETRY_BASE_MS,
 } from "./useLiveSync.ts";
@@ -135,7 +136,7 @@ describe("live-sync catch-up retry and failure reporting", () => {
     });
 
     sync.apply({ type: "conv:updated", conversation_id: general.id });
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
 
     // First attempt failed: message 3 is not there yet, and no failure toast has fired while a retry is pending.
     expect(seqsOf(queries, "#general")).toEqual([1, 2]);
@@ -161,7 +162,7 @@ describe("live-sync catch-up retry and failure reporting", () => {
     });
 
     sync.apply({ type: "conv:updated", conversation_id: direct.id });
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
     expect(seqsOf(queries, "@max")).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS);
@@ -195,7 +196,7 @@ describe("live-sync catch-up retry and failure reporting", () => {
 
     // Even if a second announcement arrives while retrying, requests coalesce into the same bounded backoff chain.
     sync.apply({ type: "conv:updated", conversation_id: general.id });
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
     expect(asked).toHaveLength(1);
     expect(failures).toEqual([]);
 
@@ -281,7 +282,7 @@ describe("live-sync catch-up retry and failure reporting", () => {
     });
 
     sync.apply({ type: "conv:updated", conversation_id: general.id });
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
     expect(asked).toHaveLength(1);
 
     // WebSocket drops into offline before the retry timer fires.
@@ -360,14 +361,14 @@ describe("live-sync catch-up retry and failure reporting", () => {
 
     counts["#general"] = 3;
     sync.apply({ type: "conv:updated", conversation_id: general.id });
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
 
     // Message 4 arrives after the first GET already took its snapshot at seq 3.
     counts["#general"] = 4;
     sync.apply({ type: "conv:updated", conversation_id: general.id });
 
     firstFetchGate.resolve();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
 
     expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
     sync.dispose();

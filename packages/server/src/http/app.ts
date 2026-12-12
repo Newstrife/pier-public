@@ -328,6 +328,7 @@ export function createApp({
 
   const liveness: RunnerLiveness = {
     isOnline: isRunnerOnline ?? (() => false),
+    defaultIdleStopMinutes: (id) => runnerPauses?.defaultIdleStopMinutes(id),
     acceptsWork: (runnerId) => runnerPauses?.acceptsWork(runnerId) ?? false,
     resetsInFlight: (runnerId) => runtimeUsage?.resetsInFlight(runnerId) ?? 0,
     defaultTaskSlots,
@@ -428,10 +429,10 @@ export function createApp({
   // An admin agent reads them too, to name the runner in what it asks an owner to approve (tasks/waitingAction.ts).
   app.get("/api/runners", async (c) => c.json(await listRunners(db, c.var.actor, liveness)));
   app.patch("/api/runners/:id", beforeParsing(requireOwner), async (c) => {
-    const { name, task_slots: taskSlots } = valid(parseWith(updateRunnerBodySchema, await jsonBody(c.req)));
+    const changes = valid(parseWith(updateRunnerBodySchema, await jsonBody(c.req)));
     const runnerId = c.req.param("id").toLowerCase();
     if (!isUuid(runnerId)) throw new RunnerNotFoundError("No such computer.");
-    const updated = await updateRunner(db, c.var.actor, runnerId, { name, taskSlots }, liveness);
+    const updated = await updateRunner(db, c.var.actor, runnerId, changes, liveness);
     onRunnerChanged?.();
     return c.json(updated);
   });
@@ -844,7 +845,7 @@ export function createApp({
     return c.json(response);
   });
 
-  serveCollab(app, { db, now });
+  serveCollab(app, { db, now, release });
   serveSaved(app, { db });
   serveSidebar(app, { db, onChannelsChanged, onActorsChanged, onDocChanged });
   serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, publicPreviewOptions, notWokenBy });

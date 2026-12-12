@@ -6,11 +6,17 @@ import { isDmThreadConversation } from "../routes.ts";
 
 export const STATIC_FAVICON_HREF = "/favicon.svg";
 
-/** This path also appears in the static app icon. The favicon widens the gaps for 16 px tabs. */
-export const GATHER_PETALS =
-  "M1 2Q1 1 2 1H6A9 9 0 0 1 15 10V14Q15 15 14 15H10A9 9 0 0 1 1 6Z M1 26A9 9 0 0 1 10 17H14Q15 17 15 18V22A9 9 0 0 1 6 31H2Q1 31 1 30Z M17 18Q17 17 18 17H22A9 9 0 0 1 31 26V30Q31 31 30 31H26A9 9 0 0 1 17 22Z";
-const TAB_PETALS =
-  "M0 0H6A8.5 8.5 0 0 1 14.5 8.5V14.5H8.5A8.5 8.5 0 0 1 0 6Z M0 26A8.5 8.5 0 0 1 8.5 17.5H14.5V23.5A8.5 8.5 0 0 1 6 32H0Z M17.5 17.5H23.5A8.5 8.5 0 0 1 32 26V32H26A8.5 8.5 0 0 1 17.5 23.5Z";
+/** The first dot in the Morse letter P (.--.) is the beacon. The path draws the other three symbols. */
+export const CALLSIGN = {
+  path: "M10 3H24V5Q24 11 18 11H10ZM14 13V21H0V19Q0 13 6 13ZM16 17a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z",
+  beaconY: 7,
+};
+
+/** The two rows sit farther apart in the sidebar and browser tabs. */
+export const SMALL_CALLSIGN = {
+  path: "M10 2H24V4Q24 10 18 10H10ZM14 14V22H0V20Q0 14 6 14ZM16 18a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z",
+  beaconY: 6,
+};
 
 export type BeaconFaviconState = "quiet" | "working" | "attention";
 
@@ -55,12 +61,13 @@ export function deriveBeaconFaviconState(input: BeaconFaviconInput): BeaconFavic
   return "quiet";
 }
 
-/** The ring fits inside the beacon's quadrant, so the petals stay visible even in a 16 px tab. */
+/** Only the first dot changes size and color. A ring signals that the viewer needs to act. */
 export function buildBeaconFaviconSvg(state: BeaconFaviconState): string {
+  const { path, beaconY } = SMALL_CALLSIGN;
   const color = BEACON_FAVICON_COLORS[state];
-  const radius = state === "quiet" ? 4.75 : state === "working" ? 7 : 4.25;
-  const ring = state === "attention" ? `<circle cx="24" cy="8" r="7.5" fill="none" stroke="${color}" stroke-width="2"/>` : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${TILE_FILL}"/><g transform="translate(4 4) scale(.75)"><path d="${TAB_PETALS}" fill="#ffece3"/>${ring}<circle cx="24" cy="8" r="${radius}" fill="${color}"/></g></svg>`;
+  const radius = state === "quiet" ? 2.8 : state === "working" ? 4 : 2.4;
+  const ring = state === "attention" ? `<circle cx="4" cy="${beaconY}" r="4.22" fill="none" stroke="${color}" stroke-width="1.46"/>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${TILE_FILL}"/><g transform="translate(4 4)"><path d="${path}" fill="#ffece3"/>${ring}<circle cx="4" cy="${beaconY}" r="${radius}" fill="${color}"/></g></svg>`;
 }
 
 /** Encodes the dynamic beacon SVG as a CSP-safe `data:image/svg+xml` URL. */

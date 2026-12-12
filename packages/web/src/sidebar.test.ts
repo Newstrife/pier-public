@@ -286,6 +286,7 @@ describe("sidebarFooterPlaces", () => {
         label: "Manage",
         open: false,
       },
+      { kind: "settings", href: "#/settings", sigil: "settings", label: "Settings", open: false },
     ]);
     expect(activeSidebarFooterPlace(items)?.label).toBe("Debug");
 
@@ -630,6 +631,7 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "doc", ref: "D-2" })).toBe("docs");
     expect(mobileNavActiveTab({ kind: "runs" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "debug", filters: {} })).toBe("more");
+    expect(mobileNavActiveTab({ kind: "settings" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "manage" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "manage_usage", filters: {} })).toBe("more");
   });

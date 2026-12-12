@@ -14,6 +14,7 @@ import type { MessageDto, ReceiptDto, SendMessageResponse, TasksResponse } from 
 import { ApiError, type Api } from "../api/client.ts";
 import { threadOf } from "../routes.ts";
 import type { ChangeEvent } from "../sync/eventSocket.ts";
+import { queryRefresherOf, type QueryRefresher } from "../sync/queryRefresh.ts";
 import { parseJoinEvent } from "./activity.ts";
 
 import {
@@ -414,9 +415,13 @@ export async function catchUpLookedOn(api: Api, queries: QueryClient): Promise<v
 }
 
 /** The event socket (re)connected: anything may have changed while nobody was listening. */
-export async function refreshEverything(api: Api, queries: QueryClient): Promise<void> {
+export async function refreshEverything(
+  api: Api,
+  queries: QueryClient,
+  refresher: QueryRefresher = queryRefresherOf(queries),
+): Promise<void> {
   await Promise.all([
-    queries.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "timeline" }),
+    refresher.refresh({ predicate: (query) => query.queryKey[0] !== "timeline" }),
     // Receipts too: messages held from before may have been read while nobody was listening.
     catchUpOpenTimelines(api, queries, () => true, async (target) => {
       await catchUp(api, queries, target);
@@ -425,52 +430,55 @@ export async function refreshEverything(api: Api, queries: QueryClient): Promise
   ]);
 }
 
-/** The server said something changed: fetch what the page shows of it. */
-export async function applyChange(api: Api, queries: QueryClient, event: ChangeEvent): Promise<void> {
+/**
+ * The server said something changed: fetch what the page shows of it. The lists it stales are refreshed through
+ * `refresher`, which fetches each query once for all the events applied in the same turn.
+ */
+export async function applyChange(
+  api: Api,
+  queries: QueryClient,
+  event: ChangeEvent,
+  refresher: QueryRefresher = queryRefresherOf(queries),
+): Promise<void> {
   if (event.type === "run:status") {
     // Runs, account usage limits, and any open channel rosters showing agents' limit/pause flags change together; so do
     // the computers on the Manage page and the agents listed with the computer each is on, as a computer's name,
     // pause or Task slots change with this too (`onRunnerChanged`, http/app.ts).
     // Not `runtime-usage` (T-424): what a runtime reported changes only on Refresh, and the account's wait for a limit
     // comes with the Runs, so its cards read that from there. Asked again on each of these, they flashed.
-    return Promise.all([
-      queries.invalidateQueries({ queryKey: ["runs"] }),
-      queries.invalidateQueries({ queryKey: ["manage", "members"] }),
-      queries.invalidateQueries({ queryKey: ["manage", "runners"] }),
-      queries.invalidateQueries({ queryKey: ["manage", "agents"] }),
-    ]).then(() => undefined);
+    return refresher.refresh(
+      { queryKey: ["runs"] },
+      { queryKey: ["manage", "members"] },
+      { queryKey: ["manage", "runners"] },
+      { queryKey: ["manage", "agents"] },
+    );
   }
   // Every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary.
   if (event.type === "task:updated") {
-    return Promise.all([
-      queries.invalidateQueries({ queryKey: ["tasks"] }),
-      queries.invalidateQueries({ queryKey: ["inbox"] }),
-    ]).then(() => undefined);
+    return refresher.refresh({ queryKey: ["tasks"] }, { queryKey: ["inbox"] });
   }
   // Every Doc the page holds, listed or open, with its comments, plus Doc rows on an open Activity stream.
   if (event.type === "doc:updated") {
-    return Promise.all([
-      queries.invalidateQueries({ queryKey: ["docs"] }),
-      queries.invalidateQueries({ queryKey: ["inbox", "activity"] }),
+    return refresher.refresh(
+      { queryKey: ["docs"] },
+      { queryKey: ["inbox", "activity"] },
       // A Doc's text now may refer to more, or fewer, things than before (T-212).
-      queries.invalidateQueries({ queryKey: ["refs"] }),
-    ]).then(() => undefined);
+      { queryKey: ["refs"] },
+    );
   }
   // Actor profile updates (such as a person's chosen avatar seed) refresh actor lists, /api/me, and channel rosters.
   if (event.type === "actors:updated") {
-    return Promise.all([
-      queries.invalidateQueries({ queryKey: ["actors"] }),
-      queries.invalidateQueries({ queryKey: ["me"] }),
-      queries.invalidateQueries({ queryKey: ["manage", "members"] }),
+    return refresher.refresh(
+      { queryKey: ["actors"] },
+      { queryKey: ["me"] },
+      { queryKey: ["manage", "members"] },
       // An agent archived or unarchived elsewhere (T-239) moves between Manage → Agents' lists.
-      queries.invalidateQueries({ queryKey: ["manage", "agents"] }),
-    ]).then(() => undefined);
+      { queryKey: ["manage", "agents"] },
+    );
   }
   if (event.type === "channels:updated") {
     return Promise.all([
-      queries.invalidateQueries({ queryKey: ["channels"] }),
-      queries.invalidateQueries({ queryKey: ["inbox"] }),
-      queries.invalidateQueries({ queryKey: ["threads"] }),
+      refresher.refresh({ queryKey: ["channels"] }, { queryKey: ["inbox"] }, { queryKey: ["threads"] }),
       // Archiving or unarchiving a parent channel changes an open thread's effective `archived_at` without
       // writing a message into the thread itself; refresh open thread timelines so their read-only state updates.
       catchUpOpenTimelines(
@@ -485,14 +493,14 @@ export async function applyChange(api: Api, queries: QueryClient, event: ChangeE
       ),
     ]).then(() => undefined);
   }
-  if (event.type === "inbox:updated") return queries.invalidateQueries({ queryKey: ["inbox"] });
+  if (event.type === "inbox:updated") return refresher.refresh({ queryKey: ["inbox"] });
   // An owner's wake trace views: the stream on `/debug` and any open message trace sidebar.
-  if (event.type === "trace:new") return queries.invalidateQueries({ queryKey: ["debug"] });
+  if (event.type === "trace:new") return refresher.refresh({ queryKey: ["debug"] });
   // Everything that names the channel names it anew: the list of channels (the page then moves to the new name),
   // the inbox, Tasks and Docs kept there. Its open timeline holds the event that records it.
   if (event.type === "channel:renamed") {
     await Promise.all([
-      queries.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "timeline" }),
+      refresher.refresh({ predicate: (query) => query.queryKey[0] !== "timeline" }),
       catchUpOpenTimelines(api, queries, (timeline) => timeline.conversation?.id === event.conversation_id),
     ]);
     return;
@@ -521,15 +529,16 @@ export async function applyChange(api: Api, queries: QueryClient, event: ChangeE
     const open = queries.getQueryData<TasksResponse>(["tasks", "open"]);
     const workroom = open?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id);
     await Promise.all([
-      workroom ? queries.invalidateQueries({ queryKey: ["tasks", "open"] }) : undefined,
-      workroom ? queries.invalidateQueries({ queryKey: ["tasks", "day"] }) : undefined,
-      queries.invalidateQueries({ queryKey: ["inbox"] }),
-      // A new message may refer to a Task, a Doc or a message whose "Referenced in" or References is open (T-212).
-      queries.invalidateQueries({ queryKey: ["refs"] }),
-      // The conversation may be a thread under a message of an open channel: its count of replies changed.
-      queries.invalidateQueries({ queryKey: ["threads"] }),
-      // An agent's wake is set, called off and comes due with a line in its conversation.
-      queries.invalidateQueries({ queryKey: ["wakes"] }),
+      refresher.refresh(
+        ...(workroom ? [{ queryKey: ["tasks", "open"] }, { queryKey: ["tasks", "day"] }] : []),
+        { queryKey: ["inbox"] },
+        // A new message may refer to a Task, a Doc or a message whose "Referenced in" or References is open (T-212).
+        { queryKey: ["refs"] },
+        // The conversation may be a thread under a message of an open channel: its count of replies changed.
+        { queryKey: ["threads"] },
+        // An agent's wake is set, called off and comes due with a line in its conversation.
+        { queryKey: ["wakes"] },
+      ),
       catchUpOpenTimelines(
         api,
         queries,

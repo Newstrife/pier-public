@@ -11,7 +11,7 @@ import { homedir, hostname } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { RUNNER_PROTOCOLS, verbOf, type PierVerb } from "@pier/shared/protocol";
+import { MAX_IDLE_STOP_MINUTES, RUNNER_PROTOCOLS, verbOf, type PierVerb } from "@pier/shared/protocol";
 
 import { currentBuild, type Build } from "./build.ts";
 import { startDaemon } from "./daemon.ts";
@@ -66,7 +66,7 @@ The daemon reads its settings from the environment:
                       (default 7; 0: never).
   PIER_IDLE_STOP_MINUTES
                       Stop an agent's runtime after this many minutes without a turn (default 60,
-                      at most 10080; 0: never). Its next message resumes the conversation.
+                      at most 10080; 0: never). Settings can override this default for new Runs.
 
 Agents run as you, with your logins and without asking before they act.`;
 
@@ -85,8 +85,6 @@ const EXIT = { done: 0, failed: 1, usage: 2 } as const;
 const NOT_IN_A_RUN: ReadonlySet<PierVerb<"daemon">> = new Set(["run", "login", "install", "upgrade", "uninstall"]);
 
 const DEFAULT_URL = "http://127.0.0.1:3000";
-/** A week. Longer waits would also overflow Node's timers, which then fire at once. */
-const MAX_IDLE_STOP_MINUTES = 7 * 24 * 60;
 /** Runtimes the daemon can drive; at least one must be on the service's PATH. */
 const RUNTIME_COMMANDS = ["claude", "codex", "agy", "pi", "kimi", "dsh", "mcode"] as const;
 /** Variables install takes along by itself, or must not take from a name. */

@@ -1,4 +1,6 @@
 /** A Doc's table of contents: folded above the text when narrow, beside it when wide. */
+import type { ReactNode } from "react";
+
 import type { DocTocItem } from "../docs/toc.ts";
 import { Icon, GROUP_LABEL } from "./bits.tsx";
 
@@ -12,11 +14,13 @@ const TOC_INDENT_CLASS: Readonly<Record<0 | 1 | 2, string>> = {
 export function DocTopToc({
   toc,
   activeItem,
+  comments,
   open,
   onToggle,
   onSelect,
 }: {
   readonly toc: readonly DocTocItem[];
+  readonly comments: ReactNode;
   readonly activeItem: DocTocItem | undefined;
   readonly open: boolean;
   onToggle(): void;
@@ -27,29 +31,32 @@ export function DocTopToc({
       aria-label="Table of contents"
       className="doc-toc-top sticky top-0 z-20 shrink-0 border-b border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-900"
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex h-8 w-full items-center gap-2 px-4 text-left text-xs font-medium text-ink-700 transition-colors hover:bg-ink-100/80 dark:text-ink-200 dark:hover:bg-ink-800/70"
-      >
-        <Icon name="toc" className="size-3.5 text-ink-400 dark:text-ink-500" />
-        <span className="shrink-0 font-semibold text-ink-900 dark:text-ink-100">
-          Contents
-        </span>
-        <span aria-hidden="true" className="text-ink-300 dark:text-ink-600">
-          ·
-        </span>
-        <span className="min-w-0 flex-1 truncate text-ink-600 dark:text-ink-300">
-          {activeItem !== undefined
-            ? activeItem.text
-            : `${toc.length} sections`}
-        </span>
-        <Icon
-          name="chevronDown"
-          className={`size-4 shrink-0 text-ink-400 transition-transform ${open ? "rotate-180" : ""}`}
-        />
-      </button>
+      <div className="flex items-center">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 px-4 text-left text-xs font-medium text-ink-700 transition-colors hover:bg-ink-100/80 dark:text-ink-200 dark:hover:bg-ink-800/70"
+        >
+          <Icon name="toc" className="size-3.5 text-ink-400 dark:text-ink-500" />
+          <span className="shrink-0 font-semibold text-ink-900 dark:text-ink-100">
+            Contents
+          </span>
+          <span aria-hidden="true" className="text-ink-300 dark:text-ink-600">
+            ·
+          </span>
+          <span className="min-w-0 flex-1 truncate text-ink-600 dark:text-ink-300">
+            {activeItem !== undefined
+              ? activeItem.text
+              : `${toc.length} sections`}
+          </span>
+          <Icon
+            name="chevronDown"
+            className={`size-4 shrink-0 text-ink-400 transition-transform ${open ? "rotate-180" : ""}`}
+          />
+        </button>
+        {comments}
+      </div>
       {open && (
         <ol className="max-h-[min(55vh,20rem)] space-y-0.5 overflow-y-auto border-t border-ink-200/80 bg-white px-2 py-2 shadow-sm dark:border-ink-800 dark:bg-ink-950">
           {toc.map((item) => {
@@ -92,10 +99,11 @@ export function DocSideToc({
   return (
     <nav
       aria-label="Table of contents"
-      className="doc-toc-side w-54 shrink-0 flex-col overflow-y-auto border-r border-ink-200/80 bg-ink-50/40 px-2.5 py-6 dark:border-ink-800 dark:bg-ink-950/30"
+      className="doc-toc-side order-last mr-6 w-[clamp(14rem,23cqw,18.25rem)] shrink-0 flex-col overflow-y-auto py-5"
     >
-      <p className={`px-2.5 pb-2 ${GROUP_LABEL}`}>
+      <p className={`mb-1.5 flex items-center justify-between border-b border-ink-200 px-2.5 pb-2.5 dark:border-ink-800 ${GROUP_LABEL}`}>
         Contents
+        <span className="text-xs font-normal text-ink-500 tabular-nums dark:text-ink-400">{toc.length} sections</span>
       </p>
       <ol className="space-y-0.5">
         {toc.map((item) => {
@@ -106,13 +114,13 @@ export function DocSideToc({
                 type="button"
                 aria-current={active ? "location" : undefined}
                 onClick={() => onSelect(item.slug)}
-                className={`flex w-full items-start rounded-md py-1 pr-2 text-left text-[13px] leading-snug transition-colors ${TOC_INDENT_CLASS[item.indent]} ${
+                className={`flex w-full items-start rounded-md py-1.5 pr-2 text-left text-[13px] leading-snug transition-colors ${TOC_INDENT_CLASS[item.indent]} ${
                   active
                     ? "bg-ink-200/60 font-semibold text-ink-950 dark:bg-ink-800/80 dark:text-white"
                     : "text-ink-600 hover:bg-ink-100/70 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800/50 dark:hover:text-ink-100"
                 }`}
               >
-                <span className="min-w-0 flex-1 break-words">{item.text}</span>
+                <span className="min-w-0 flex-1 text-balance break-words">{item.text}</span>
               </button>
             </li>
           );

@@ -232,7 +232,7 @@ export function TaskPane({
       </div>
       <TaskSidebarContext value={onOpenTask}>
         {shown === "flow" ? (
-          <TaskFlow taskRef={upperRef} />
+          <TaskFlow taskRef={upperRef} inSidebar />
         ) : timeline.data !== undefined ? (
           <>
             <MessageList

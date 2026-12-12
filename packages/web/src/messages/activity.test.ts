@@ -152,6 +152,22 @@ describe("release labels", () => {
 });
 
 describe("buildTimelineItems", () => {
+  it("keeps a request and decision in view and never takes the request out of a detached decision", () => {
+    const ask = makeMessage(2, "event", "in progress → waiting; waits for a person's approval from @ada: Ship it?");
+    const decision = makeMessage(3, "event", "approved: Ship it? (note: today); waiting → in progress");
+    const options = { myHandle: "ada", tasksByRef: new Map(), newFrom: undefined };
+    const rows = buildTimelineItems([makeMessage(1, "event", "todo → in progress"), ask, decision], options);
+    expect(rows.map((item) => item.kind)).toEqual(["activity", "activity", "activity"]);
+    expect(rows[1]).toMatchObject({ entry: { wait: { kind: "approval", text: "Ship it?" } } });
+    expect(rows[2]).toMatchObject({ entry: { wait: { kind: "approved", text: "today" } } });
+    for (const messages of [[decision], [ask, { ...decision, conv_seq: 4 }], [{ ...ask, kind: "chat" as const }, decision]]) {
+      expect(buildTimelineItems(messages, options).at(-1))
+        .toMatchObject({ entry: { wait: { kind: "approved", text: "Ship it? (note: today)" } } });
+    }
+    expect(buildTimelineItems([ask, decision], { ...options, newFrom: 3 }).at(-1))
+      .toMatchObject({ startsNew: true, entry: { wait: { text: "Ship it? (note: today)" } } });
+  });
+
   it("only omits a duplicate chip when the adjacent result gives the reader the same direct link", () => {
     const tasks = [done([]), makeTask({ ref: "T-20", status: "waiting" })];
     const options = { newFrom: undefined, myHandle: "marlow", tasksByRef: new Map() };

@@ -1,5 +1,6 @@
 import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
 
+import { PaneContext, widePaneLayout } from "./PaneContext.ts";
 import { hashForTarget, isPlainLeftClick, placeFromHash, taskRefFromHref, threadOf } from "../routes.ts";
 
 /**
@@ -48,6 +49,7 @@ export function PlaceLink({
   readonly "data-origin-task"?: string | undefined;
   readonly children?: ReactNode;
 }) {
+  const panel = useContext(PaneContext);
   const openTask = useContext(TaskSidebarContext);
   const threadSidebar = useContext(ThreadSidebarContext);
   const taskRef = openTask === undefined ? undefined : taskRefFromHref(href);
@@ -57,6 +59,8 @@ export function PlaceLink({
       ? parsedThread
       : undefined;
 
+  // Explicit section URLs and other standalone deep links keep their full-page destination.
+  const reference = /^#\/(?:d\/D|t\/[TD])-\d+$/i.test(href) || (dataPierRef && href.startsWith("#/t/"));
   const handleClick =
     taskRef !== undefined && openTask !== undefined
       ? (event: MouseEvent<HTMLAnchorElement>): void => {
@@ -70,7 +74,13 @@ export function PlaceLink({
             event.preventDefault();
             threadSidebar.openThread(sameChannelThread.seq, event.currentTarget);
           }
-        : undefined;
+        : panel && reference
+          ? (event: MouseEvent<HTMLAnchorElement>): void => {
+              if (!isPlainLeftClick(event) || !widePaneLayout()) return;
+              event.preventDefault();
+              panel.show(href, event.currentTarget);
+            }
+          : undefined;
 
   return (
     <a

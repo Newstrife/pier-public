@@ -8,6 +8,7 @@ import {
   buildBeaconFaviconSvg,
   deriveBeaconFaviconState,
   restoreStaticFavicon,
+  SMALL_CALLSIGN,
   STATIC_FAVICON_HREF,
   type FaviconDocumentLike,
   type FaviconLinkLike,
@@ -76,7 +77,7 @@ function createFakeDoc(initialHref?: string): {
 }
 
 describe("dynamic beacon favicon", () => {
-  it("widens the petal gaps for small tabs and distinguishes the three states by shape as well as color", () => {
+  it("keeps the small Callsign mark and distinguishes the three beacon states by shape and color", () => {
     const quietSvg = buildBeaconFaviconSvg("quiet");
     const workingSvg = buildBeaconFaviconSvg("working");
     const attentionSvg = buildBeaconFaviconSvg("attention");
@@ -84,20 +85,19 @@ describe("dynamic beacon favicon", () => {
     for (const svg of [quietSvg, workingSvg, attentionSvg]) {
       expect(svg).toContain('viewBox="0 0 32 32"');
       expect(svg).toContain('<rect width="32" height="32" rx="7" fill="#482138"/>');
-      expect(svg).toContain('transform="translate(4 4) scale(.75)"');
-      expect(svg).toContain("V14.5H8.5");
-      expect(svg).toContain("17.5H14.5");
+      expect(svg).toContain('transform="translate(4 4)"');
+      expect(svg).toContain(`d="${SMALL_CALLSIGN.path}"`);
       expect(svg).toContain('fill="#ffece3"');
       expect(svg).not.toContain("clipPath");
       expect(svg).not.toContain(" id=");
     }
 
-    expect(quietSvg).toContain(`<circle cx="24" cy="8" r="4.75" fill="${BEACON_FAVICON_COLORS.quiet}"/>`);
-    expect(workingSvg).toContain(`<circle cx="24" cy="8" r="7" fill="${BEACON_FAVICON_COLORS.working}"/>`);
+    expect(quietSvg).toContain(`<circle cx="4" cy="6" r="2.8" fill="${BEACON_FAVICON_COLORS.quiet}"/>`);
+    expect(workingSvg).toContain(`<circle cx="4" cy="6" r="4" fill="${BEACON_FAVICON_COLORS.working}"/>`);
     expect(quietSvg).not.toContain("stroke=");
     expect(workingSvg).not.toContain("stroke=");
-    expect(attentionSvg).toContain('<circle cx="24" cy="8" r="4.25" fill="#ff7781"/>');
-    expect(attentionSvg).toContain('<circle cx="24" cy="8" r="7.5" fill="none" stroke="#ff7781"');
+    expect(attentionSvg).toContain('<circle cx="4" cy="6" r="2.4" fill="#ff7781"/>');
+    expect(attentionSvg).toContain('<circle cx="4" cy="6" r="4.22" fill="none" stroke="#ff7781" stroke-width="1.46"');
 
     const urls = new Set([
       beaconFaviconDataUrl("quiet"),

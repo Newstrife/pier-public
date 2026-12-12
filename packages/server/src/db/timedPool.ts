@@ -1,5 +1,6 @@
 import pg from "pg";
-import { operations, timeCheckout } from "../slowOperations.ts";
+import { operations, timeCheckout, timeQuery } from "../slowOperations.ts";
+import { queryPhase } from "./queryPhase.ts";
 
 type Checkout = Parameters<pg.Pool["connect"]>[0];
 
@@ -10,7 +11,7 @@ export class TimedPool extends pg.Pool {
   override connect(): Promise<pg.PoolClient>;
   override connect(callback: Checkout): void;
   override connect(callback?: Checkout): Promise<pg.PoolClient> | void {
-    const checkedOut = timeCheckout();
+    const checkedOut = timeCheckout(this.waitingCount);
     if (!callback) return super.connect().finally(checkedOut);
     const op = operations.getStore();
     return super.connect((...args) => {
@@ -34,13 +35,7 @@ export function timeClientQueries(client: DrizzleClient): void {
   client.query = (config, values, callback) => {
     const op = operations.getStore();
     if (!op?.active) return query(config, values, callback);
-    op.queries++;
-    op.pending++;
-    op.queryMs -= performance.now();
-    const done = () => {
-      op.pending--;
-      op.queryMs += performance.now();
-    };
+    const done = timeQuery(op, queryPhase(typeof config === "string" ? config : config.text));
     try {
       if (callback) {
         return query(config, values, (err, result) => {

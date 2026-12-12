@@ -17,6 +17,7 @@ import {
   type TaskDto,
 } from "@pier/shared/protocol";
 
+import type { ActivityRequest } from "./activityRequests.ts";
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
 import { hashForConversation, hashForDoc, hashForTarget } from "./routes.ts";
 import { LIVE_GROUPS, statusLabel, waitsOnMe as waitsForViewer, type LiveGroup } from "./tasks/board.ts";
@@ -53,6 +54,7 @@ export function isDefaultActivityFilter(filter: ActivityFilter): boolean {
 }
 
 export interface ActivityRowView {
+  readonly request?: ActivityRequest | undefined;
   readonly group?: LiveGroup | "backlog" | undefined;
   readonly id: string;
   readonly kind: ActivityKind;
@@ -164,11 +166,19 @@ export function matchesLiveGroup(row: ActivityRowView, group: LiveGroup): boolea
   return group === "running" ? row.workingLabel !== undefined : row.group === group;
 }
 
+/** Leave undated Tasks behind timed ones and Docs last. An edit time is not the age of a review. */
+function requestStart(row: ActivityRowView): number {
+  if (row.kind === "doc") return Number.MAX_SAFE_INTEGER;
+  const at = Date.parse(row.request?.since ?? "");
+  return Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER - 1;
+}
+
 /** Each row has just one home. This order also drives keyboard navigation. */
 export function groupActivityRows(rows: readonly ActivityRowView[], now: Date, timeZone?: string): readonly ActivityDayGroup[] {
   const groups: ActivityDayGroup[] = [];
   for (const { id, title } of [...LIVE_GROUPS, { id: "backlog", title: "Backlog" }]) {
     const members = rows.filter((row) => row.group === id);
+    if (id === "requests") members.sort((a, b) => requestStart(a) - requestStart(b));
     if (members.length > 0) groups.push({ key: id, label: title, rows: members });
   }
   return [...groups, ...groupActivityRowsByDay(rows.filter((row) => row.group === undefined), now, timeZone)];
@@ -395,10 +405,7 @@ export function filterActivityRows(
   return rows.filter((row) => matchesActivityFilter(row, filter));
 }
 
-/**
- * Counts loaded rows matching `kindFilter` so the `Unread & waiting` toggle badge
- * always reflects the exact attention items within the selected type tab.
- */
+/** Count unread and actionable conversations once each within the selected type. */
 export function summarizeActivityRows(
   rows: readonly ActivityRowView[],
   kindFilter: ActivityKindFilter = "all",

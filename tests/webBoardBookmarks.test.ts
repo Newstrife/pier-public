@@ -59,12 +59,14 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
         await closedTab.waitFor();
         expect(await tab(page, /^To do 0/).count()).toBe(1);
         expect(await tab(page, /^Backlog 1/).getAttribute("aria-expanded")).toBe("false");
-        expect(await page.locator("main header").getByRole("button", { name: /Backlog/ }).count()).toBe(0);
+        expect(await page.locator("main header").getByRole("button", { name: /Backlog/ }).count()).toBe(1);
         await card(page, underWay.ref).waitFor();
         expect(await card(page, oldest.ref).count()).toBe(0);
 
         await closedTab.click();
-        expect(await closedTab.getAttribute("aria-expanded")).toBe("true");
+        expect(await closedTab.count()).toBe(0);
+        expect(await activeAttribute(page, "aria-label")).toBe("Fold Closed");
+        expect(await column(page, "closed").getByRole("button", { name: "Fold Closed" }).getAttribute("aria-expanded")).toBe("true");
         await card(page, oldest.ref).waitFor();
         await card(page, underWay.ref).focus();
         await page.keyboard.press("l");
@@ -79,6 +81,19 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
         await page.reload({ waitUntil: "networkidle" });
         await card(page, later.ref).waitFor();
         expect(await card(page, oldest.ref).count()).toBe(0);
+
+        const more = page.locator("main header").getByRole("button", { name: "More Board actions" });
+        await more.click();
+        const markRead = page.getByRole("menuitem", { name: "Mark all read" });
+        const response = page.waitForResponse("**/api/inbox/read");
+        await markRead.click();
+        expect((await response).request().postDataJSON()).toEqual({ kind: "task" });
+        await closedTab.waitFor({ state: "detached" });
+        await more.click();
+        await page.getByRole("menuitem", { name: "Collab" }).waitFor();
+        expect(await markRead.count()).toBe(0);
+        await page.getByRole("menuitem", { name: "Collab" }).click();
+        await expect.poll(() => page.evaluate("location.hash")).toBe("#/collab");
       } finally {
         await context.close();
       }
@@ -102,7 +117,7 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
           return rect.x >= box.x && rect.x + rect.width <= box.x + box.width && rect.y >= list.y - 1 && rect.y + rect.height <= list.y + list.height + 1;
         };
         await expect.poll(shownWhole).toBe(true);
-        expect(await tab(page, /^Closed 12/).getAttribute("aria-expanded")).toBe("true");
+        expect(await column(page, "closed").getByRole("button", { name: "Fold Closed" }).count()).toBe(1);
 
         await page.keyboard.press("Escape");
         await page.waitForSelector(`section[aria-label="Task ${oldest.ref}"]`, { state: "detached" });
@@ -133,7 +148,7 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
         const assignee = page.getByRole("combobox", { name: "Filter Tasks by assignee" });
         await assignee.click();
         await page.getByRole("option", { name: "Nobody's" }).click();
-        await page.getByText("Nothing here needs attention. 1 Task is in the folded columns on the right.").waitFor();
+        await page.getByText("Nothing here needs attention. 1 Task is in the folded columns above.").waitFor();
         await assignee.click();
         await page.getByRole("option", { name: `@${workspace.owner.handle} (me)` }).click();
         await page.getByText("No Task matches these filters.").waitFor();
@@ -144,7 +159,7 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
         await page.getByRole("dialog", { name: "New Task" }).locator('input[aria-label="Title of the new Task"]').fill("Made just now");
         await page.keyboard.press("Enter");
         await page.locator("section[aria-labelledby='board-column-todo'] li").filter({ hasText: "Made just now" }).waitFor();
-        expect(await tab(page, /^To do 1/).getAttribute("aria-expanded")).toBe("true");
+        expect(await column(page, "todo").getByRole("button", { name: "Fold To do" }).count()).toBe(1);
       } finally {
         await context.close();
       }

@@ -1,9 +1,11 @@
 import type { ComponentProps } from "react";
 
+import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import type { Place } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 
 // Lazy-loaded top-level routes (everything outside the primary Conversation and mobile Activity entry paths).
+const LazyAgentReview = createLazyComponent(async () => (await import("./AgentReview.tsx")).AgentReview);
 const LazyBoard = createLazyComponent(async () => (await import("./Board.tsx")).Board);
 const LazyCollab = createLazyComponent(async () => (await import("./Collab.tsx")).Collab);
 const LazyDebug = createLazyComponent(async () => (await import("./Debug.tsx")).Debug);
@@ -11,6 +13,7 @@ const LazyDocPage = createLazyComponent(async () => (await import("./DocPage.tsx
 const LazyDocs = createLazyComponent<NonNullable<ComponentProps<(typeof import("./Docs.tsx"))["Docs"]>>>(
   async () => (await import("./Docs.tsx")).Docs,
 );
+const LazySettings = createLazyComponent(async () => (await import("./Settings.tsx")).Settings);
 const LazyManage = createLazyComponent(async () => (await import("./Manage.tsx")).Manage);
 const LazyManageUsage = createLazyComponent(async () => (await import("./ManageUsage.tsx")).ManageUsage);
 const LazyNotificationTarget = createLazyComponent(
@@ -24,7 +27,9 @@ const LazySearch = createLazyComponent(async () => (await import("./Search.tsx")
 /** Renders any lazy-loaded top-level route inside a recoverable error and loading boundary. */
 export function LazyPlaceView({
   place,
+  notifications,
 }: {
+  readonly notifications: DeviceNotificationsState;
   readonly place: Exclude<Place, { readonly kind: "conversation" | "activity" }>;
 }) {
   const resetKey =
@@ -53,8 +58,12 @@ export function LazyPlaceView({
         <LazySaved />
       ) : place.kind === "search" ? (
         <LazySearch q={place.q} sort={place.sort} />
+      ) : place.kind === "settings" ? (
+        <LazySettings notifications={notifications} />
       ) : place.kind === "manage" ? (
-        <LazyManage pairCode={place.pairCode} />
+        <LazyManage key={place.section} pairCode={place.pairCode} section={place.section} />
+      ) : place.kind === "agent_review" ? (
+        <LazyAgentReview key={place.period} period={place.period} />
       ) : place.kind === "manage_usage" ? (
         <LazyManageUsage filters={place.filters} />
       ) : (

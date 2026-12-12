@@ -1,10 +1,15 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 
 import { groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
 import { Markdown } from "../messages/Markdown.tsx";
+import type { ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { projectionLabel, showsLiveStatus } from "../messages/taskCard.ts";
+import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
-import { Icon } from "./bits.tsx";
+import { formatFullDateTime } from "../time.ts";
+import { Icon, PierMark } from "./bits.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { TaskLink } from "./TaskLink.tsx";
@@ -30,6 +35,76 @@ export function useActivityFold(onResize: () => void) {
 const REF_TEXT = "font-mono text-xs font-medium text-ink-700 tabular-nums dark:text-ink-200";
 const DONE_TEXT = "text-emerald-800 dark:text-emerald-300";
 const QUIET_TEXT = "text-ink-600 dark:text-ink-300";
+
+/** Each build keeps its own time, unread boundary and message actions. Only its list of Tasks folds. */
+export function ReleaseRow({
+  release,
+  message,
+  debugOpen,
+  coarsePointer,
+  onUserBodyResize,
+  menu,
+}: {
+  readonly release: ReleaseAnnouncement;
+  readonly message: MessageDto;
+  readonly debugOpen: boolean;
+  readonly coarsePointer: boolean;
+  readonly onUserBodyResize: () => void;
+  readonly menu: ReactNode;
+}) {
+  const { anchor, expanded, toggle } = useActivityFold(onUserBodyResize);
+  // When the last build sits against the composer, opening it should reveal its Tasks too.
+  useLayoutEffect(() => {
+    if (expanded) anchor.current?.scrollIntoView({ block: "nearest" });
+  }, [anchor, expanded]);
+
+  const count = release.total === "1" ? "1 PR" : `${release.total} PRs`;
+  return (
+    <li
+      ref={anchor}
+      data-conv-seq={message.conv_seq}
+      data-release
+      className={`group px-3 text-[11px] text-ink-500 sm:px-4 dark:text-ink-400 ${debugOpen ? "bg-signal-50 dark:bg-signal-900/30" : ""}`}
+    >
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={`Pier server released ${release.version} with ${count} at ${formatFullDateTime(message.created_at)}. ${expanded ? "Hide" : "Show"} Tasks.`}
+          onClick={toggle}
+          className="@container flex min-h-6 min-w-0 flex-1 items-center gap-2.5 rounded text-left hover:bg-ink-100 hover:text-ink-800 sm:gap-3 pointer-fine:min-h-5 dark:hover:bg-ink-800 dark:hover:text-ink-100"
+        >
+          <span data-release-sender className="flex w-9 shrink-0 justify-center">
+            <PierMark className="size-3.5 opacity-70 [&>circle]:fill-current" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+            <span data-release-sender className="font-medium">Pier server<span className="hidden @min-[340px]:inline"> release</span></span>
+            <span className="font-mono wrap-anywhere">{release.version}</span>
+            <span className="flex items-center gap-1 whitespace-nowrap tabular-nums">
+              <span className="min-w-9">{count}</span>
+              <Icon name="chevronDown" className={`size-3 ${expanded ? "rotate-180" : ""}`} />
+            </span>
+            <span className="ml-auto whitespace-nowrap sm:ml-2"><MessageTime at={message.created_at} /></span>
+          </span>
+        </button>
+        {!coarsePointer && menu}
+      </div>
+      {expanded && (
+        <div className="flex items-start gap-2.5 py-1 text-xs sm:gap-3">
+          <span className="flex w-9 shrink-0 justify-center">{coarsePointer && menu}</span>
+          <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+            {release.tasks.map(({ ref, prs }) => (
+              <span key={ref} className="min-w-0 leading-6 break-words">
+                <TaskLink taskRef={ref} className={`${REF_TEXT} underline decoration-ink-300 underline-offset-2 dark:decoration-ink-500`} />{" "}
+                {prs}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
 
 function Outcome({ label, done, release }: {
   readonly label: string;
@@ -159,5 +234,120 @@ export function ActivitySummary({
       </span>
       {!expanded && <span className="shrink-0 leading-5"><MessageTime at={latestAt} /></span>}
     </button>
+  );
+}
+
+const ANSWER_TEXT = "font-semibold text-ink-900 dark:text-ink-100";
+
+/** Each question stays with its answer, including in the narrow Task pane on a wide screen. */
+function AnswerList({ answers }: { readonly answers: readonly QuestionAnswer[] }) {
+  return (
+    <dl className="mt-1 grid gap-x-3 font-reading text-sm leading-5 @lg:grid-cols-[fit-content(42%)_minmax(0,1fr)] @lg:gap-y-1.5">
+      {answers.map(({ question, chosen, other }, index) => (
+        <Fragment key={index}>
+          <dt className="text-balance not-first:mt-2 @max-lg:text-[13px] @lg:not-first:mt-0">{question}</dt>
+          <dd className="flex min-w-0 gap-2 @max-lg:-ml-5">
+            <span aria-hidden="true" className="text-ink-500 dark:text-ink-400">→</span>
+            <div className="min-w-0 text-balance whitespace-pre-wrap">
+              {chosen.map((choice, i) => (
+                <Fragment key={i}>
+                  {i > 0 && " · "}
+                  <strong className={ANSWER_TEXT}>{choice}</strong>
+                </Fragment>
+              ))}
+              {other !== undefined && (
+                <span className="block">
+                  <span className="text-xs">Other · </span>
+                  <strong className={ANSWER_TEXT}>{other}</strong>
+                </span>
+              )}
+              {chosen.length === 0 && other === undefined && "No answer"}
+            </div>
+          </dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
+function EarlierQuestions({ questions }: { readonly questions: readonly TaskWaitingQuestion[] }) {
+  return (
+    <ol className="mt-2 space-y-3 font-reading text-sm">
+      {questions.map((question, index) => (
+        <li key={index}>
+          <strong className={ANSWER_TEXT}>{index + 1}. {question.text}</strong>{" "}
+          <span className="text-xs">{question.multi ? "Choose any" : "Choose one"}</span>
+          <ul className="mt-1 list-disc space-y-1 pl-5 marker:text-ink-400">
+            {question.options.map((option, i) => (
+              <li key={i}>
+                <span className="whitespace-pre-wrap text-ink-800 dark:text-ink-200">{option.text}</span>
+                {option.detail && <span className="block text-[13px]">{option.detail}</span>}
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const WAIT_ICONS = {
+  answer: "thread",
+  approval: "thread",
+  external: "clock",
+  answered: "backlink",
+  approved: "check",
+  declined: "close",
+} as const;
+
+/** Only the live request above the conversation accepts input. These are its historical events. */
+export function TaskWaitUpdate({ wait, message, expanded, toggle }: {
+  readonly wait: TaskWait;
+  readonly message: MessageDto;
+  readonly expanded: boolean;
+  readonly toggle: () => void;
+}) {
+  const { kind, questions, answers, text, transition } = wait;
+  const icon = WAIT_ICONS[kind];
+  const heading = (
+    <>
+      <span className="font-semibold text-ink-800 dark:text-ink-200">@{message.sender_handle}</span>{" "}
+      <span className={kind === "approved" ? DONE_TEXT : kind === "declined" ? "text-red-700 dark:text-red-300" : ""}>{wait.action}</span>
+    </>
+  );
+  return (
+    <>
+      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-0.5 text-ink-500 dark:text-ink-300">
+        <Icon name={icon} className={`size-4 ${questions ? "pointer-coarse:mt-1.5" : ""}`} />
+      </span>
+      <div className="@container min-w-0 flex-1 wrap-anywhere">
+        <div className="flex items-baseline gap-2 text-[13px] leading-5 @max-[18rem]:text-xs">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            {questions ? (
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={toggle}
+                className="flex min-w-0 cursor-pointer items-center gap-1 rounded text-left hover:text-ink-900 pointer-coarse:-my-1.5 pointer-coarse:min-h-11 dark:hover:text-white"
+              >
+                <span className="min-w-0">{heading}</span>
+                <Icon name="chevronDown" className={`size-3.5 shrink-0 ${expanded ? "rotate-180" : ""}`} />
+              </button>
+            ) : <span>{heading}</span>}
+            {transition && (!questions || expanded) && (
+              <span className="text-xs text-ink-500 dark:text-ink-300">
+                · <span className={transition.to === "waiting" ? "@max-md:sr-only" : "@max-[18rem]:sr-only"}>{transition.from} → </span>{transition.to}
+              </span>
+            )}
+          </div>
+          <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
+        </div>
+        {answers && <AnswerList answers={answers} />}
+        {(!questions || expanded) && text && (
+          <p className={`mt-0.5 font-reading text-sm whitespace-pre-wrap ${kind === "answered" ? ANSWER_TEXT : "text-ink-800 dark:text-ink-200"}`}>{text}</p>
+        )}
+        {questions && expanded && <EarlierQuestions questions={questions} />}
+      </div>
+    </>
   );
 }

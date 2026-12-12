@@ -535,11 +535,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         }, { timeout: 5_000 })
         .toBe(true);
 
-      await page.getByRole("menuitem", { name: /^Device notifications/ }).click();
-      const notificationsDialog = page.getByRole("dialog", { name: "Device notifications" });
-      await notificationsDialog.waitFor();
-      await assertNoHorizontalOverflowAndValidInputs("Device notifications dialog");
-      await notificationsDialog.getByRole("button", { name: "Close" }).click();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
+      await page.getByRole("heading", { name: "Settings" }).waitFor();
+      await assertNoHorizontalOverflowAndValidInputs("Settings");
 
       await moreButton.click();
       const versionItem = page.getByRole("menuitem", { name: /Changelog/ });
@@ -617,7 +615,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(boardNewTaskBox?.height).toBeLessThanOrEqual(30);
       expect(Math.abs((boardAssigneeBox?.height ?? 0) - (boardWaitingBox?.height ?? 99))).toBeLessThanOrEqual(1);
       expect(Math.abs((boardNewTaskBox?.height ?? 0) - (boardWaitingBox?.height ?? 99))).toBeLessThanOrEqual(1);
-      await page.getByRole("navigation", { name: "Board or Today" }).getByRole("link", { name: "Today" }).focus(); // T-422: after Back
+      await page.getByRole("button", { name: "More Board actions" }).focus(); // The filter row follows the last toolbar action.
       await page.keyboard.press("Tab");
       const boardAssigneeFocusOutline = (await page.evaluate(`(() => {
         const el = document.querySelector('[aria-label="Filter Tasks by assignee"]');
@@ -648,6 +646,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
       // 8. Doc reading, comment textarea, reply input, and CodeMirror editor
       await page.goto(`${server.url}/${hashForDoc(docRef)}`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: /^Comments/ }).click();
       const docComment = page.locator('textarea[aria-label="New comment"]');
       await docComment.waitFor();
       await docComment.click();
@@ -1256,6 +1255,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.locator(`a[href="${hashForTarget(anchoredThreadTarget)}"]`).first().click();
       const threadPane = page.locator(`section[aria-label="Thread under message ${seq55} of ${backlogTarget}"]`);
       await threadPane.waitFor();
+
+      expect(await threadPane.getAttribute("data-side-pane")).toBe("floating");
+      await threadPane.getByRole("button", { name: "Show side by side" }).click();
 
       const layoutAndAnchor = (await page.evaluate(`(() => {
         const side = document.querySelector('section[aria-label*="Thread under message ${seq55}"]');
@@ -2078,8 +2080,10 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       )) as [string, string];
       expect(callout[0] === "0px" && callout[1] !== "0px").toBe(true);
 
-      // Widen viewport to 1520x900: persistent side ToC rail appears without squeezing `.doc-prose` (<600px).
+      // A wide review keeps the compact contents until the reader closes comments.
       await page.setViewportSize({ width: 1520, height: 900 });
+      await page.locator(".doc-toc-top").waitFor();
+      await page.getByRole("button", { name: "Hide comments" }).click();
       const layout1520 = (await page.evaluate(`(() => {
         const topDisplay = getComputedStyle(document.querySelector('.doc-toc-top')).display;
         const sideDisplay = getComputedStyle(document.querySelector('.doc-toc-side')).display;
@@ -2134,7 +2138,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await dupCard.locator("button[title*='Jump']").count()).toBe(0);
 
       // 3. Public preview static ToC: click a ToC link ONCE inside the sandboxed reviewer iframe AND ONCE on `/p/:token`.
-      await page.getByRole("button", { name: "Public preview" }).click();
+      await page.getByRole("button", { name: `More actions for ${longDocRef}` }).click();
+      await page.getByRole("menuitem", { name: "Public preview" }).click();
       await page.getByRole("button", { name: "Save draft & run preflight" }).click();
       const previewIframe = page.frameLocator(`iframe[title="Visitor preview of ${longDocRef}"]`);
       await previewIframe.locator("details.pub-toc-mobile summary").click();
@@ -2190,7 +2195,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await signIn(mPage);
 
       await mPage.goto(`${server.url}/#/d/${longDocRef}`, { waitUntil: "networkidle" });
-      const topTocToggle = mPage.locator("nav.doc-toc-top > button");
+      const topTocToggle = mPage.locator("nav.doc-toc-top").getByRole("button", { name: /^Contents/ });
       await topTocToggle.waitFor();
       const topTocBox = await topTocToggle.boundingBox();
       expect(topTocBox?.height).toBeGreaterThanOrEqual(28);
@@ -2539,7 +2544,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
     }
   }, 45_000);
 
-  it("collapses and expands the right-hand Doc comments pane, promotes side ToC and wider prose at 1280px, preserves unseen needs_me while collapsed, and keeps mobile comments visible (T-106)", async ({ web }) => {
+  it("collapses and expands the right-hand Doc comments pane, promotes side ToC and wider prose at 1280px, preserves unseen needs_me while collapsed, and opens mobile comments on demand (T-106)", async ({ web }) => {
     const { api: callApi, browser, server, signIn, workspace } = web;
     const firstDoc = await callApi<{ doc: { ref: string } }>("POST", "/api/docs", {
       title: "T-106 Collapsible Comments Reading Layout",
@@ -2624,8 +2629,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await page.evaluate(`localStorage.getItem("pier.docCommentsCollapsed")`)).toBe("1");
       expect(await page.evaluate(`document.activeElement?.getAttribute("aria-controls")`)).toBe("doc-comments");
 
-      // At the exact same 1280x800 viewport, collapsing Comments promotes the left side ToC rail and widens `.doc-prose`
-      // to its full measure (42.5rem = 680px, about 40 Han characters to a line; T-240).
+      // At this same width, closing comments brings back the right-hand contents and widens the text.
       const afterCollapse = (await page.evaluate(`(() => ({
         topDisplay: getComputedStyle(document.querySelector('.doc-toc-top')).display,
         sideDisplay: getComputedStyle(document.querySelector('.doc-toc-side')).display,
@@ -2634,7 +2638,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(afterCollapse.topDisplay).toBe("none");
       expect(afterCollapse.sideDisplay).toBe("flex");
       expect(afterCollapse.proseWidth).toBeGreaterThan(beforeCollapse.proseWidth);
-      expect(afterCollapse.proseWidth).toBe(680);
+      expect(afterCollapse.proseWidth).toBeLessThanOrEqual(816);
 
       // Clicking the inline `[n]` badge in prose automatically expands Comments and highlights that comment card.
       await page.getByRole("button", { name: `Jump to comment ${anchored.comment.number}` }).click();
@@ -2884,11 +2888,12 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       }
 
       // Keep `pier.docCommentsCollapsed = "1"` and shrink viewport to mobile 375x812:
-      // stacked bottom Comments stays visible with zero horizontal overflow.
+      // The phone opens its own panel without changing the wide layout preference.
       await page.setViewportSize({ width: 375, height: 812 });
-      await expect.poll(async () => await commentsAside.isVisible()).toBe(true);
-      expect(await commentsToggle.count()).toBe(0);
-      expect(await commentsAside.getByRole("button", { name: "Hide comments" }).count()).toBe(0);
+      await expect.poll(async () => await commentsAside.isVisible()).toBe(false);
+      await page.getByRole("button", { name: /^Comments/ }).click();
+      await commentsAside.getByRole("button", { name: "Hide comments" }).waitFor();
+      expect(await page.evaluate('localStorage.getItem("pier.docCommentsCollapsed")')).toBe("1");
       const mobileCheck = (await page.evaluate(INSPECT_VIEWPORT_SCRIPT)) as ViewportCheckResult;
       expect(mobileCheck.docScrollWidth).toBeLessThanOrEqual(375);
       expect(mobileCheck.overflowingContainers).toEqual([]);
@@ -3038,7 +3043,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       );
       await releaseDialog.getByRole("link", { name: "Open in Board" }).click();
 
-      const quickFilter = page.locator("header").getByRole("button", { name: /^Not listed in this build\b/ });
+      const quickFilter = page.locator("header").getByRole("button", { name: /^Not in build\b/ });
       await expect.poll(async () => await quickFilter.getAttribute("aria-pressed")).toBe("true");
       expect(await page.locator('section[aria-labelledby^="board-column-"]').count()).toBe(1);
       await expect.poll(async () => await cardFor(sharedRefA).count()).toBe(1);
@@ -3277,6 +3282,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await expect.poll(async () => await activityNav.locator('[aria-label*="your attention"]').count()).toBe(0);
       const docRow = page.locator(`a[data-activity-target="${editedDocRef}"]`);
       expect((await docRow.locator('[aria-label*="unread"]').textContent())?.trim()).toBe("1");
+
+      await page.keyboard.press("Escape");
+      await taskPane.waitFor({ state: "detached" });
 
       // Filtering to unread threads now renders the tailored empty state with a one-click reset to All.
       await page.getByRole("group", { name: "Filter activity by type" }).getByRole("button", { name: "Threads", exact: true }).click();

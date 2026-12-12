@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * In Pier's Gather mark, the person is a circle and the agents are three square petals.
+ * Pier’s Callsign mark spells P in Morse code. The first dot serves as the beacon.
  * Coral calls for attention. Violet marks work in progress. All three fonts are self-hosted.
  */
 @theme {
@@ -45,7 +45,7 @@
   --color-signal-900: #7f1f3d;
   --color-signal-950: #752838;
   --color-working: #7340a1;
-  --color-petal: #4b213d;
+  --color-brand: #4b213d;
   --color-beacon: #ef4552;
 
   --radius-sm: 0.3125rem;
@@ -113,13 +113,18 @@
       --color-ink-400: #c4b1bd;
       --color-ink-500: #b29bad;
       --color-working: #ceabff;
-      --color-petal: #ffe9e0;
+      --color-brand: #ffe9e0;
       --color-beacon: #ff868b;
     }
     * {
       scrollbar-color: var(--color-ink-700) transparent;
     }
   }
+}
+
+/* A divider or any other message starts a new run with its own sender. */
+[data-release] + [data-release] [data-release-sender] {
+  visibility: hidden;
 }
 
 /* Keep messages a little larger than the controls around them, even in a narrow thread. */
@@ -396,45 +401,39 @@
 .doc-toc-side {
   display: none;
 }
-/*
- * Switch from the compact top ToC bar to the persistent left ToC rail based on the
- * actual inline width available to the Doc column (excluding the global sidebar and,
- * while open, the right-hand Comments pane), so prose is never squeezed at 1280px
- * and collapsing Comments promotes the side ToC rail and widens the reading column.
- */
+/* Comments take the place of the side contents. Keep the compact contents above the text during a review. */
+.doc-reader[data-review] {
+  max-width: 56.5rem;
+}
 @container doc-reader (min-width: 56rem) {
-  .doc-toc-top {
+  .doc-reader:not([data-review]) .doc-toc-top {
     display: none;
   }
-  .doc-reader-body {
+  .doc-reader:not([data-review]) .doc-reader-body {
     flex-direction: row;
     overflow: hidden;
   }
-  .doc-toc-side {
+  .doc-reader:not([data-review]) .doc-toc-side {
     display: flex;
   }
 }
 
-/*
- * A Doc's text, set for Chinese mixed with English (T-240): 17px, line height 1.8, and 40em to a line
- * (42.5rem = 680px, about 40 Han characters; the masthead in DocPage.tsx shares the width). Han and Latin
- * get a little space between them where the browser can (text-autospace), never inside code.
- */
+/* The masthead and body share a measure of up to 48 Han characters at 17px. */
 .doc-prose {
-  @apply max-w-[42.5rem] font-reading text-[1.0625rem] leading-[1.8];
+  @apply mx-auto max-w-[51rem] font-reading text-[1.0625rem] leading-[1.68];
   text-autospace: normal;
 }
 .doc-prose .markdown {
   line-height: inherit;
 }
 .doc-prose .markdown > * + * {
-  margin-top: 1em;
+  margin-top: 0.75rem;
 }
 .doc-prose .markdown li + li {
   margin-top: 0.3em;
 }
 .doc-prose .markdown :is(h1, h2, h3) {
-  @apply mt-8 leading-[1.4] font-semibold;
+  @apply mt-6 leading-[1.4] font-semibold;
 }
 .doc-prose .markdown > :is(h1, h2, h3, h4, h5, h6) + * {
   margin-top: 0.5em;
@@ -442,11 +441,14 @@
 .doc-prose .markdown > :first-child {
   margin-top: 0;
 }
+.doc-prose .markdown > h1 + h2 {
+  @apply mt-2.5 md:mt-3.5;
+}
 .doc-prose .markdown h1 {
-  @apply text-[1.75rem];
+  @apply text-2xl sm:text-[1.75rem];
 }
 .doc-prose .markdown h2 {
-  @apply text-[1.3rem];
+  @apply text-[1.1875rem] sm:text-[1.3rem];
 }
 .doc-prose .markdown h3 {
   @apply text-[1.125rem];
@@ -478,6 +480,28 @@
 }
 .doc-prose :is(code, pre, .diagram) {
   text-autospace: no-autospace;
+}
+
+@media screen {
+  .doc-prose .markdown :not(pre) > code {
+    @apply bg-ink-50 px-[3px] py-px text-[0.84em] ring-0 dark:bg-ink-800/60;
+    overflow-wrap: anywhere;
+  }
+  .doc-prose .markdown :not(pre) > code[data-doc-hash] {
+    @apply bg-transparent p-0 text-[0.81em] text-ink-500 break-all max-sm:text-[13px] dark:text-ink-300;
+  }
+}
+@media screen and (width < 48rem) {
+  .doc-prose .markdown > ul {
+    padding-left: 1.25rem;
+  }
+  /* When the keyboard comes up, give both replies and the comment box room to scroll into view. */
+  html[data-keyboard-open="true"] #doc-comments {
+    height: 100%;
+  }
+  #doc-comments {
+    overflow-y: auto;
+  }
 }
 
 [data-doc-highlighted="true"] {
@@ -849,7 +873,7 @@ th[data-doc-highlighted="true"] {
   .doc-toc-side,
   #doc-comments,
   [data-doc-draft-banner],
-  [data-doc-masthead-actions],
+  [data-doc-masthead] [data-references-entry],
   [aria-label="Selection actions"],
   .doc-prose button[aria-label^="Jump to comment "],
   .doc-prose button[aria-label^="Copy link to "],
@@ -1013,5 +1037,32 @@ th[data-doc-highlighted="true"] {
     color: #475569 !important;
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+}
+
+/* The last Board column can scroll clear of a floating panel without resizing the other columns. */
+[data-board-scroller] > :last-child {
+  position: relative;
+}
+
+[data-board-scroller] > :last-child::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  width: var(--covered, 0px);
+  height: 1px;
+  pointer-events: none;
+}
+
+/* A Doc opened in a panel has room for comments below the article, even on a wide desktop. */
+[data-side-pane] [data-doc-scroll-wrap] {
+  flex-direction: column;
+}
+@media (min-width: 48rem) {
+  [data-side-pane] #doc-comments {
+    width: 100%;
+    height: 42%;
+    border-left-width: 0;
+    border-top-width: 1px;
   }
 }

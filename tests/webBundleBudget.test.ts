@@ -44,6 +44,7 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/DocEditor-",
   "/assets/DocPage-",
   "/assets/Docs-",
+  "/assets/Settings-",
   "/assets/Manage-",
   "/assets/ManageUsage-",
   "/assets/Board-",

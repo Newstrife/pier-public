@@ -12,6 +12,7 @@ import {
   formatDocContributorsLabel,
   formatDocPrintColophon,
   formatDocPrintDate,
+  hasPendingDocComments,
   hasUnsavedDocDraft,
   isCommentSubmitChord,
   loadDocCommentsCollapsed,
@@ -52,6 +53,18 @@ describe("the Doc pages", () => {
       [3, [5, 7]],
       [4, []],
     ]);
+  });
+
+  it("opens a wide review for an open thread, unseen activity or a draft, including a draft reply", () => {
+    const root = comment(1, null);
+    const reply = comment(2, 1);
+    const resolved = { ...root, resolved: { by: "luo", at: root.created_at } };
+    expect(hasPendingDocComments({ comments: [] })).toBe(false);
+    expect(hasPendingDocComments({ comments: [root] })).toBe(true);
+    expect(hasPendingDocComments({ comments: [resolved, reply] })).toBe(false);
+    expect(hasPendingDocComments({ comments: [resolved, reply], unseen_comments: 1 })).toBe(true);
+    expect(hasPendingDocComments({ comments: [{ ...root, state: "draft" }] })).toBe(true);
+    expect(hasPendingDocComments({ comments: [resolved, { ...reply, state: "draft" }] })).toBe(true);
   });
 
   it("take a selection as a quote only when it occurs once in the text as written", () => {

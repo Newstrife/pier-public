@@ -186,7 +186,8 @@ export function spanOf(sinceText: string, untilText: string | undefined, now: Da
 }
 
 /** Where a message is: enough to count it; how the reader names it is read only for the items shown. */
-interface Place {
+export interface Place {
+  readonly room: string;
   readonly messageId: string;
   readonly conversationKind: string;
   readonly seq: number;
@@ -194,7 +195,8 @@ interface Place {
   readonly observed: { readonly rootId: string; readonly pair: readonly string[] } | null;
 }
 
-interface Read {
+export interface CollabRead {
+  readonly workrooms: Map<string, WorkroomEvent<Place>[]>;
   readonly reaches: Reach<Place>[];
   readonly actors: Map<string, CollabActorDto>;
 }
@@ -203,7 +205,8 @@ interface Read {
  * Every reach from `since` up to `until` the reader may see, read in one snapshot. `from`: only chat messages
  * that actor sent (a workroom's events are all read, for when each ask stopped waiting).
  */
-async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, from?: string): Promise<Read> {
+export async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, options: { from?: string; observe?: boolean } = {}): Promise<CollabRead> {
+  const { from } = options;
   const everyone = await tx.select({ id: actors.id, handle: actors.handle, kind: actors.kind, displayName: actors.displayName }).from(actors);
   const byId = new Map(everyone.map((actor) => [actor.id, actor.handle]));
   const byHandle = new Map<string, CollabActorDto>(
@@ -215,13 +218,14 @@ async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, fr
       return handle === undefined ? [] : [handle];
     });
   const inSpan = and(gte(messages.createdAt, since), lt(messages.createdAt, until));
-  const observe = isOwnerWebSession(reader);
+  const observe = options.observe === true && isOwnerWebSession(reader);
   const fromId = from === undefined ? undefined : everyone.find((actor) => actor.handle === from)?.id;
-  if (from !== undefined && fromId === undefined) return { reaches: [], actors: byHandle };
+  if (from !== undefined && fromId === undefined) return { reaches: [], actors: byHandle, workrooms: new Map() };
 
   const chats = await tx
     .select({
       messageId: messages.id,
+      room: messages.conversationId,
       conversationKind: conversations.kind,
       seq: messages.convSeq,
       at: messages.createdAt,
@@ -263,6 +267,7 @@ async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, fr
     const inDm = chat.rootKind === "dm" && (chat.conversationKind === "dm" || chat.conversationKind === "thread");
     const two = inDm ? (members.get(chat.rootId) ?? []) : [];
     const where: Place = {
+      room: chat.room,
       messageId: chat.messageId,
       conversationKind: chat.conversationKind,
       seq: chat.seq,
@@ -297,14 +302,14 @@ async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, fr
       task: `T-${event.taskNumber}`,
       content: event.content,
       metadata: event.metadata,
-      where: { messageId: event.messageId, conversationKind: "task", seq: event.seq, observed: null },
+      where: { room: event.conversationId, messageId: event.messageId, conversationKind: "task", seq: event.seq, observed: null },
     });
     workrooms.set(event.conversationId, list);
   }
   for (const list of workrooms.values()) reaches.push(...eventReaches(list, until));
 
   // An event may name a handle no actor has (any more): it reaches nobody to draw.
-  return { reaches: reaches.filter((reach) => byHandle.has(reach.from) && byHandle.has(reach.to)), actors: byHandle };
+  return { workrooms, reaches: reaches.filter((reach) => byHandle.has(reach.from) && byHandle.has(reach.to)), actors: byHandle };
 }
 
 async function snapshot<T>(db: DbPool, read: (tx: DbTx) => Promise<T>): Promise<T> {
@@ -314,7 +319,7 @@ async function snapshot<T>(db: DbPool, read: (tx: DbTx) => Promise<T>): Promise<
 /** `GET /api/collab`: who reached whom how many times, from `since` up to `until` or now. */
 export async function getCollab(db: DbPool, reader: Actor, query: CollabQuery, now = new Date()): Promise<CollabResponse> {
   const { since, until } = spanOf(query.since, query.until, now);
-  const { reaches, actors: known } = await snapshot(db, (tx) => readReaches(tx, reader, since, until));
+  const { reaches, actors: known } = await snapshot(db, (tx) => readReaches(tx, reader, since, until, { observe: true }));
   const edges = edgesOf(reaches);
   const handles = new Set(edges.flatMap((edge) => [edge.from, edge.to]));
   return {
@@ -332,7 +337,7 @@ export async function getCollab(db: DbPool, reader: Actor, query: CollabQuery, n
 export async function getCollabItems(db: DbPool, reader: Actor, query: CollabItemsQuery, now = new Date()): Promise<CollabItemsResponse> {
   const { since, until } = spanOf(query.since, query.until, now);
   return await snapshot(db, async (tx) => {
-    const { reaches } = await readReaches(tx, reader, since, until, query.from);
+    const { reaches } = await readReaches(tx, reader, since, until, { from: query.from, observe: true });
     const mine = reaches
       .filter((reach) => reach.from === query.from && reach.to === query.to)
       .toSorted((a, b) => b.at.getTime() - a.at.getTime() || b.where.seq - a.where.seq);

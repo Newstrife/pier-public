@@ -1,0 +1,38 @@
+import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
+
+import type { MessageDto } from "@pier/shared/protocol";
+import type { PaneRoute } from "../paneRoute.ts";
+
+interface WorkspacePane extends PaneRoute {
+  readonly docked: boolean;
+  readonly maximized: boolean;
+  readonly floating: boolean;
+  setDocked: Dispatch<SetStateAction<boolean>>;
+  setMaximized: Dispatch<SetStateAction<boolean>>;
+  show(href: string, opener?: HTMLElement | null, nested?: boolean): void;
+  inspect(message: MessageDto | string, where?: string, opener?: HTMLElement | null): void;
+  close(): void;
+}
+
+const paneMedia = () => window.matchMedia("(min-width: 64rem)");
+export const widePaneLayout = (): boolean => paneMedia().matches;
+export function subscribePaneLayout(notify: () => void): () => void {
+  const media = paneMedia();
+  media.addEventListener("change", notify);
+  return () => media.removeEventListener("change", notify);
+}
+
+export const PaneContext = createContext<WorkspacePane | null>(null);
+export const InsidePane = createContext(false);
+export function usePane(): WorkspacePane {
+  const pane = useContext(PaneContext);
+  if (!pane) throw new Error("A side panel needs its workspace.");
+  return pane;
+}
+
+/** A background conversation cannot be read through an opaque floating panel. */
+export function usePaneCovered(): boolean {
+  const pane = useContext(PaneContext);
+  const inside = useContext(InsidePane);
+  return inside ? Boolean(pane?.trace) : Boolean(pane?.floating);
+}

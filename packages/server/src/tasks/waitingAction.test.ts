@@ -39,6 +39,7 @@ const runnerPauses: RunnerPauses = {
   pauseRunner: () => Promise.reject(new Error("not used")),
   resumeRunner: () => Promise.reject(new Error("not used")),
   acceptsWork: () => true,
+  defaultIdleStopMinutes: () => undefined,
   async changePauseInOrder(work) {
     queued += 1;
     const { value, pause } = await work();

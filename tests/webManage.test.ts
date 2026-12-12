@@ -422,12 +422,13 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await assertMobileFit("Manage with all forms & folded details expanded on 375px");
 
       // Time zone section fits mobile width cleanly with >= 44px trigger and searchable popover.
-      const tzTrigger = page.locator("section#manage-time-zone").getByRole("button", { name: "Time zone" });
+      await page.goto(`${server.url}/#/settings`);
+      const tzTrigger = page.locator("section#settings-time-zone").getByRole("button", { name: "Time zone" });
       await tzTrigger.scrollIntoViewIfNeeded();
       expect((await tzTrigger.boundingBox())?.height).toBeGreaterThanOrEqual(44);
       await tzTrigger.click();
       await page.getByRole("searchbox", { name: "Search time zones" }).waitFor();
-      await assertMobileFit("Manage with Time zone picker open on 375px");
+      await assertMobileFit("Settings with Time zone picker open on 375px");
       await page.keyboard.press("Escape");
     } finally {
       // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
@@ -436,7 +437,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     }
   }, 45_000);
 
-  it("changes displayed times, day dividers, receipt tooltips, and usage tz live across tabs via Manage Time zone", async ({
+  it("changes displayed times, day dividers, receipt tooltips, and usage tz live across tabs via Settings", async ({
     web: { browser, database, server, signIn, workspace },
   }) => {
     // Seed two messages 1h45m apart that share a day in America/Los_Angeles (Jun 15 08:30 & 10:15 PDT)
@@ -487,11 +488,11 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     });
 
     const chatPage = await context.newPage();
-    const managePage = await context.newPage();
+    const settingsPage = await context.newPage();
     const requestedUsageTzs: string[] = [];
 
     try {
-      managePage.on("request", (request) => {
+      settingsPage.on("request", (request) => {
         const url = new URL(request.url());
         if (url.pathname === "/api/usage") {
           const tz = url.searchParams.get("tz");
@@ -503,10 +504,10 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await chatPage.goto(`${server.url}/#/c/${encodeURIComponent(tzChannel.name!)}`, { waitUntil: "networkidle" });
       await chatPage.getByText("TZ-CHECK-SECOND message after Shanghai midnight").waitFor();
 
-      await managePage.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
-      await managePage.waitForSelector('h1:has-text("Manage")');
+      await settingsPage.goto(`${server.url}/#/settings`, { waitUntil: "networkidle" });
+      await settingsPage.waitForSelector('h1:has-text("Settings")');
 
-      const tzSection = managePage.locator("section#manage-time-zone");
+      const tzSection = settingsPage.locator("section#settings-time-zone");
       expect(await tzSection.textContent()).toContain("Applies to this browser.");
       const tzTrigger = tzSection.getByRole("button", { name: "Time zone" });
       expect(await tzTrigger.textContent()).toContain("Browser default (America/Los_Angeles)");
@@ -523,14 +524,14 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       expect(receiptTitleLa).toContain("Jun 15");
       expect(await chatPage.locator("[data-day-divider]").count()).toBe(0);
 
-      // Pick Asia/Shanghai in Manage (Tab B); Tab A updates live via StorageEvent without reload.
+      // Pick Asia/Shanghai in Settings (Tab B); Tab A updates live via StorageEvent without reload.
       await tzTrigger.click();
-      const search = managePage.getByRole("searchbox", { name: "Search time zones" });
+      const search = settingsPage.getByRole("searchbox", { name: "Search time zones" });
       await search.fill("shanghai");
-      await managePage.getByRole("option", { name: "Asia/Shanghai" }).click();
+      await settingsPage.getByRole("option", { name: "Asia/Shanghai" }).click();
 
       expect(await tzTrigger.textContent()).toContain("Asia/Shanghai");
-      expect(await managePage.evaluate(() => localStorage.getItem("pier.displayTimeZone"))).toBe("Asia/Shanghai");
+      expect(await settingsPage.evaluate(() => localStorage.getItem("pier.displayTimeZone"))).toBe("Asia/Shanghai");
 
       // Tab A now splits Jun 15 and Jun 16 with a day divider, updates times and inline receipt hover title.
       await chatPage.locator("[data-day-divider]").first().waitFor();
@@ -543,16 +544,16 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       expect(receiptTitleSh).not.toBe(receiptTitleLa);
 
       // Workspace usage page requests and renders the selected time zone.
-      await managePage.goto(`${server.url}/#/manage/usage`, { waitUntil: "networkidle" });
-      await managePage.getByText("Runs count on the day they started in").waitFor();
+      await settingsPage.goto(`${server.url}/#/manage/usage`, { waitUntil: "networkidle" });
+      await settingsPage.getByText("Runs count on the day they started in").waitFor();
       expect(requestedUsageTzs).toContain("Asia/Shanghai");
-      expect(await managePage.locator("code", { hasText: "Asia/Shanghai" }).first().isVisible()).toBe(true);
+      expect(await settingsPage.locator("code", { hasText: "Asia/Shanghai" }).first().isVisible()).toBe(true);
 
       // Selecting Browser default clears localStorage and reverts Tab A back to Los Angeles.
-      await managePage.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await settingsPage.goto(`${server.url}/#/settings`, { waitUntil: "networkidle" });
       await tzTrigger.click();
-      await managePage.getByRole("option", { name: /^Browser default/ }).click();
-      expect(await managePage.evaluate(() => localStorage.getItem("pier.displayTimeZone"))).toBeNull();
+      await settingsPage.getByRole("option", { name: /^Browser default/ }).click();
+      expect(await settingsPage.evaluate(() => localStorage.getItem("pier.displayTimeZone"))).toBeNull();
       await expect.poll(() => chatPage.locator("[data-day-divider]").count()).toBe(0);
     } finally {
       await context.close();

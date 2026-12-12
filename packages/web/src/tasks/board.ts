@@ -386,8 +386,33 @@ export function visibleBoardColumns(
   );
 }
 
+/** The two groups in a stack keep their own headings and scroll positions. The keyboard sees one sequence of cards. */
+interface BoardLane {
+  readonly top: BoardColumn;
+  readonly bottom?: BoardColumn;
+  readonly cards: readonly TaskCard[];
+}
+
+export function boardLanes(columns: readonly BoardColumn[], stack: boolean): BoardLane[] {
+  if (!stack) return columns.map((top) => ({ top, cards: top.cards }));
+  const running = columns.find((column) => column.id === "running");
+  const unattended = columns.find((column) => column.id === "unattended");
+  const lanes: BoardLane[] = [];
+  for (const column of columns) {
+    if (running && unattended && column === unattended) continue;
+    if (column === running && unattended) {
+      lanes.push({ top: running, bottom: unattended, cards: [...running.cards, ...unattended.cards] });
+    } else {
+      lanes.push({ top: column, cards: column.cards });
+    }
+  }
+  return lanes;
+}
+
+type CardColumn = Pick<BoardColumn, "cards">;
+
 /** The first Task card visible on the board across left-to-right columns, or `undefined` when empty. */
-export function firstVisibleBoardCard(columns: readonly BoardColumn[]): string | undefined {
+export function firstVisibleBoardCard(columns: readonly CardColumn[]): string | undefined {
   for (const column of columns) {
     const first = column.cards[0]?.task.ref;
     if (first !== undefined) return first;
@@ -396,7 +421,7 @@ export function firstVisibleBoardCard(columns: readonly BoardColumn[]): string |
 }
 
 /** True when `ref` appears in any of the given `columns`. */
-export function hasBoardCard(columns: readonly BoardColumn[], ref: string): boolean {
+export function hasBoardCard(columns: readonly CardColumn[], ref: string): boolean {
   const wanted = ref.toUpperCase();
   return columns.some((column) => column.cards.some((card) => card.task.ref === wanted));
 }
@@ -407,7 +432,7 @@ export function hasBoardCard(columns: readonly BoardColumn[], ref: string): bool
  * nearest non-empty column in that direction, clamping the row index.
  */
 export function stepBoardCard(
-  columns: readonly BoardColumn[],
+  columns: readonly CardColumn[],
   currentRef: string,
   direction: BoardDirection,
 ): string | undefined {
@@ -438,7 +463,7 @@ export function stepBoardCard(
  * from `currentRef` across cards and columns.
  */
 export function resolveBoardKeyTarget(
-  columns: readonly BoardColumn[],
+  columns: readonly CardColumn[],
   currentRef: string | undefined,
   direction: BoardDirection,
 ): string | undefined {

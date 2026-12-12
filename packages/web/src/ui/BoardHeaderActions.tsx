@@ -1,14 +1,13 @@
 import type { Ref } from "react";
 import { COLLAB_HASH, navigateHash } from "../routes.ts";
 import type { BoardFocus } from "../tasks/board.ts";
-import { Icon, OUTLINE_BUTTON, PRESSED_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { Icon, PRIMARY_BUTTON, PRESSED_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { MoreMenu, type MenuAction } from "./kit.tsx";
+import { useBoardMedia } from "./useBoardMedia.ts";
 
 /**
- * On a phone the header keeps one focus toggle, New Task and a "More" menu on the title's line (T-355):
- * the rest goes into the menu. Waiting on me and Not listed in this build exclude each other, so they share
- * the toggle's place: the one that is on shows there, pressed, and the other is in the menu.
- * The visible buttons stay compact; an `after:` box (measured from inside the border) stretches their touch target to the 44px line.
+ * Mark all read and Collab share the More menu on every screen. On phones the two focus filters share
+ * one place in the header and the other filter moves to the menu.
  */
 const PHONE_TARGET = "relative max-[360px]:gap-1 max-[360px]:px-1.5 max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2.5";
 
@@ -38,55 +37,40 @@ export function BoardHeaderActions({
 }) {
   const onlyMine = focus === "waiting_on_me";
   const onlyNotInBuild = focus === "not_in_build";
-  const phoneMenu: MenuAction[] = [];
-  if (hasUnreadTasks && !markingAllRead) phoneMenu.push({ label: "Mark all read", onSelect: onMarkAllRead });
-  if (onlyNotInBuild) {
-    phoneMenu.push({ label: `Waiting on me${waitingCount > 0 ? ` (${waitingCount})` : ""}`, onSelect: () => onFocus("waiting_on_me") });
-  } else if (releaseTracked) {
-    phoneMenu.push({
+  const menu: MenuAction[] = [];
+  if (hasUnreadTasks && !markingAllRead) menu.push({ label: "Mark all read", onSelect: onMarkAllRead });
+  menu.push({ label: "Collab", onSelect: () => navigateHash(COLLAB_HASH, "push") });
+  const phone = useBoardMedia("(width < 40rem)");
+  if (phone && onlyNotInBuild) {
+    menu.push({ label: `Waiting on me${waitingCount > 0 ? ` (${waitingCount})` : ""}`, onSelect: () => onFocus("waiting_on_me") });
+  } else if (phone && releaseTracked) {
+    menu.push({
       label: `Not listed in this build${undeployedCount === "" ? "" : ` (${undeployedCount})`}`,
       onSelect: () => onFocus("not_in_build"),
     });
   }
-  phoneMenu.push({ label: "Collab", onSelect: () => navigateHash(COLLAB_HASH, "push") });
 
   return (
-    <div className="ml-auto flex flex-wrap items-center gap-1.5 max-[360px]:gap-1 max-sm:min-h-11 max-sm:flex-nowrap sm:order-last">
-      {hasUnreadTasks && (
-        <button type="button" className={`${QUIET_BUTTON} max-sm:hidden`} title="Mark all read" disabled={markingAllRead} onClick={onMarkAllRead}>
-          <Icon name="check" className="my-px hidden size-3.5 lg:@max-[40rem]:block" />
-          <span className="lg:@max-[40rem]:sr-only">{markingAllRead ? "Marking…" : "Mark all read"}</span>
-        </button>
-      )}
+    <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 max-[360px]:gap-1 max-sm:min-h-11 max-sm:flex-nowrap">
       {releaseTracked && (
         <button
           type="button"
           aria-pressed={onlyNotInBuild}
           title="Done Tasks with merged pull requests not listed in this server build"
           onClick={() => onFocus(onlyNotInBuild ? "all" : "not_in_build")}
-          className={`${onlyNotInBuild ? PRESSED_BUTTON : `${OUTLINE_BUTTON} max-sm:hidden`} ${PHONE_TARGET}`}
+          className={`${onlyNotInBuild ? PRESSED_BUTTON : `${QUIET_BUTTON} max-sm:hidden`} ${PHONE_TARGET}`}
         >
-          <span className="max-sm:hidden lg:@max-[40rem]:hidden">Not listed in this build</span>
-          <span className="hidden max-sm:inline lg:@max-[40rem]:inline">Not in build</span>
+          Not in build
           {undeployedCount !== "" && (
-            <span className="inline-flex min-w-4 items-center justify-center rounded bg-sky-600 px-1 text-center text-[11px] leading-4 font-semibold text-white tabular-nums dark:bg-sky-500">
-              {undeployedCount}
-            </span>
+            <span className="font-semibold text-sky-800 tabular-nums dark:text-sky-300">{undeployedCount}</span>
           )}
         </button>
       )}
-      <a
-        href={COLLAB_HASH}
-        title="Who reached whom: mentions, direct messages, Tasks given and questions asked"
-        className={`${OUTLINE_BUTTON} max-sm:hidden`}
-      >
-        Collab
-      </a>
       <button
         type="button"
         aria-pressed={onlyMine}
         onClick={() => onFocus(onlyMine ? "all" : "waiting_on_me")}
-        className={`${onlyMine ? PRESSED_BUTTON : OUTLINE_BUTTON} ${onlyNotInBuild ? "max-sm:hidden" : ""} ${PHONE_TARGET}`}
+        className={`rounded-md ${onlyMine ? PRESSED_BUTTON : QUIET_BUTTON} ${!onlyMine && waitingCount > 0 ? "bg-signal-50/60 text-signal-700 dark:bg-signal-950/40 dark:text-signal-300" : "text-ink-900 dark:text-ink-100"} ${onlyNotInBuild ? "max-sm:hidden" : ""} ${PHONE_TARGET}`}
       >
         Waiting on me
         {waitingCount > 0 && (
@@ -95,15 +79,15 @@ export function BoardHeaderActions({
           </span>
         )}
       </button>
-      <button ref={newTaskButtonRef} type="button" onClick={onNewTask} title="New Task" className={`${OUTLINE_BUTTON} ${PHONE_TARGET}`}>
+      <button ref={newTaskButtonRef} type="button" onClick={onNewTask} title="New Task" className={`${PRIMARY_BUTTON} rounded-md font-semibold ${PHONE_TARGET}`}>
         <Icon name="plus" className="my-px size-3.5" />
         <span className="max-sm:sr-only lg:@max-[40rem]:sr-only">New Task</span>
       </button>
       <MoreMenu
         label="More Board actions"
-        actions={phoneMenu}
+        actions={menu}
         align="end"
-        triggerClassName="relative sm:hidden after:absolute after:inset-x-0 after:-inset-y-2"
+        triggerClassName="relative max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2"
       />
     </div>
   );

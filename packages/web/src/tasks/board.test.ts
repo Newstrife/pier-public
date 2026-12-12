@@ -15,6 +15,7 @@ import {
   arrangeBoard,
   asksAnAgent,
   BOARD_COLUMNS,
+  boardLanes,
   buildCreateTaskBody,
   cardFor,
   columnOf,
@@ -104,6 +105,28 @@ describe("the board's columns", () => {
 
     expect(columns.map((column) => column.title)).toEqual(["Waiting on you", "Running", "Waiting", "Unattended", "In progress", "To do", "Backlog", "Closed"]);
     expect(refsOf(columns)).toEqual({ backlog: ["T-5"], todo: ["T-9", "T-6"], in_progress: ["T-7"], requests: [], running: [], unattended: [], waiting: ["T-8"], closed: ["T-2", "T-1"] });
+  });
+
+  it("moves vertically between Running and Unattended, and sideways to the corresponding row in Waiting", () => {
+    const groups = arrangeBoard({
+      open: [task(1, "in_progress"), task(2, "in_progress", { assignee: "keel" }), task(4, "waiting"), task(5, "waiting")],
+      closed: [],
+      inbox: [],
+      runs: [runIn("room-1", "running")],
+      viewerKind: "human",
+      agents: new Set(["keel"]),
+      queued: [],
+      wakes: [],
+    }).filter((column) => column.cards.length > 0);
+    expect(boardLanes(groups, false).map(({ top }) => top.id)).toEqual(["running", "waiting", "unattended"]);
+    const lanes = boardLanes(groups, true);
+    expect(lanes.map(({ top, bottom }) => [top.id, bottom?.id])).toEqual([["running", "unattended"], ["waiting", undefined]]);
+    expect(stepBoardCard(lanes, "T-1", "down")).toBe("T-2");
+    expect(stepBoardCard(lanes, "T-2", "up")).toBe("T-1");
+    expect(stepBoardCard(lanes, "T-2", "right")).toBe("T-5");
+    expect(stepBoardCard(lanes, "T-5", "left")).toBe("T-2");
+    expect(boardLanes(groups.filter((g) => g.id !== "running"), true).map(({ top }) => top.id)).toEqual(["waiting", "unattended"]);
+    expect(boardLanes(groups.filter((g) => g.id !== "unattended"), true).map(({ top }) => top.id)).toEqual(["running", "waiting"]);
   });
 
   it("order closed Tasks by when they were last changed, not by their number", () => {

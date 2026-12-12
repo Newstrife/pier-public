@@ -1,6 +1,6 @@
 /** What the Doc pages decide without touching the page: comment threads, quotes, and conflict choices. */
 
-import type { DocBlockDto, DocCommentDto, DocConflict, DocConflictResolution, DocDto } from "@pier/shared/protocol";
+import type { DocBlockDto, DocCommentDto, DocCommentsResponse, DocConflict, DocConflictResolution, DocDto } from "@pier/shared/protocol";
 
 import { isImeComposing, type KeyEventLike } from "../keyboard.ts";
 import type { DocEditDraft } from "./docEditDrafts.ts";
@@ -29,6 +29,13 @@ export function threadsOf(comments: readonly DocCommentDto[]): Thread[] {
 
 /** Comments that are the reader's drafts, in threads or alone. */
 export const draftsOf = (comments: readonly DocCommentDto[]): DocCommentDto[] => comments.filter((comment) => comment.state === "draft");
+
+/** The first reply from the server sets the wide layout for this visit. Resolved replies alone do not open it. */
+export function hasPendingDocComments({ comments, unseen_comments }: DocCommentsResponse): boolean {
+  return (unseen_comments ?? 0) > 0 || comments.some(
+    (comment) => comment.state === "draft" || (comment.reply_to === null && comment.resolved === null),
+  );
+}
 
 export type QuoteCheck = { readonly ok: true; readonly quote: string } | { readonly ok: false; readonly reason: string };
 

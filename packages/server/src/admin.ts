@@ -26,6 +26,7 @@ import {
   type RunnerResponse,
   type RunnerSelfResponse,
   type RunnersResponse,
+  type UpdateRunnerBody,
   type RuntimeCatalogDto,
 } from "@pier/shared/protocol";
 
@@ -39,7 +40,7 @@ import { claimChannelName, lockChannelNames } from "./conversations/channelNames
 import { actors, conversationMembers, conversations, runners, runs, sideQuestions, tasks, type RunnerMachineReading } from "./db/schema.ts";
 import { ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "./errors.ts";
 import { listLimits } from "./runs/credentialLimits.ts";
-import { taskSlotsOfConfig } from "./runs/orchestrator.ts";
+import { idleStopOfConfig, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
 import { endRun, type EndedRun } from "./runs/runLifecycle.ts";
 import { pauseColumns, pauseOf, protocolsOf, speaksWith } from "./runs/runnerPause.ts";
 
@@ -734,14 +735,13 @@ export async function listManagedAgents(db: DbPool, caller: Actor): Promise<Mana
   };
 }
 
-/** Every runner, with whether its daemon is connected and the agents that work on it. */
 /** Whether each runner's daemon is connected, and whether it is given work (the orchestrator's `acceptsWork`). */
 export interface RunnerLiveness {
   isOnline(runnerId: string): boolean;
+  defaultIdleStopMinutes?(runnerId: string): number | undefined;
   acceptsWork(runnerId: string): boolean;
   /** How many limit resets its daemon is spending now (runs/runtimeUsage.ts). */
   resetsInFlight(runnerId: string): number;
-  /** Fallback `task_slots` when `runners.config.task_slots` is unset. */
   readonly defaultTaskSlots?: number | undefined;
 }
 
@@ -777,6 +777,8 @@ function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLi
     pause: pauseOf(row) ?? null,
     accepts_work: liveness.acceptsWork(row.id),
     task_slots: taskSlotsOfConfig(row.config, liveness.defaultTaskSlots ?? DEFAULT_TASK_SLOTS),
+    idle_stop_minutes: idleStopOfConfig(row.config),
+    default_idle_stop_minutes: liveness.defaultIdleStopMinutes?.(row.id),
     machine: { memory: row.machine?.memory ?? null, disk: row.machine?.disk ?? null },
   };
 }
@@ -838,34 +840,32 @@ export async function describeRunner(db: DbPool, runnerId: string, liveness: Run
   };
 }
 
-/**
- * Renames a runner, sets `task_slots` in its config (merging into whatever else `runners.config` holds), or both.
- * Everything that keeps a runner keeps its id, so a rename changes only what is shown and what `--runner` takes;
- * its old name is free for another runner at once. Turns already in flight continue; the next reconcile pass uses
- * the new cap.
- */
+/** Rename by id and merge only the settings supplied. The next pass uses them without interrupting live Runs. */
 export async function updateRunner(
   db: DbPool,
   caller: Actor,
   runnerId: string,
-  options: { readonly name?: string | undefined; readonly taskSlots?: number | undefined },
+  options: UpdateRunnerBody,
   liveness: RunnerLiveness,
 ): Promise<RunnerResponse> {
   requireOwner(caller);
-  const { name, taskSlots } = options;
-  if (name === undefined && taskSlots === undefined) throw new InvalidRequestError("Give a new name, task_slots, or both.");
+  const { name, task_slots, idle_stop_minutes } = options;
+  const settings = task_slots !== undefined || idle_stop_minutes !== undefined;
+  if (name === undefined && !settings) throw new InvalidRequestError("Give a name, task_slots or idle_stop_minutes.");
+  const base = idle_stop_minutes === null ? sql`${runners.config} - 'idle_stop_minutes'` : runners.config;
+  const patch = JSON.stringify({ task_slots, idle_stop_minutes: idle_stop_minutes ?? undefined });
   const row = await db.transaction(async (tx) => {
     if (name !== undefined) {
       const [current] = await tx.select({ name: runners.name }).from(runners).where(eq(runners.id, runnerId));
       if (current === undefined) throw new RunnerNotFoundError("No such computer.");
-      if (current.name === name && taskSlots === undefined) throw new InvalidRequestError(`The computer is called ${name} already.`);
+      if (current.name === name && !settings) throw new InvalidRequestError(`The computer is called ${name} already.`);
       await claimRunnerName(tx, name, runnerId);
     }
     const [updated] = await tx
       .update(runners)
       .set({
         ...(name === undefined ? {} : { name }),
-        ...(taskSlots === undefined ? {} : { config: sql`${runners.config} || ${JSON.stringify({ task_slots: taskSlots })}::jsonb` }),
+        ...(settings ? { config: sql`(${base}) || ${patch}::jsonb` } : {}),
       })
       .where(eq(runners.id, runnerId))
       .returning(runnerColumns);

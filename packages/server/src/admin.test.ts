@@ -365,6 +365,25 @@ describe("managing computers, agents and channels from the web page", () => {
     expect((await api.call(owner(), "GET", "/api/channels/nowhere/members")).error?.code).toBe("INVALID_REQUEST");
   });
 
+  it("merges or clears just the owner's idle timer on one computer", async () => {
+    const [local] = await database.db.select().from(runners).where(eq(runners.name, "local"));
+    const path = `/api/runners/${local!.id}`;
+    const page = apiClient(createApp({ db: database.db, isDraining: () => false }));
+    const patch = (body: unknown) => page.call<RunnerResponse>(owner(), "PATCH", path, { body });
+    await database.db.update(runners).set({ config: { note: "keep-me" } }).where(eq(runners.id, local!.id));
+    for (const idle_stop_minutes of [-1, 1.5, 10081, "15", false]) {
+      expect((await patch({ idle_stop_minutes })).error?.code).toBe("INVALID_REQUEST");
+    }
+    const agent = await inTx((tx) => issueActorToken(tx, scoutId()));
+    expect((await page.call(agent, "PATCH", path, { body: { idle_stop_minutes: 0 } })).status).toBe(403);
+    expect((await patch({ idle_stop_minutes: 10080, task_slots: 7 })).body.runner).toMatchObject({ idle_stop_minutes: 10080, task_slots: 7 });
+    expect((await patch({ idle_stop_minutes: 0 })).body.runner.idle_stop_minutes).toBe(0);
+    expect((await patch({ task_slots: 3 })).body.runner.idle_stop_minutes).toBe(0);
+    expect((await patch({ idle_stop_minutes: null })).body.runner.idle_stop_minutes).toBeNull();
+    const [stored] = await database.db.select().from(runners).where(eq(runners.id, local!.id));
+    expect(stored?.config).toEqual({ note: "keep-me", task_slots: 3 });
+  });
+
   it("changes a computer's task_slots, preserving other config keys and refusing bad values or non-owners (T-76)", async () => {
     const [local] = await database.db.select({ id: runners.id }).from(runners).where(eq(runners.name, "local"));
     await database.db.update(runners).set({ config: { note: "keep-me" } }).where(eq(runners.id, local!.id));

@@ -247,7 +247,7 @@ Rehearse recovery away from production, without runners, public traffic or outbo
 
 ### Release, verify and roll back
 
-Our private automation waits for green CI on `main`, leaves at least 30 minutes between automatic releases and rehearses against disposable Postgres. It promotes the tested image by digest. Database migrations and new runner packages wait for approval. The public mirror provides source snapshots. Use this checklist for a manual release.
+Our private automation waits for green CI on `main`, leaves at least 15 minutes between automatic releases and rehearses against disposable Postgres. It promotes the tested image by digest. Database migrations and new runner packages wait for approval. The public mirror provides source snapshots. Use this checklist for a manual release.
 
 1. **Record the working release.** Save the checkout commit, configuration, runner files and the full image reference from `fly image show --app "$APP"` (`registry.fly.io/…@sha256:…`). Record the mounted volume and connected computers. Use `fly releases --app "$APP" --image` to check the release history. Keep a copy of the working `pier.fly.toml` so you can restore it for rollback.
 2. **Rehearse.** Compare `packages/server/drizzle/` between releases and record the applied migration hashes before and after the rehearsal. Test the upgrade against a disposable copy with the previous schema. Take a [coordinated backup](#back-up-all-three-stores) before changing production. Reuse the previous runner files, or [build and verify](#build-the-runner-package) a new package from the target commit.
@@ -257,7 +257,7 @@ Our private automation waits for green CI on `main`, leaves at least 30 minutes 
 
 ## Task notifications
 
-Pier sends a reminder when a Task waits for your answer or approval. On an HTTPS installation, open **Device notifications** in the sidebar, choose a lock-screen preview and select **Enable notifications**. On iPhone and iPad, first add Pier to the Home Screen and open it there. A notification opens the Task for the signed-in recipient. Signing out ends delivery for that installation. Each account can enable notifications on up to 16 installations, with up to four sharing a sign-in. Turning off notifications on an installation frees its slot.
+Pier sends a reminder when a Task waits for your answer or approval. On iPhone and iPad, first add Pier to the Home Screen and open it there. On an HTTPS installation, open **Settings** from your account menu or from **More** on a phone. Under **Device notifications**, choose a lock-screen preview and select **Enable notifications**. A notification opens the Task for the signed-in recipient. Signing out ends delivery for that installation. Each account can enable notifications on up to 16 installations, with up to four sharing a sign-in. Turning off notifications on an installation frees its slot.
 
 When several Tasks need attention at once, the system keeps the first reminders in delivery order. Up to three Tasks from one sender and twelve in total can await delivery to one person. Additional Tasks appear in the inbox and count toward the badge on the next delivery. Each minute the server admits up to 12 reminder events from one sender and 48 for one recipient, across all their devices.
 

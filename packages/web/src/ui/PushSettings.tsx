@@ -1,4 +1,3 @@
-import type { Dialog } from "@base-ui/react/dialog";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -9,8 +8,6 @@ import {
 } from "../pwa/harbourChime.ts";
 import { configurePush, DEFAULT_PUSH_PREVIEW, disablePush, hasWebPush } from "../pwa/pushSettings.ts";
 import { loadSessionKey } from "../session.ts";
-import { ALERT, CHIP, FIELD, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, TONE } from "./bits.tsx";
-import { ModalDialog } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 export interface DeviceNotificationsState {
@@ -30,8 +27,7 @@ export interface DeviceNotificationsState {
 
 /**
  * Keeps an enabled Web Push subscription synchronized in the background across reloads, tab
- * visibility changes, and service-worker push subscription renewals, even while the settings
- * dialog and sidebar account menu remain closed.
+ * visibility changes, and service-worker push subscription renewals, even when Settings is closed.
  */
 export function useDeviceNotifications(): DeviceNotificationsState {
   const { api, me, canSend } = useSession();
@@ -160,114 +156,4 @@ export function useDeviceNotifications(): DeviceNotificationsState {
     resetDraft,
     save,
   };
-}
-
-export function DeviceNotificationsDialog({
-  open,
-  onClose,
-  state,
-  finalFocus,
-}: {
-  readonly open: boolean;
-  onClose(): void;
-  readonly state: DeviceNotificationsState;
-  readonly finalFocus?: Dialog.Popup.Props["finalFocus"];
-}) {
-  const { canSend } = useSession();
-  const { resetDraft } = state;
-
-  useEffect(() => {
-    if (open) resetDraft();
-  }, [open, resetDraft]);
-
-  return (
-    <ModalDialog
-      open={open}
-      onClose={onClose}
-      finalFocus={finalFocus}
-      title="Device notifications"
-      subtitle="Push alerts on this browser or installed app when someone mentions you, messages you directly, or waits on you."
-    >
-      {state.supported ? (
-        <div className="space-y-4 px-4 py-4 text-sm">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-ink-800 dark:text-ink-200">Status on this device</span>
-            <span className={`${CHIP} ${state.enabled ? TONE.emerald : TONE.neutral}`}>{state.enabled ? "On" : "Off"}</span>
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="device-notification-preview" className="block text-xs font-medium text-ink-600 dark:text-ink-400">
-              Notification preview
-            </label>
-            <select
-              id="device-notification-preview"
-              className={`${FIELD} block w-full`}
-              value={state.preview ? "show" : "hide"}
-              onChange={(event) => state.setPreview(event.target.value === "show")}
-              disabled={state.busy}
-            >
-              <option value="hide">Hide content</option>
-              <option value="show">Show source and summary</option>
-            </select>
-          </div>
-          {state.error !== "" && (
-            <p role="status" className={ALERT}>
-              {state.error}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              className={PRIMARY_BUTTON}
-              disabled={state.busy || !canSend}
-              onClick={() => void state.save(false)}
-            >
-              {state.enabled ? "Save preview" : "Enable notifications"}
-            </button>
-            {state.enabled && (
-              <button
-                type="button"
-                className={OUTLINE_BUTTON}
-                disabled={state.busy || !canSend}
-                onClick={() => void state.save(true)}
-              >
-                Turn off notifications
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <p className="px-4 py-5 text-sm leading-relaxed text-ink-600 dark:text-ink-300">
-          On iPhone or iPad, add Pier to your Home Screen and open it there to enable notifications.
-        </p>
-      )}
-      <div className="space-y-3 border-t border-ink-200 bg-ink-50/60 p-4 text-sm dark:bg-ink-900/60 dark:border-ink-700/80">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="font-semibold text-ink-900 dark:text-ink-100">Harbour chime</p>
-            <p className="mt-1 text-[13px] leading-relaxed text-ink-600 dark:text-ink-300">
-              Play a soft two-tone chime in background tabs for new mentions, direct messages, or Tasks waiting on you.
-            </p>
-          </div>
-          <span className={`${CHIP} shrink-0 ${state.chimeEnabled ? TONE.emerald : TONE.neutral}`}>
-            {state.chimeEnabled ? "On" : "Off"}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={state.chimeEnabled}
-            aria-label="Harbour chime"
-            className={state.chimeEnabled ? PRESSED_BUTTON : OUTLINE_BUTTON}
-            onClick={() => state.setChimeEnabled(!state.chimeEnabled)}
-          >
-            {state.chimeEnabled ? "Chime on" : "Chime off"}
-          </button>
-          <button type="button" className={OUTLINE_BUTTON} onClick={() => state.previewChime()}>
-            Preview
-          </button>
-        </div>
-      </div>
-    </ModalDialog>
-  );
 }

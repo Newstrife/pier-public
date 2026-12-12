@@ -170,6 +170,8 @@ export interface ThreadProps {
   readonly maximized: boolean;
   /** Hidden while another floating pane (such as a message debug trace) temporarily takes its place. */
   readonly hidden?: boolean;
+  /** Activity uses the arrow keys to browse rows without moving focus into the reply box. */
+  readonly keepListFocus?: boolean;
   readonly onLocateRoot?: (() => void) | undefined;
   readonly onDebug?: ((message: MessageDto, conversationTarget: string, opener?: HTMLElement | null) => void) | undefined;
   readonly debugMessageId?: string | undefined;
@@ -199,6 +201,7 @@ export function Thread({
   counts,
   maximized,
   hidden = false,
+  keepListFocus = false,
   onLocateRoot,
   onDebug,
   debugMessageId,
@@ -493,6 +496,7 @@ export function Thread({
           ) : (
             /* Files go to the channel: a thread is seen by exactly those who see it, and may not exist before this reply. */
             <Composer
+              autoFocus={!keepListFocus}
               placeholder={composerPlaceholder}
               hint={`Reply in ${threadTarget(channel, seq)}`}
               action="Reply"

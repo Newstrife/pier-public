@@ -40,7 +40,11 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    From a direct conversation, --home a public channel or --everyone may
                                    name another Home, so that someone not in it can take the Task
       --brief <file|->             what whoever takes the Task needs to know beyond its title (- is standard input):
-                                   said in the workroom together with the Task, so its session starts with it
+                                   said in the workroom together with the Task, so its session starts with it.
+                                   That session has none of your conversation: write out the question and what is
+                                   known, never "as above". A link to an attachment lets nobody in: it opens only
+                                   for whoever sees the conversation it was posted in. Attach it again in the Task's
+                                   Home first, if everyone there may see it (pier manual tasks)
       --depends-on <T-n>           a Task that must be done first (repeatable)
       --assign <@handle>           who is responsible
       --backlog                    not to be picked up yet
@@ -57,17 +61,23 @@ export const TASK_HELP = `Usage: pier task <command> [options]
   claim <T-n>                    Take a Task and start it
   workspace [path]               In a Task's own session: a git worktree for the Task of the repository
                                  at path (default: where you are), on a branch of its own. Change code there
-  block <T-n> --reason <text>    Stop and wait for an answer, an approval or something outside Pier; you keep the Task
+  block <T-n> --reason <text>    Stop and wait for an answer, an approval or something outside Pier; you keep the Task.
+                                 A Task waits for one thing at a time: blocking it again while it waits replaces
+                                 the question or approval before, and an answer to that is refused. Ask for one
+                                 approval, and for the next once it is decided; several questions to the same
+                                 one go in one card (--question)
       --reason <text>              its first line is what the one answering reads first: the one thing you ask,
                                    who then acts, and how to answer, such as
                                    "Please merge PR #81 (<link>); Answer 'merged' once it is in" or
                                    "Shall I merge PR #81 (<link>)? Answer 'merge it' and I will", and with
                                    --on approval "May I delete the old backups (<link>)? Approve and I delete them".
-                                   Send the background to the Task first, as a message of its own.
+                                   Send the background to the Task first, as a message of its own, and cite it
+                                   by the number its receipt gives (Sent as T-n:5.). Without a receipt do not
+                                   guess one: a claim and other events take numbers too.
                                    With --on external: what outside Pier you wait for
       --on <answer|approval|external>   what for (default: answer)
-      --for <@handle>              who is to answer (default: the owner); can be another agent.
-                                   An approval always waits for the owner
+      --for <@handle>              who is to answer (default: whom it waited for before, else the owner); can be
+                                   another agent. An approval always waits for the owner
       --option <text>              with an answer, repeatable: a ready answer offered to tap, word for word
                                    what you then get; writing another stays open. Such as
                                    --option "A first" --option "B first" --option "Both at once"
@@ -76,19 +86,21 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    each followed by its 2-6 --option; they are answered together, and the
                                    answer comes back as one numbered line per question. --reason stays the headline
       --multi                      after a --question: any number of its options may be chosen. Such as
-                                   --question "Merge now?" --option "Yes" --option "After CI"
+                                   --question "Keep the old flag?" --option "Yes" --option "No"
                                    --question "Which docs change?" --multi --option "README" --option "manual"
       --approve-option <text>      with --on approval: what tapping approve says, such as "Merge now"
       --decline-option <text>      with --on approval: what tapping decline says, such as "Not yet".
-                                   Either one goes with the decision as its note.
-                                   A Task waits for one thing at a time: blocking it again replaces what it waited for
+                                   Either one goes with the decision as its note
   answer <T-n> <answer...>       When a Task waits for your answer: give it. It is recorded in the workroom,
                                  and the Task goes back to whoever has it. Anything you say there with
                                  pier send is a question back, and the Task keeps waiting
-  approve <T-n> [note...]        As a person: approve what a Task waits for. It is recorded, and the Task goes back to work
-  decline <T-n> [reason...]      As a person: say no to it. Also recorded; the Task goes back to work, to find another way
-  done <T-n> [result...]         Close a Task, with its conclusion. A Task with a worktree is not done while a
-                                 pull request of its own is open: merge it first, or close it on GitHub
+  approve <T-n> [note...]        As the owner: approve what a Task waits for. It is recorded, and the Task goes back to work.
+                                 What an admin agent asked the server to do is approved on the Task's page, which shows it
+  decline <T-n> [reason...]      As the owner: say no to it. Also recorded; the Task goes back to work, to find another way
+  done <T-n> [result...]         Close a Task, with its conclusion. Cite a message of its workroom by the number
+                                 its receipt gave (Sent as T-n:5.), never by a guessed one. A Task with a worktree
+                                 is not done while a pull request of its own is open: merge it first, or close it
+                                 on GitHub
   reopen <T-n> [what is asked...]
                                  Put a closed Task back to todo and say in its workroom what is asked of it now
                                  (without words: from standard input). Whoever has the Task is woken with it.

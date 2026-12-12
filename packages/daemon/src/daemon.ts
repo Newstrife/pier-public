@@ -43,7 +43,7 @@ import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } 
 import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 import { pierVersions } from "./release/pierVersions.ts";
 import { DebugLog } from "./runs/debugLog.ts";
-import { startRunSupervisor, type RunEvent, type RunSupervisorOptions } from "./runs/runSupervisor.ts";
+import { IDLE_LIMIT_MS, startRunSupervisor, type RunEvent, type RunSupervisorOptions } from "./runs/runSupervisor.ts";
 import { readTranscript } from "./runs/transcripts.ts";
 import { readMachine, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, removeDrainStatus, writeDrainStatus } from "./service/drainStatus.ts";
@@ -249,6 +249,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return {
         type: "runner:ready",
         runner_version: options.version,
+        default_idle_stop_minutes: (options.idleLimitMs ?? IDLE_LIMIT_MS) / 60_000,
         active_run_ids: runIds,
         // A delivery the server sent as the connection went never arrives. This is how the server learns of it.
         received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
@@ -474,6 +475,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         runtime: frame.runtime,
         handle: frame.agent_handle,
         cwd,
+        ...(frame.idle_stop_minutes === undefined ? {} : { idleLimitMs: frame.idle_stop_minutes * 60_000 }),
         ...(frame.model === undefined ? {} : { model: frame.model }),
         ...(frame.effort === undefined ? {} : { effort: frame.effort }),
         ...(frame.resume === undefined ? {} : { resume: frame.resume }),

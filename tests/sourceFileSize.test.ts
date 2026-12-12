@@ -69,11 +69,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-410: `saved` among the places a phone's "More" menu holds.
   "packages/web/src/sidebar.ts": 971,
   "packages/web/src/ui/AgentDetails.tsx": 831,
-  // T-212: passing `?m=<seq>` to the list and the open thread; the logic lives in focusMessage.ts.
-  // T-235: another two's direct conversation shown read-only; the addressing lives in channelAddress.ts.
-  // T-239: the other side of a direct message, for the composer to say it is archived.
-  // T-250: a Task's page switched between its conversation and its Flow; the Flow lives in TaskFlow.tsx.
-  "packages/web/src/ui/Conversation.tsx": 967,
   // T-212: the Doc's "Referenced in" (References.tsx).
   "packages/web/src/ui/DocPage.tsx": 1927,
   "packages/web/src/ui/DocPublicPreview.tsx": 850,
@@ -84,11 +79,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.
   "packages/web/src/ui/MessageList.tsx": 1979,
   "packages/web/src/ui/Runs.tsx": 956,
-  // T-212: passing `?m=<seq>` to the conversation.
-  // T-247: the search page (Search.tsx).
-  // T-250: passing `?v=flow` to a Task's page.
-  // T-251: the #/collab page; it lives in ui/Collab.tsx.
-  "packages/web/src/ui/Workspace.tsx": 843,
 };
 
 interface MeasuredSourceFile {

@@ -56,8 +56,8 @@ import {
   type BoardViewStore,
   type TaskFormDraftStore,
 } from "../tasks/taskFormDrafts.ts";
+import { WorkspacePanes } from "./WorkspacePanes.tsx";
 import { Activity } from "./Activity.tsx";
-import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import { useCommandSurfaces } from "./CommandHost.tsx";
 import { PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -66,7 +66,7 @@ import { KeyboardShortcutsProvider, ShortcutsDialog } from "./KeyboardShortcuts.
 import { KitProvider, reportFailure } from "./kit.tsx";
 import { LazyPlaceView } from "./LazyRoutes.tsx";
 import { MobileBottomNav } from "./MobileBottomNav.tsx";
-import { DeviceNotificationsDialog, useDeviceNotifications } from "./PushSettings.tsx";
+import { useDeviceNotifications } from "./PushSettings.tsx";
 import { ReleaseDialog, StaleReleaseBanner } from "./ReleaseInfo.tsx";
 import {
   messageOf,
@@ -538,12 +538,10 @@ function Shell({
   const mobileMoreTriggerRef = useRef<HTMLButtonElement>(null);
   const [menuFocusOrigin, setMenuFocusOrigin] = useState<"desktop" | "mobile">("desktop");
   const activeMenuTriggerRef = menuFocusOrigin === "mobile" ? mobileMoreTriggerRef : accountTriggerRef;
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [changelogFromMenu, setChangelogFromMenu] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [shortcutsFromMenu, setShortcutsFromMenu] = useState(false);
-  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
   const commands = useCommandSurfaces(place, () => (setShortcutsFromMenu(false), setShortcutsOpen(true)));
 
   // Normalize `/debug` paths opened directly in the address bar to the `#/debug` fragment router.
@@ -704,12 +702,7 @@ function Shell({
             place={place}
             resolvingMobileLanding={resolvingMobileLanding}
             liveness={offline ? "offline" : liveness}
-            notificationsEnabled={deviceNotifications.enabled}
             accountTriggerRef={accountTriggerRef}
-            onOpenNotifications={() => {
-              setMenuFocusOrigin("desktop");
-              setNotificationsOpen(true);
-            }}
             onOpenRelease={() => {
               setChangelogFromMenu(false);
               setChangelogOpen(true);
@@ -723,10 +716,6 @@ function Shell({
               setMenuFocusOrigin("desktop");
               setShortcutsFromMenu(true);
               setShortcutsOpen(true);
-            }}
-            onOpenAvatar={() => {
-              setMenuFocusOrigin("desktop");
-              setAvatarPickerOpen(true);
             }}
           />
           <main
@@ -746,33 +735,29 @@ function Shell({
                 }}
               />
             )}
-            {place === undefined ? (
-              <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
-            ) : place.kind === "activity" ? (
-              <Activity taskRef={place.taskRef} />
-            ) : place.kind === "conversation" ? (
-              <Conversation
-                key={streamOf(place.target)}
-                target={place.target}
-                openTask={place.taskRef}
-                openDetails={place.details}
-                focusMessage={place.message}
-                taskView={place.flow === true ? "flow" : "conversation"}
-              />
-            ) : (
-              <LazyPlaceView place={place} />
-            )}
+            <WorkspacePanes hash={rawHash}>
+              {place === undefined ? (
+                <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
+              ) : place.kind === "activity" ? (
+                <Activity taskRef={place.taskRef} />
+              ) : place.kind === "conversation" ? (
+                <Conversation
+                  key={streamOf(place.target)}
+                  target={place.target}
+                  openDetails={place.details}
+                  focusMessage={place.message}
+                  taskView={place.flow === true ? "flow" : "conversation"}
+                />
+              ) : (
+                <LazyPlaceView place={place} notifications={deviceNotifications} />
+              )}
+            </WorkspacePanes>
           </main>
         </div>
         <MobileBottomNav
           place={place}
           liveness={offline ? "offline" : liveness}
-          notificationsEnabled={deviceNotifications.enabled}
           moreTriggerRef={mobileMoreTriggerRef}
-          onOpenNotifications={() => {
-            setMenuFocusOrigin("mobile");
-            setNotificationsOpen(true);
-          }}
           onOpenReleaseFromMenu={() => {
             setMenuFocusOrigin("mobile");
             setChangelogFromMenu(true);
@@ -783,16 +768,6 @@ function Shell({
             setShortcutsFromMenu(true);
             setShortcutsOpen(true);
           }}
-          onOpenAvatar={() => {
-            setMenuFocusOrigin("mobile");
-            setAvatarPickerOpen(true);
-          }}
-        />
-        <DeviceNotificationsDialog
-          open={notificationsOpen}
-          onClose={() => setNotificationsOpen(false)}
-          state={deviceNotifications}
-          finalFocus={activeMenuTriggerRef}
         />
         <ReleaseDialog
           open={changelogOpen}
@@ -805,11 +780,6 @@ function Shell({
           finalFocus={shortcutsFromMenu ? activeMenuTriggerRef : undefined}
         />
         {commands.view}
-        <AvatarPickerDialog
-          open={avatarPickerOpen}
-          onClose={() => setAvatarPickerOpen(false)}
-          finalFocus={activeMenuTriggerRef}
-        />
       </div>
     </KeyboardShortcutsProvider>
     </PierRefsContext>

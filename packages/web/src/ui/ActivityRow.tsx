@@ -16,9 +16,6 @@ function rowSurfaceClass(row: ActivityRowView): string {
   if (row.selected) {
     return "bg-ink-100 dark:bg-ink-800";
   }
-  if (row.waitsOnMe || row.needsMyAction) {
-    return "bg-white hover:bg-signal-50/60 dark:bg-ink-950/60 dark:hover:bg-signal-950/30";
-  }
   if (row.highlighted) {
     return "bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
   }
@@ -28,9 +25,6 @@ function rowSurfaceClass(row: ActivityRowView): string {
 function kindBadgeClass(row: ActivityRowView): string {
   if (row.selected) {
     return "bg-signal-700 text-white shadow-2xs dark:bg-signal-300 dark:text-ink-950";
-  }
-  if (row.waitsOnMe || row.needsMyAction) {
-    return "bg-signal-100 text-signal-800 dark:bg-signal-500/20 dark:text-signal-300";
   }
   if (row.highlighted) {
     return "bg-ink-100 text-ink-700 dark:bg-ink-800 dark:text-ink-200";
@@ -80,7 +74,7 @@ function ActivityPreviewText({ row }: { readonly row: ActivityRowView }) {
   if (row.previewBody === undefined) return null;
   return (
     <span
-      className={`min-w-0 ${row.needsMyAction ? "line-clamp-2 text-sm break-words" : "truncate"} ${
+      className={`min-w-0 truncate ${
         row.highlighted ? "text-ink-700 dark:text-ink-200" : "text-ink-500 dark:text-ink-400"
       }`}
     >
@@ -128,6 +122,7 @@ export function ActivityRow({
         ref={(element) => onRegisterRow(row.target, element)}
         href={row.href}
         title={row.fullTitle}
+        data-pane-link
         data-activity-target={row.target}
         data-activity-kind={row.kind}
         aria-current={row.selected ? "true" : undefined}
@@ -143,7 +138,7 @@ export function ActivityRow({
               <ChannelIcon kind="private" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
             )}
             <span
-              className={`min-w-0 flex-1 text-[15px] leading-snug ${row.needsMyAction ? "line-clamp-3 break-words" : "truncate"} ${
+              className={`min-w-0 flex-1 text-[15px] leading-snug truncate ${
                 row.highlighted || row.selected
                   ? "font-semibold text-ink-950 dark:text-white"
                   : "font-medium text-ink-800 dark:text-ink-200"

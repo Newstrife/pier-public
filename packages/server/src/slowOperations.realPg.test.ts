@@ -1,6 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { advanceReadCursor } from "./conversations/readState.ts";
+import { lockConversationsInOrder } from "./db/locks.ts";
+import { conversations } from "./db/schema.ts";
 import { createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "./db/testing.ts";
 import { createApp } from "./http/app.ts";
 import { apiClient } from "./http/testing.ts";
@@ -26,17 +29,38 @@ it("attributes queued pool queries and failed transactions to the operation that
   }));
   await holding.promise;
   const second = timeTick("pr_watch", async () => { await db.execute(sql`select pg_sleep(0.025)`); });
+  // Let the pool.query above queue before a promise-based transaction checkout joins it.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const third = timeTick("reconcile", () => db.transaction(async () => {}));
   release.resolve();
   await expect(first).rejects.toThrow();
-  await second;
+  await Promise.all([second, third]);
   const lines = log.mock.calls.map(([line]) => JSON.parse(line));
   expect(lines).toEqual([
-    expect.objectContaining({ event: "slow_tick", tick: "push_delivery", query_count: 3 }),
-    expect.objectContaining({ event: "slow_tick", tick: "pr_watch", query_count: 1 }),
+    expect.objectContaining({ event: "slow_tick", tick: "push_delivery", query_count: 3, checkout_max_waiting: 0 }),
+    expect.objectContaining({ event: "slow_tick", tick: "pr_watch", query_count: 1, query_max_phase: "read", checkout_max_waiting: 0 }),
+    expect.objectContaining({ event: "slow_tick", tick: "reconcile", query_count: 2, query_max_phase: expect.stringMatching(/^(begin|commit)$/), checkout_max_waiting: 1 }),
   ]);
   expect(lines[1].query_ms).toBeGreaterThanOrEqual(24);
+  expect(lines[1].query_max_ms).toBe(lines[1].query_ms);
   // The second waited for the only connection while the first held it: checkout time, not query time.
   expect(lines[1].checkout_ms).toBeGreaterThan(0);
+});
+
+it("recognises the actual locking and cursor statements inside a transaction without logging their inputs", async () => {
+  const { db } = postgres.connect();
+  const { owner, channelId } = await db.transaction(seedWorkspace);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  await db.transaction(async (tx) => {
+    await timeTick("reconcile", () => lockConversationsInOrder(tx, [channelId]));
+    await timeTick("reconcile", async () => { await tx.select().from(conversations).limit(1).for("share"); });
+    await timeTick("reconcile", async () => { await advanceReadCursor(tx, owner.id, { id: channelId, kind: "channel" }, 0); });
+  });
+  const lines = log.mock.calls.map(([line]) => JSON.parse(line));
+  expect(lines.map((line) => line.query_max_phase)).toEqual(["advisory_lock", "row_lock", "read_state_write"]);
+  expect(JSON.stringify(lines)).not.toMatch(/read_states|conversations|pg_advisory/i);
+  expect(JSON.stringify(lines)).not.toContain(channelId);
+  expect(JSON.stringify(lines)).not.toContain(owner.id);
 });
 
 it("keeps the notification, wake record and reconcile queries out of a message request", async () => {
@@ -47,7 +71,7 @@ it("keeps the notification, wake record and reconcile queries out of a message r
   const control = apiClient(createApp({ db, isDraining: () => false }));
   const api = apiClient(createApp({ db, isDraining: () => false, onMessageSent: orchestrator.messageSent }));
   const send = async (client: typeof api) => {
-    const op = { start: performance.now(), active: true, queries: 0, queryMs: 0, pending: 0 };
+    const op = { start: performance.now(), active: true, queries: 0, queryMs: 0 };
     const result = await operations.run(op, () => client.send(owner, channelId, "hello"));
     expect(result.status).toBe(201);
     // Keep the request counters live until every queued callback has actually run.

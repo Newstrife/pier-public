@@ -22,6 +22,9 @@ export const DEFAULT_TASK_SLOTS = 4;
 /** Upper sanity bound on `task_slots` set for a computer. */
 export const MAX_TASK_SLOTS = 64;
 
+/** Idle timers may run for up to one week. A longer delay can overflow Node's timer. */
+export const MAX_IDLE_STOP_MINUTES = 7 * 24 * 60;
+
 /** `POST /pair/start` (no sign-in): a computer asks to be added. */
 export interface PairingStartBody {
   /** What the computer calls itself, such as its host name; shown to whoever approves it. */
@@ -109,6 +112,10 @@ export interface RunnerDto {
    * is kept for Runs outside Tasks (`1 + task_slots` total per runtime).
    */
   readonly task_slots: number;
+  /** The owner's override for new Runs, or null to follow the daemon. Older servers omit it. */
+  readonly idle_stop_minutes?: number | null | undefined;
+  /** The connected daemon's own limit. Older daemons cannot apply overrides and omit this. */
+  readonly default_idle_stop_minutes?: number | undefined;
   /**
    * Its memory and disk as its daemon last read them, each with when; kept while it is offline. Null for one its
    * daemon never read, such as from a daemon too old to report them.
@@ -125,12 +132,14 @@ export interface RunnersResponse {
 }
 
 /**
- * `PATCH /api/runners/:id`, owners only: renames this computer, sets `task_slots` for every runtime on it, or both.
+ * `PATCH /api/runners/:id`, owners only: changes this computer's name, Task slots or idle timer.
  * At least one is given. The name follows the rules it had when paired, and no other computer may have it.
  */
 export interface UpdateRunnerBody {
   readonly name?: string | undefined;
   readonly task_slots?: number | undefined;
+  /** Whole minutes. Zero disables the timer and null restores the machine's default. */
+  readonly idle_stop_minutes?: number | null | undefined;
 }
 
 /** `PATCH /api/runners/:id`. */

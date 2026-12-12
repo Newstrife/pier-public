@@ -80,6 +80,23 @@ const sentOf = <T extends DaemonFrame["type"]>(type: T) =>
 const untilSent = (type: DaemonFrame["type"], count = 1) => server.until(() => sentOf(type).length >= count);
 
 onThisPlatform("a Run the server starts", () => {
+  it.each([0, 1])("reports its local timer and overrides it with %i minutes for just one Run", async (minutes) => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver, { idleLimitMs: 120 });
+    expect(sentOf("runner:ready")[0]?.default_idle_stop_minutes).toBe(0.002);
+    start(RUN_ID, { idle_stop_minutes: minutes });
+    deliver("keep this one");
+    await runtime.untilTurn(1);
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+    start(OTHER_RUN_ID);
+    deliver("use the local timer", OTHER_RUN_ID);
+    await runtime.untilTurn(2);
+    runtime.finishTurn();
+    await untilSent("run:stopped");
+    expect(sentOf("run:stopped").map((frame) => frame.run_id)).toEqual([OTHER_RUN_ID]);
+  });
+
   it("runs in the agent's own directory, is given what the server delivers, and reports how its turn ended", async () => {
     const runtime = heldTurns();
     await daemon(runtime.driver);
@@ -444,8 +461,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });

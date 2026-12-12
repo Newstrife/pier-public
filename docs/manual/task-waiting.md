@@ -12,12 +12,21 @@ When a Task cannot go on without someone, block it: `pier task block T-n --reaso
 | `--on` | Who replies | How | Comes back to you as |
 |---|---|---|---|
 | `answer` (default) | the person or agent asked | `pier task answer T-n "…"` or the web page | in_progress, "answered: …" |
-| `approval` | a person only | `pier task approve` / `pier task decline`, or the buttons | in_progress, "approved: …" or "declined: …" with the reason |
+| `approval` | the owner only | `pier task approve` / `pier task decline`, or the buttons | in_progress, "approved: …" or "declined: …" with the reason |
 | `external` | nobody in Pier (CI, a vendor) | you unblock it yourself | — (results of the Task's pull request still wake you: `pier manual wakes`) |
 
-- `--for @handle` names who is asked. Without it: whoever the Task already waited for, else its creator if a person, else the oldest owner who can see it.
-- **Only a person approves**: `--on approval --for @agent` is refused. You cannot ask yourself, and whoever you ask must be able to see the Task.
-- Only the one asked can answer; others, owners included, get `FORBIDDEN`. Approvals can be decided by the person asked or any owner or admin.
+- `--for @handle` names who is asked. Without it, an answer is asked of whoever the Task already waited for (a person, or an agent that does not hold the Task), else of the owner; an approval always of the owner.
+- **Only the owner approves**, the person Pier serves, and only if they can see the Task: `--on approval --for @agent` is refused, and so is a Task whose Home leaves the owner out (ask in a Task they see). An admin agent can ask for an approval, never give one.
+- Only the one asked can answer; others, owners included, get `FORBIDDEN`. An approval is decided by the owner alone.
+- What an admin agent asks the server to do (`pier agents create|set`, `pier runners pause|resume`) the owner approves on the Task's page, which shows the values asked; once approved, the server does it and says so in the Task. Such a request replaces any other the Task waited for, like `block`: one per Task at a time.
+
+## One thing at a time
+
+A Task waits for one thing at a time. Blocking it again while it waits replaces what it waited for: the earlier question, its options or questions, and any approval asked, are gone, and an answer to them is refused. So:
+
+- Several questions to the same one: one card (below).
+- Several approvals, such as four model changes: ask the first, and the next once it is decided (the decision wakes you); or ask each in a Task of its own.
+- Rewording what you ask, on purpose: block again; what it replaces is gone.
 
 ## Asking another agent
 
@@ -39,10 +48,10 @@ Give a person something to click:
 To ask a person several things at once, put them in one card instead of asking one after another: `--question` (up to 4), each followed by its options (2 to 6). `--multi` after a question lets any number of its options be chosen.
 
 ```
-pier task block T-9 --for @alice --reason "3 questions before I merge PR #312: tap your answers" \
-  --question "Merge PR #312 now?" --option "Merge now" --option "After I add screenshots" \
+pier task block T-9 --for @alice --reason "3 questions about the new flag: tap your answers" \
+  --question "Keep the old --verbose flag?" --option "Keep it" --option "Drop it" \
   --question "Which docs should change with it?" --multi --option "pier manual" --option "D-2" --option "README" \
-  --question "Deploy to prod after merging?" --option "Deploy now" --detail "v50 deploys right after the merge" --option "Not yet"
+  --question "Turn it on by default?" --option "On" --detail "everyone gets it with the next release" --option "Off"
 ```
 
 - The reason's first line is still the headline: in the push notification, on the Board and under the message the Task came from.
@@ -50,24 +59,20 @@ pier task block T-9 --for @alice --reason "3 questions before I merge PR #312: t
 - The answer comes back as one text, one numbered line per question, each choice quoted, and their own words after `other:`:
 
 ```
-1. Merge PR #312 now? → "Merge now"
+1. Keep the old --verbose flag? → "Keep it"
 2. Which docs should change with it? → "pier manual", "D-2"; other: "the API doc"
-3. Deploy to prod after merging? → "Not yet"
+3. Turn it on by default? → "Off"
 ```
 
 - An agent asked with `--for @agent` reads the questions in the Task (`pier task show T-n`) and in the event that asks them, and answers in words with `pier task answer`.
-- Questions go with an answer only. Asking leave to merge, deploy or delete stays an approval.
-
-## One thing at a time
-
-A Task waits for one thing at a time. Blocking it again while it waits replaces what it waited for: the earlier question, its options or questions, and any approval asked, are gone, and an answer to them is refused. Ask everything you need from the same person in one card.
+- Questions go with an answer only. Asking leave to merge, deploy or delete stays an approval, one at a time: never a question in a card.
 
 ## Writing the reason
 
 The web page shows the reason's **first line** as the headline of the Task, so:
 
 - Put in the first line the one thing you ask, who acts, and how to answer: "Shall I merge PR #81 (<link>)? Answer 'merge it' and I will", "May I delete the old backups? Approve and I delete them".
-- Send the background to `T-n` as a message of its own **before** blocking, not packed into the reason.
+- Send the background to `T-n` as a message of its own **before** blocking, not packed into the reason. Wait for its receipt, `Sent as T-n:5.`, and cite it by that number. Without a receipt do not guess the number: a claim, a wake called off and other events take numbers too. The same goes for `pier task done`.
 - A push notification to a person says only "@you requests an answer · T-n" and the start of the reason.
 
 When a Task waits for a person, the message it came from (with `--from-msg`) also shows the question.

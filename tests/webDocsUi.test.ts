@@ -294,10 +294,9 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       await draftBanner.getByRole("button", { name: "Discard draft" }).click();
       await expect.poll(async () => await draftBanner.count()).toBe(0);
 
-      // 5. Collapse Comments on desktop, select prose text -> floating `Quote & comment` auto-expands Comments,
+      // 5. Start with empty Comments collapsed on desktop, select prose text -> floating `Quote & comment` auto-expands Comments,
       //    attaches the quote card, toggles `Draft`, and submits via `Meta+Enter` (after yielding to `@` mention).
       const commentsAside = page.locator("#doc-comments");
-      await commentsAside.getByRole("button", { name: "Hide comments" }).click();
       await expect.poll(async () => await commentsAside.isVisible()).toBe(false);
 
       await page.evaluate(`(() => {

@@ -117,6 +117,7 @@ describeWeb("Public Doc .txt twin discovery and @media print RFC-memo paper styl
       { status: "settled" },
     );
     const expectedDate = settled.doc.updated_at.slice(0, 10);
+    await api("POST", "/api/docs", { title: "Print references", content: `See ${docRef} for the full report.` });
 
     const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
     const mobile = await browser.newContext({
@@ -137,7 +138,8 @@ describeWeb("Public Doc .txt twin discovery and @media print RFC-memo paper styl
       await page.locator("[data-doc-article]").waitFor();
 
       // 1. Publish public preview via UI (excluding the internal attachment appendix) and verify `.txt` discovery on desktop and 375x812 mobile.
-      await page.getByRole("button", { name: "Public preview", exact: true }).click();
+      await page.getByRole("button", { name: `More actions for ${docRef}` }).click();
+      await page.getByRole("menuitem", { name: "Public preview" }).click();
       const bylineInput = page.getByLabel("Public byline");
       await bylineInput.waitFor();
       await page.getByLabel("Public Markdown body").fill(publicMarkdown);
@@ -180,6 +182,7 @@ describeWeb("Public Doc .txt twin discovery and @media print RFC-memo paper styl
       await page.locator("[data-doc-article]").waitFor();
       await page.locator('.doc-prose img[alt="harbour_chart.png"]').waitFor();
 
+      await page.locator("[data-doc-masthead] [data-references-entry]").waitFor();
       const screenColophonDisplay = await page
         .locator("[data-doc-colophon]")
         .evaluate((el) => (globalThis as unknown as BrowserGlobals).getComputedStyle(el as unknown as ElementLike).display);
@@ -211,7 +214,7 @@ describeWeb("Public Doc .txt twin discovery and @media print RFC-memo paper styl
           tocTop: displayOf(".doc-toc-top"),
           tocSide: displayOf(".doc-toc-side"),
           comments: displayOf("#doc-comments"),
-          mastheadActions: displayOf("[data-doc-masthead-actions]"),
+          references: displayOf("[data-doc-masthead] [data-references-entry]"),
           inlineCommentButton: displayOf('.doc-prose button[aria-label^="Jump to comment"]'),
           headingCopyButton: displayOf('.doc-prose button[aria-label^="Copy link to"]'),
           attachmentButton: displayOf('.doc-prose button[title="Preview harbour_chart.png"]'),
@@ -238,7 +241,7 @@ describeWeb("Public Doc .txt twin discovery and @media print RFC-memo paper styl
       expect(docPrintMetrics.tocTop).toBe("none");
       expect(docPrintMetrics.tocSide).toBe("none");
       expect(docPrintMetrics.comments).toBe("none");
-      expect(docPrintMetrics.mastheadActions).toBe("none");
+      expect(docPrintMetrics.references).toBe("none");
       expect(docPrintMetrics.inlineCommentButton).toBe("none");
       expect(docPrintMetrics.headingCopyButton).toBe("none");
       expect(docPrintMetrics.attachmentButton).not.toBe("none");

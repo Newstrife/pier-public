@@ -198,6 +198,8 @@ export interface RunnerResumedFrame {
 /** Prepare a Run. Its runtime starts with the first `run:deliver`. */
 export interface RunStartFrame {
   readonly type: "run:start";
+  /** Overrides this daemon's idle timer for this Run alone. Zero disables the timer. */
+  readonly idle_stop_minutes?: number | undefined;
   readonly run_id: string;
   /** The agent's handle, without the `@`. */
   readonly agent_handle: string;
@@ -368,6 +370,8 @@ export type ServerFrame =
 /** Sent after connecting, and again whenever the daemon wants the server's list of live Runs. */
 export interface RunnerReadyFrame {
   readonly type: "runner:ready";
+  /** A daemon that reports its local default accepts idle_stop_minutes on run:start. */
+  readonly default_idle_stop_minutes?: number | undefined;
   readonly runner_version: string;
   /** Every Run the daemon is running. A Run the server thinks is live here and that is not listed is lost. */
   readonly active_run_ids: readonly string[];

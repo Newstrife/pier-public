@@ -122,7 +122,9 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
       await replaceEditorText(page, docRef, draftBody);
 
       await page.locator("#doc-comments").getByRole("link", { name: taskRef }).click();
-      await expect.poll(() => page.url()).toContain(`/${taskRef}`);
+      await page.locator(`[data-side-pane="floating"][aria-label="Task ${taskRef}"]`).waitFor();
+      expect(decodeURIComponent(page.url())).toContain(`/t/${taskRef}`);
+      expect(await readEditorText(page, docRef)).toBe(draftBody);
 
       // Navigate to the channel, then reload the page to simulate iOS Home Screen PWA eviction.
       await page.goto(`${server.url}/#/c/${encodeURIComponent(workspace.channelName)}`);

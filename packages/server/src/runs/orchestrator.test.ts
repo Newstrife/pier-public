@@ -473,6 +473,27 @@ describe("a chain of agents waking agents", () => {
 });
 
 describe("whether a Run can start", () => {
+  it.each([0, 15, null])("passes the idle override %s only to new Runs on a daemon that reports a default", async (value) => {
+    const patch = await api.call(workspace.owner.token, "PATCH", `/api/runners/${workspace.runnerId}`, { body: { idle_stop_minutes: value } });
+    expect(patch.status).toBe(200);
+    await ready();
+    await say(channel, `${mention} first`);
+    expect(starts()[0]).not.toHaveProperty("idle_stop_minutes");
+    const id = starts()[0]!.run_id;
+    await turnEnds(id);
+    await orchestrator.handleFrame(workspace.runnerId, {
+      type: "runner:ready", runner_version: "new", active_run_ids: [id], default_idle_stop_minutes: 2.5,
+    });
+    const list = () => api.call<RunnersResponse>(workspace.owner.token, "GET", "/api/runners");
+    expect((await list()).body.runners[0]).toMatchObject({ default_idle_stop_minutes: 2.5, idle_stop_minutes: value });
+    expect(stops()).toHaveLength(0);
+    await say(mention, "in another conversation");
+    expect(starts()).toHaveLength(2);
+    expect(starts()[1]?.idle_stop_minutes).toBe(value ?? undefined);
+    orchestrator.runnerDisconnected(workspace.runnerId);
+    expect((await list()).body.runners[0]).not.toHaveProperty("default_idle_stop_minutes");
+  });
+
   it("waits for the agent's daemon to be connected and ready", async () => {
     await say(channel, `${mention} anyone home?`);
     expect(await allRuns()).toEqual([]);

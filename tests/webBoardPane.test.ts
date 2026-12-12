@@ -50,8 +50,10 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       expect(await deferredCard.count()).toBe(0);
       await toggle.click();
       await deferredCard.waitFor();
-      await toggle.click();
+      expect(await toggle.count()).toBe(0);
+      await page.getByRole("button", { name: "Fold Backlog" }).click();
       await deferredCard.waitFor({ state: "detached" });
+      await expect.poll(() => page.evaluate("document.activeElement?.getAttribute('data-board-bookmark')")).toBe("backlog");
       const before = await scrollLeft();
 
       await card.click();
@@ -60,7 +62,8 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       const shownWhole = async () => {
         const box = await scroller.boundingBox();
         const rect = await page.locator("section[aria-labelledby='board-column-closed']").boundingBox();
-        return box !== null && rect !== null && rect.x >= box.x + 15 && rect.x + rect.width <= box.x + box.width - 15;
+        const pane = await page.locator("[data-side-pane]").boundingBox();
+        return box !== null && rect !== null && pane !== null && rect.x >= box.x + 15 && rect.x + rect.width <= pane.x - 15;
       };
       await expect.poll(shownWhole).toBe(true);
       expect(await scrollLeft()).toBeGreaterThan(before);

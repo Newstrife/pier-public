@@ -48,6 +48,7 @@ import { actors, conversations, messages, readStates, runners, runs, tasks } fro
 import { appendMessage } from "../messages/appendMessage.ts";
 import { markReadMessages, markReceived, type ReceiptChanges } from "../messages/receipts.ts";
 import { composeDelivery, type Delivery } from "./composeDelivery.ts";
+import { slotCounter } from "./runnerConfig.ts";
 import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivity.ts";
 import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
 import { createWaitingWakesRegistry, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
@@ -179,6 +180,8 @@ export interface Orchestrator {
   changePauseInOrder<T>(work: () => Promise<{ readonly value: T; readonly pause?: PauseChange | undefined }>): Promise<T>;
   /** Whether the runner is given work now: its daemon is connected and ready, speaks a protocol of the server's, and is neither shutting down nor paused. */
   acceptsWork(runnerId: string): boolean;
+  /** Only daemons that report a default can apply the owner's idle limit. */
+  defaultIdleStopMinutes(runnerId: string): number | undefined;
   /** A message was stored. Running agents that should know are told; a pass follows. */
   messageSent(message: MessageDto): void;
   /** A Task was created or changed: whoever has it may need a Run. A pass follows. */
@@ -213,18 +216,8 @@ interface Agent {
   readonly wakeBackoffUntil: Date | null;
 }
 
-/** Reads `task_slots` from `runners.config`, falling back when unset or invalid. */
-export function taskSlotsOfConfig(
-  runnerConfig: Readonly<Record<string, unknown>> | null | undefined,
-  fallback = DEFAULT_TASK_SLOTS,
-): number {
-  const configured = runnerConfig?.task_slots;
-  return typeof configured === "number" && Number.isInteger(configured) && configured >= 0 ? configured : fallback;
-}
-
 /** What tells apart the Runs that serve needs: the Task, or else the agent. */
 const servedBy = (need: Need): string => need.taskId ?? need.agentId;
-const slotKey = (runnerId: string, runtime: string): string => `${runnerId} ${runtime}`;
 
 /**
  * What `serve` came to, besides what it did and recorded: something keeps the agent waiting, as people are shown
@@ -331,7 +324,7 @@ export function createOrchestrator({
    * Runners whose daemon has said `runner:ready` on its current connection: whether it said it is shutting down
    * (`runner:draining`), whether it speaks a protocol version of the server's, and its pause (runnerPause.ts).
    */
-  const readyRunners = new Map<string, { draining: boolean; speaks: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean }>();
+  const readyRunners = new Map<string, { draining: boolean; speaks: boolean; idleDefault: number | undefined; pause: RunnerPauseDto | undefined; pauseKnown: boolean }>();
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let passWaiting = false;
@@ -420,7 +413,7 @@ export function createOrchestrator({
       .from(actors)
       .where(inArray(actors.id, agentIds));
     const liveRuns = await selectLiveRuns(inArray(runs.agentId, agentIds));
-    const slots = slotCounter();
+    const slots = slotCounter(db, config.defaultTaskSlots);
     const limited = await limitedCredentials(db, config.now());
     const waiting: WaitingWake[] = [];
     const waits: Wait[] = [];
@@ -628,11 +621,12 @@ export function createOrchestrator({
     });
     if (run === null || recentlyEnded.has(run.id)) return;
     if (why !== undefined) console.info(`@${agent.handle}${task === undefined ? "" : ` ${taskRef(task.taskNumber)}`}: ${why}`);
-    slots.take(runnerId, runtime, forTask);
+    const idle = slots.take(runnerId, runtime, forTask);
     onRunsChanged?.();
 
     send(runnerId, {
       type: "run:start",
+      ...(idle === null || readyRunners.get(runnerId)?.idleDefault === undefined ? {} : { idle_stop_minutes: idle }),
       run_id: run.id,
       agent_handle: agent.handle,
       runtime,
@@ -939,49 +933,6 @@ export function createOrchestrator({
       .where(and(where, inArray(runs.status, ACTIVE_RUN_STATUSES)));
   }
 
-  /**
-   * How many Runs may be at work at once, per runtime on a machine: they share
-   * one login and its rate limits. A Run waiting between turns uses none of it.
-   */
-  function slotCounter() {
-    /** What is left per runtime on a machine: for any Run, and of that for Runs of Tasks. */
-    const left = new Map<string, { any: number; forTasks: number }>();
-    const freeOn = async (runnerId: string, runtime: string): Promise<{ any: number; forTasks: number }> => {
-      const known = left.get(slotKey(runnerId, runtime));
-      if (known !== undefined) return known;
-
-      const [runner] = await db.select({ config: runners.config }).from(runners).where(eq(runners.id, runnerId));
-      const taskSlots = taskSlotsOfConfig(runner?.config, config.defaultTaskSlots);
-      const [atWork] = await db
-        .select({
-          all: sql<number>`count(*)::int`,
-          forTasks: sql<number>`count(${runs.taskId})::int`,
-        })
-        .from(runs)
-        .innerJoin(actors, eq(actors.id, runs.agentId))
-        .where(and(eq(runs.runnerId, runnerId), eq(actors.runtime, runtime), inArray(runs.status, AT_WORK_RUN_STATUSES)));
-      const free = { any: 1 + taskSlots - (atWork?.all ?? 0), forTasks: taskSlots - (atWork?.forTasks ?? 0) };
-      left.set(slotKey(runnerId, runtime), free);
-      return free;
-    };
-    return {
-      /** Which share is used up, if one is: all the machine has for the runtime, or what it has for Tasks. */
-      async full(runnerId: string, runtime: string, forTask: boolean): Promise<"no_slot" | "no_task_slot" | undefined> {
-        const free = await freeOn(runnerId, runtime);
-        if (free.any <= 0) return "no_slot";
-        if (forTask && free.forTasks <= 0) return "no_task_slot";
-        return undefined;
-      },
-      /** Call after `full` said nothing is. */
-      take(runnerId: string, runtime: string, forTask: boolean): void {
-        const free = left.get(slotKey(runnerId, runtime));
-        if (free === undefined) return;
-        free.any -= 1;
-        if (forTask) free.forTasks -= 1;
-      },
-    };
-  }
-
   // --- What daemons report ---
 
   async function runnerReady(
@@ -991,6 +942,7 @@ export function createOrchestrator({
       received_through: receivedThrough,
       run_activities: runActivities,
       runner_version: version,
+      default_idle_stop_minutes: idleDefault,
       build_sha: buildSha,
       protocols,
     }: RunnerReadyFrame,
@@ -998,7 +950,7 @@ export function createOrchestrator({
     // Ready from now on, so that a disconnect while the database is asked removes it for good. A daemon that said it
     // is shutting down and connects again has thought better of it; a pause stays, and until it is read, the runner
     // takes nothing, not even what is sent outside the queue.
-    const ready = { draining: false, speaks: speaksWith(protocolsOf(protocols)), pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
+    const ready = { idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
     readyRunners.set(runnerId, ready);
     const [row] = await db
       .update(runners)
@@ -1491,6 +1443,7 @@ export function createOrchestrator({
     },
 
     acceptsWork: acceptsRuns,
+    defaultIdleStopMinutes: (id) => readyRunners.get(id)?.idleDefault,
 
     messageSent(message) {
       if (stopped) return;

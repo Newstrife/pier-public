@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 
+import { resolveSidePaneWidth, sidePaneWidthStore } from "../sidePane.ts";
+import { usePane } from "./PaneContext.ts";
 import { scrollLeftRevealing } from "../tasks/boardScroll.ts";
 
 /**
@@ -25,27 +27,37 @@ export function useBoardPaneScroll({
   /** Where the Board stood before the pane opened, the Task it opened for (undefined once another was opened), and where revealing left it. */
   const opened = useRef<{ from: number; ref: string | undefined; revealed: number } | null>(null);
 
+  const { floating, maximized } = usePane();
+  const customWidth = useSyncExternalStore(sidePaneWidthStore.subscribe, sidePaneWidthStore.get);
   const reveal = useCallback((): void => {
     const element = scroller.current;
     const card = openTaskRef === undefined ? undefined : cards.current.get(openTaskRef);
     const column = card?.closest("section");
     if (element === null || element.clientHeight === 0 || card === undefined || column == null) return;
+    const workspace = element.closest<HTMLElement>("[data-pane-workspace]")!;
+    const containerWidth = workspace.clientWidth;
+    const covered = floating ? resolveSidePaneWidth({ maximized, customWidth, containerWidth }) : 0;
+    const width = Math.min(element.clientWidth, workspace.getBoundingClientRect().right - covered - element.getBoundingClientRect().left);
+    // Extend the scroll range behind the panel without changing the flex basis of any column.
+    const inset = Number.parseFloat(getComputedStyle(element).paddingLeft) || 0;
+    element.style.setProperty("--covered", `${Math.max(0, element.clientWidth - width) + inset}px`);
     const columnBox = column.getBoundingClientRect();
     element.scrollLeft = scrollLeftRevealing({
       scrollLeft: element.scrollLeft,
-      width: element.clientWidth,
-      inset: Number.parseFloat(getComputedStyle(element).paddingLeft) || 0,
+      width,
+      inset,
       columnLeft: columnBox.left - element.getBoundingClientRect().left,
       columnWidth: columnBox.width,
     });
     card.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (opened.current !== null) opened.current.revealed = element.scrollLeft;
-  }, [scroller, cards, openTaskRef]);
+  }, [scroller, cards, openTaskRef, floating, maximized, customWidth]);
 
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element === null || !ready) return;
     if (openTaskRef === undefined) {
+      element.style.removeProperty("--covered");
       const was = opened.current;
       opened.current = null;
       if (was !== null && was.ref !== undefined && Math.abs(lastScrollLeft() - was.revealed) <= 1) element.scrollLeft = was.from;

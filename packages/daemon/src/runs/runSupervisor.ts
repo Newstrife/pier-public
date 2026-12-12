@@ -121,6 +121,8 @@ export interface RunSupervisorOptions {
 }
 
 export interface RunSpec {
+  /** The owner's override for this Run only. Zero disables the idle timer. */
+  readonly idleLimitMs?: number;
   readonly runId: string;
   readonly runtime: RuntimeKind;
   /** The agent's handle, without the `@`. */
@@ -208,7 +210,6 @@ const buildVersion = ({ version, sha }: DaemonRelease): BuildVersion => ({ versi
 export async function startRunSupervisor(options: RunSupervisorOptions): Promise<RunSupervisor> {
   const { pierHome, onEvent, debug } = options;
   const loadDriver = options.loadDriver ?? loadRuntimeDriver;
-  const idleLimitMs = options.idleLimitMs ?? IDLE_LIMIT_MS;
   const sweep = options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs };
   const runs = new Map<string, SupervisedRun>();
   const openMemory =
@@ -388,6 +389,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
 
   const startRun = async (spec: RunSpec): Promise<void> => {
     const { runId } = spec;
+    const idleLimitMs = spec.idleLimitMs ?? options.idleLimitMs ?? IDLE_LIMIT_MS;
     if (runs.has(runId)) throw new Error(`Run ${runId} is already running here.`);
     const driver = await loadDriver(spec.runtime);
     // Recorded before any process exists, so that a crash from here on leaves a trace.

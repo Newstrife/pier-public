@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { GATHER_PETALS } from "../pwa/beaconFavicon.ts";
+import { CALLSIGN, SMALL_CALLSIGN } from "../pwa/beaconFavicon.ts";
 import { PierMark, Wordmark } from "./bits.tsx";
 
 interface DecodedPng {
@@ -100,32 +100,35 @@ function decodePng(bytes: Uint8Array): DecodedPng {
 }
 
 describe("PierMark and static brand icons", () => {
-  it("renders the three petals and the round beacon without clipPath IDs", () => {
+  it("spaces the rows farther apart on small marks and keeps the upper left dot clickable in both wordmarks", () => {
     const markHtml = renderToStaticMarkup(createElement(PierMark));
-    expect(markHtml).toContain('viewBox="0 0 32 32"');
-    expect(markHtml).toContain(`d="${GATHER_PETALS}"`);
+    expect(markHtml).toContain('viewBox="0 0 24 24"');
+    expect(markHtml).toContain(`d="${SMALL_CALLSIGN.path}"`);
     expect(markHtml).toContain('fill="currentColor"');
-    expect(markHtml).toContain('cx="24"');
-    expect(markHtml).toContain('cy="8"');
-    expect(markHtml).toContain('r="7"');
+    expect(markHtml).toContain('<circle cx="4" cy="6" r="4"');
     expect(markHtml).toContain('class="fill-beacon"');
     expect(markHtml).not.toContain("clipPath");
     expect(markHtml).not.toContain(" id=");
 
+    const sidebar = renderToStaticMarkup(createElement(Wordmark));
+    expect(sidebar).toContain(`d="${SMALL_CALLSIGN.path}"`);
+    expect(sidebar).toContain('<rect y="0" width="10" height="12" fill="transparent"');
+
     const wordmarkHtml = renderToStaticMarkup(createElement(Wordmark, { large: true }));
     expect(wordmarkHtml).toContain("Pier");
     expect(wordmarkHtml).toContain("lowercase");
-    expect(wordmarkHtml).toContain('r="8" fill="transparent"');
-    expect(wordmarkHtml).toContain(`d="${GATHER_PETALS}"`);
+    expect(wordmarkHtml).toContain('<circle cx="4" cy="7" r="4"');
+    expect(wordmarkHtml).toContain('<rect y="1" width="10" height="12" fill="transparent"');
+    expect(wordmarkHtml).toContain(`d="${CALLSIGN.path}"`);
     expect(wordmarkHtml).not.toContain("clipPath");
     expect(wordmarkHtml).not.toContain(" id=");
   });
 
-  it("renders Morse beacon phases inside the 32x32 viewBox without clipPath or IDs", () => {
+  it("renders Morse beacon phases inside the 24x24 viewBox without clipPath or IDs", () => {
     const onHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "on" }));
-    expect(onHtml).toContain('viewBox="0 0 32 32"');
+    expect(onHtml).toContain('viewBox="0 0 24 24"');
     expect(onHtml).toContain('data-beacon-phase="on"');
-    expect(onHtml).toContain('r="7" fill="none" stroke-width="2"');
+    expect(onHtml).toContain('cx="4" cy="6" r="3.4" fill="none" stroke-width="1.2"');
     expect(onHtml).toContain('class="fill-beacon"');
     expect(onHtml).not.toContain("clipPath");
     expect(onHtml).not.toContain(" id=");
@@ -133,11 +136,11 @@ describe("PierMark and static brand icons", () => {
     const offHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "off" }));
     expect(offHtml).toContain('data-beacon-phase="off"');
     expect(offHtml).toContain("opacity-20");
-    expect(offHtml).not.toContain('r="7" fill="none" stroke-width="2"');
+    expect(offHtml).not.toContain('cx="4" cy="6" r="3.4" fill="none" stroke-width="1.2"');
 
     const ackHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "acknowledged" }));
     expect(ackHtml).toContain('data-beacon-phase="acknowledged"');
-    expect(ackHtml).toContain('r="7" fill="none" stroke-width="2"');
+    expect(ackHtml).toContain('cx="4" cy="6" r="3.4" fill="none" stroke-width="1.2"');
     expect(ackHtml).toContain('class="fill-beacon"');
   });
 
@@ -146,10 +149,10 @@ describe("PierMark and static brand icons", () => {
     const faviconSvg = readFileSync(faviconPath, "utf8");
     expect(faviconSvg).toContain('viewBox="0 0 32 32"');
     expect(faviconSvg).toContain('<rect width="32" height="32" rx="7" fill="#ffcbc0"/>');
-    expect(faviconSvg).toContain('transform="translate(5 5) scale(0.6875)"');
-    expect(faviconSvg).toContain(`d="${GATHER_PETALS}"`);
+    expect(faviconSvg).toContain('transform="translate(4 4)"');
+    expect(faviconSvg).toContain(`d="${SMALL_CALLSIGN.path}"`);
     expect(faviconSvg).toContain('fill="#4b213d"');
-    expect(faviconSvg).toContain('<circle cx="24" cy="8" r="7" fill="#e83c50"/>');
+    expect(faviconSvg).toContain('<circle cx="4" cy="6" r="4" fill="#e83c50"/>');
     expect(faviconSvg).not.toContain("clipPath");
   });
 
@@ -167,8 +170,6 @@ describe("PierMark and static brand icons", () => {
       expect([spec.file, png.width, png.height]).toEqual([spec.file, spec.size, spec.size]);
 
       let minAlpha = 255;
-      let hasPetals = false;
-      let hasSignalBeacon = false;
       let maxForegroundRadius = 0;
       const center = (spec.size - 1) / 2;
 
@@ -187,16 +188,28 @@ describe("PierMark and static brand icons", () => {
           if (!isBackground) {
             const distance = Math.hypot(x - center, y - center);
             if (distance > maxForegroundRadius) maxForegroundRadius = distance;
-            if (r === 0x4b && g === 0x21 && b === 0x3d) hasPetals = true;
-            if (r === 0xe8 && g === 0x3c && b === 0x50) hasSignalBeacon = true;
           }
         }
       }
 
-      const topLeft = png.rows[0]!;
-      expect([spec.file, topLeft[0], topLeft[1], topLeft[2]]).toEqual([spec.file, 0xff, 0xcb, 0xc0]);
       expect([spec.file, minAlpha]).toEqual([spec.file, 255]);
-      expect([spec.file, hasPetals, hasSignalBeacon]).toEqual([spec.file, true, true]);
+
+      // Sample the four symbols and their gaps on the same 32-unit tile for every export.
+      const rgb = (x: number, y: number) => {
+        const row = png.rows[Math.floor(y * spec.size / 32)]!;
+        const offset = Math.floor(x * spec.size / 32) * png.bytesPerPixel;
+        return Array.from(row.subarray(offset, offset + 3));
+      };
+      const peach = [0xff, 0xcb, 0xc0];
+      const plum = [0x4b, 0x21, 0x3d];
+      expect(rgb(0, 0)).toEqual(peach);
+      expect(rgb(9, 11)).toEqual([0xe8, 0x3c, 0x50]);
+      expect(rgb(13.5, 11)).toEqual(peach);
+      expect(rgb(16, 11)).toEqual(plum);
+      expect(rgb(16, 16)).toEqual(peach);
+      expect(rgb(16, 21)).toEqual(plum);
+      expect(rgb(18.5, 21)).toEqual(peach);
+      expect(rgb(23, 21)).toEqual(plum);
 
       if (spec.maskable) {
         const safeRadius = spec.size * 0.4;

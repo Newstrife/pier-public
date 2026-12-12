@@ -44,13 +44,15 @@ import { messageOf, useManagedChannels, useSession } from "./session.ts";
 import { FilterSearchInput, FORM_CARD, LABEL, LIST, NAME_RULE, NOTE, useRefresh } from "./ManageShared.tsx";
 
 export function Channels({
+  initiallyOpen,
   channelsQuery,
   managedAgents,
 }: {
+  readonly initiallyOpen: boolean;
   readonly channelsQuery: ReturnType<typeof useManagedChannels>;
   readonly managedAgents: readonly ManagedAgentDto[];
 }) {
-  const [channelsOpen, setChannelsOpen] = useState(false);
+  const [channelsOpen, setChannelsOpen] = useState(initiallyOpen);
   const [adding, setAdding] = useState(false);
   // Keyed by immutable `channel.id` so renaming, archiving, or unarchiving keeps its panel expanded.
   const [openId, setOpenId] = useState<string>();

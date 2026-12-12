@@ -49,6 +49,24 @@ describe("asking an owner to approve what the server is to do", () => {
     ]);
   });
 
+  it("says in its receipt that asking again in the Task replaces the request (T-346: four asked, three replaced)", async () => {
+    const { context } = recording();
+    const task = {
+      ref: "T-7", title: "Set up", status: "waiting", waiting_note: null, waiting_since: null, assignee: null, home: null,
+      created_at: "2026-12-12T21:00:00Z", created_by: "pick", labels: {}, depends_on: [], result: null, decisions: [], workspaces: [],
+    };
+    const shown: string[] = [];
+    await agentsCommand(
+      { client: { ...context.client, patch: <T>() => Promise.resolve({ task } as T) }, show: (response, asText) => void shown.push(asText(response)) },
+      ["set", "@pick", "--model", "m", "--task", "T-7"],
+    );
+    expect(shown[0]?.split("\n").slice(0, 2)).toEqual([
+      "Asked; once an owner approves, the server does it and says so in T-7.",
+      "T-7 waits for this request alone: asking again in it before the owner has decided replaces this one, which is then never done. " +
+        "Ask the next once this one is decided (that wakes you), or in another Task.",
+    ]);
+  });
+
   it("needs a Task to ask in, and something to change", async () => {
     const { sent, context } = recording();
     await expect(agentsCommand(context, ["create", "helper", "--runtime", "codex"])).rejects.toThrow(UsageError);

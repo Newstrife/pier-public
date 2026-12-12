@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { BoardColumn, BoardColumnId } from "../tasks/board.ts";
 import {
@@ -12,21 +12,10 @@ import {
   unreadInColumn,
   writeKeptBookmarks,
   type BookmarkColumnId,
-  type BookmarkSide,
 } from "../tasks/boardBookmarks.ts";
-import { COLUMN_DOT } from "./BoardColumn.tsx";
+import { Icon, QUIET_BUTTON } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-
-const subscribeWide = (notify: () => void): (() => void) => {
-  if (typeof matchMedia === "undefined") return () => {};
-  const query = matchMedia(BOOKMARKS_MEDIA_QUERY);
-  query.addEventListener("change", notify);
-  return () => query.removeEventListener("change", notify);
-};
-const isWide = (): boolean => typeof matchMedia !== "undefined" && matchMedia(BOOKMARKS_MEDIA_QUERY).matches;
-
-/** Whether the screen is wide enough for the Board's bookmarks. */
-export const useWideBoard = (): boolean => useSyncExternalStore(subscribeWide, isWide, () => false);
+import { useBoardMedia } from "./useBoardMedia.ts";
 
 const columnSection = (id: BoardColumnId): HTMLElement | null => document.getElementById(`board-column-${id}-list`);
 
@@ -43,6 +32,7 @@ export function focusBookmark(id: BoardColumnId | undefined): boolean {
  * gives focus to its tab when focus was in that column.
  */
 export function useBoardBookmarks({ actorId, escapable }: { readonly actorId: string; readonly escapable: boolean }) {
+  const wide = useBoardMedia(BOOKMARKS_MEDIA_QUERY);
   const [state, setState] = useState(() => initialBookmarks(readKeptBookmarks(actorId)));
   const out = useMemo(() => new Set<BoardColumnId>(state.out), [state.out]);
   const latest = useRef(state);
@@ -55,15 +45,17 @@ export function useBoardBookmarks({ actorId, escapable }: { readonly actorId: st
     const shown = scrollTo.current;
     scrollTo.current = undefined;
     if (shown !== undefined) columnSection(shown)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    const folded = focusAfter.current;
+    const target = focusAfter.current;
     focusAfter.current = undefined;
-    if (folded !== undefined) focusBookmark(folded);
+    if (target !== undefined) focusBookmark(target);
   }, [state]);
 
   const toggle = useCallback((id: BookmarkColumnId) => {
     if (!latest.current.out.includes(id)) scrollTo.current = id;
+    // The desktop toggle moves between the toolbar and the heading. Keep focus with it.
+    if (wide) focusAfter.current = id;
     setState((current) => toggleBookmark(current, id));
-  }, []);
+  }, [wide]);
 
   /** `scroll` brings the column into view; leave it off when the side pane reveals the open Task's card itself. */
   const reveal = useCallback((id: BookmarkColumnId, scroll: boolean) => {
@@ -73,43 +65,34 @@ export function useBoardBookmarks({ actorId, escapable }: { readonly actorId: st
   }, []);
 
   const last = latestOut(state);
-  useEscapeLayer(escapable && last !== undefined, () => {
+  useEscapeLayer(wide && escapable && last !== undefined, () => {
     if (last === undefined) return;
     const active = document.activeElement;
     if (active === null || active === document.body || columnSection(last)?.contains(active) === true) focusAfter.current = last;
     setState((current) => toggleBookmark(current, last));
   });
 
-  return { out, toggle, reveal };
+  return { wide, out, toggle, reveal };
 }
 
-const TAB =
-  "flex w-8 flex-col items-center gap-1.5 py-2.5 text-[13px] font-medium transition-colors outline-offset-2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ink-400";
-const TAB_OUT = "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200 dark:bg-ink-800 dark:text-white dark:ring-ink-700";
-const TAB_FOLDED =
-  "bg-ink-100/70 text-ink-600 hover:bg-ink-200/70 hover:text-ink-900 dark:bg-ink-950/60 dark:text-ink-400 dark:hover:bg-ink-800/70 dark:hover:text-ink-100";
-
-/** The tabs of the folded columns, hanging from the Board's top corner on `side`, each with its count and what is unread in it. */
+/** Open groups have their fold button in their heading. Only folded groups need a place in this row. */
 export function BoardBookmarkStrip({
   bookmarks,
   out,
-  side,
   closedNote,
   onToggle,
 }: {
   readonly bookmarks: readonly BoardColumn[];
   readonly out: ReadonlySet<BoardColumnId>;
-  readonly side: BookmarkSide;
-  /** Said in the Closed tab's tooltip, such as that only the newest closed Tasks were loaded. */
   readonly closedNote: string | undefined;
   onToggle(id: BookmarkColumnId): void;
 }) {
+  if (bookmarks.every(({ id }) => out.has(id))) return null;
   return (
-    <nav aria-label="Folded columns" className="flex shrink-0 flex-col gap-1.5 pt-4">
+    <nav aria-label="Folded columns" className="ml-auto flex flex-wrap items-center justify-end gap-x-1.5">
       {bookmarks.map((column) => {
         const { id } = column;
-        if (!isBookmarkColumn(id)) return null;
-        const pulled = out.has(id);
+        if (!isBookmarkColumn(id) || out.has(id)) return null;
         const unread = unreadInColumn(column);
         const note = id === "closed" ? closedNote : undefined;
         return (
@@ -117,27 +100,18 @@ export function BoardBookmarkStrip({
             key={id}
             type="button"
             data-board-bookmark={id}
-            aria-expanded={pulled}
-            aria-controls={pulled ? `board-column-${id}-list` : undefined}
-            title={`${pulled ? "Fold" : "Show"} ${column.title}${note === undefined ? "" : `. ${note}`}`}
+            aria-expanded="false"
+            title={`Show ${column.title}${note === undefined ? "" : `. ${note}`}`}
             onClick={() => onToggle(id)}
-            className={`${TAB} ${side === "right" ? "rounded-l-lg" : "rounded-r-lg"} ${pulled ? TAB_OUT : TAB_FOLDED} ${
-              column.cards.length === 0 && !pulled ? "opacity-60" : ""
-            }`}
+            className={`${QUIET_BUTTON} tabular-nums dark:text-ink-300`}
           >
-            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${COLUMN_DOT[id]}`} />
-            <span className="[writing-mode:vertical-rl]">{column.title}</span>{" "}
-            <span className="font-normal text-ink-400 tabular-nums [writing-mode:vertical-rl]">{column.cards.length}</span>
+            <Icon name="next" className="size-3.5" />
+            {column.title}{" "}
+            <span className="font-semibold text-ink-900 dark:text-ink-50">{column.cards.length}</span>
             {unread.tasks > 0 && (
               <>
-                <span
-                  aria-hidden="true"
-                  className={`min-w-4.5 rounded-md px-1 py-px text-center text-[11px] leading-4 font-semibold tabular-nums ${
-                    unread.mentioned ? "bg-red-600 text-white" : "bg-ink-200 text-ink-700 dark:bg-ink-700 dark:text-ink-100"
-                  }`}
-                >
-                  {unread.mentioned ? "@ " : ""}
-                  {unread.tasks}
+                <span aria-hidden="true" className={`text-[11px] ${unread.mentioned ? "font-semibold text-signal-700 dark:text-signal-300" : "text-ink-500 dark:text-ink-300"}`}>
+                  · {unread.mentioned ? "@ " : ""}{unread.tasks} unread
                 </span>
                 <span className="sr-only">
                   , {unread.tasks} with unread messages{unread.mentioned ? ", you are mentioned" : ""}

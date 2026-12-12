@@ -274,12 +274,9 @@ function DirectMessageSidebarItem({
 
 export interface AccountMenuItemsProps {
   readonly footerPlaces: readonly SidebarFooterPlaceItem[];
-  readonly notificationsEnabled: boolean;
   onWillOpenDialog(): void;
-  onOpenNotifications(): void;
   onOpenReleaseFromMenu(): void;
   onOpenShortcuts(): void;
-  onOpenAvatar(): void;
 }
 
 /**
@@ -288,12 +285,9 @@ export interface AccountMenuItemsProps {
  */
 export function AccountMenuItems({
   footerPlaces,
-  notificationsEnabled,
   onWillOpenDialog,
-  onOpenNotifications,
   onOpenReleaseFromMenu,
   onOpenShortcuts,
-  onOpenAvatar,
 }: AccountMenuItemsProps) {
   const { api, signOut } = useSession();
   const { versionLabel, buildSummary, undeployedSummary } = useReleaseState();
@@ -346,25 +340,6 @@ export function AccountMenuItems({
         </Menu.Item>
       ))}
       <Menu.Separator className="my-1 h-px bg-ink-200 dark:bg-ink-700/80" />
-      <Menu.Item
-        onClick={() => {
-          onWillOpenDialog();
-          onOpenAvatar();
-        }}
-        className={MENU_ITEM}
-      >
-        <span className="truncate">Change avatar</span>
-      </Menu.Item>
-      <Menu.Item
-        onClick={() => {
-          onWillOpenDialog();
-          onOpenNotifications();
-        }}
-        className={`${MENU_ITEM} justify-between`}
-      >
-        <span className="truncate">Device notifications</span>
-        {notificationsEnabled && <span className={`${CHIP} shrink-0 ${TONE.emerald}`}>On</span>}
-      </Menu.Item>
       <Menu.Item
         onClick={() => {
           onWillOpenDialog();
@@ -430,26 +405,20 @@ export interface SidebarProps {
   /** True on `< 768px` while resolving the smart initial landing for `/`. */
   readonly resolvingMobileLanding?: boolean | undefined;
   readonly liveness: Liveness;
-  readonly notificationsEnabled: boolean;
   readonly accountTriggerRef?: Ref<HTMLButtonElement> | undefined;
-  onOpenNotifications(): void;
   onOpenRelease(): void;
   onOpenReleaseFromMenu(): void;
   onOpenShortcuts(): void;
-  onOpenAvatar(): void;
 }
 
 export function Sidebar({
   place,
   resolvingMobileLanding = false,
   liveness,
-  notificationsEnabled,
   accountTriggerRef,
-  onOpenNotifications,
   onOpenRelease,
   onOpenReleaseFromMenu,
   onOpenShortcuts,
-  onOpenAvatar,
 }: SidebarProps) {
   const openTarget = place?.kind === "conversation" ? place.target : undefined;
   const openStream = openTarget === undefined ? undefined : streamOf(openTarget);
@@ -769,14 +738,11 @@ export function Sidebar({
                   >
                     <AccountMenuItems
                       footerPlaces={footerPlaces}
-                      notificationsEnabled={notificationsEnabled}
                       onWillOpenDialog={() => {
                         handingFocusToDialogRef.current = true;
                       }}
-                      onOpenNotifications={onOpenNotifications}
                       onOpenReleaseFromMenu={onOpenReleaseFromMenu}
                       onOpenShortcuts={onOpenShortcuts}
-                      onOpenAvatar={onOpenAvatar}
                     />
                   </Menu.Popup>
                 </Menu.Positioner>

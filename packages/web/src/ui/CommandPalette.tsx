@@ -20,6 +20,7 @@ const PAGE_ICONS: Readonly<Record<string, Parameters<typeof Icon>[0]["name"]>> =
   "page:runs": "runs",
   "page:debug": "debug",
   "page:manage": "manage",
+  "page:settings": "settings",
   "action:new-task": "plus",
   "action:new-doc": "plus",
   "action:mark-tasks-read": "check",

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { codeBlockInfo, foldedCodeLines, GRAMMAR_NAMES, MAX_HIGHLIGHTED_LENGTH } from "./codeBlock.ts";
+import { isLongHash, codeBlockInfo, foldedCodeLines, GRAMMAR_NAMES, MAX_HIGHLIGHTED_LENGTH } from "./codeBlock.ts";
 import type { MarkdownNode } from "./diagram.ts";
 import { GRAMMARS, highlight } from "./highlight.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -19,6 +19,16 @@ const pre = (...children: MarkdownNode[]): MarkdownNode => ({ type: "element", t
 /** All the text in a highlighted tree, in order. */
 const textOf = (node: { readonly type: string; readonly value?: string; readonly children?: readonly unknown[] }): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map((child) => textOf(child as typeof node)).join("");
+
+it("recognizes full commit IDs and SHA-256 digests without matching short IDs or commands", () => {
+  expect(isLongHash("a13c".repeat(10))).toBe(true);
+  expect(isLongHash("ABCD".repeat(16))).toBe(true);
+  expect(isLongHash("sha256:" + "abcd".repeat(16))).toBe(true);
+  expect(isLongHash("abc1234")).toBe(false);
+  expect(isLongHash("sha256:" + "a".repeat(40))).toBe(false);
+  expect(isLongHash("git show " + "a".repeat(40))).toBe(false);
+  expect(isLongHash(["a".repeat(40)])).toBe(false);
+});
 
 describe("blocks of code", () => {
   it("copy takes the code as written, indentation and inner blank lines kept, without the fence's line break", () => {

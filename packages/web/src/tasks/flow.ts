@@ -64,59 +64,37 @@ export function timeByHolder(flow: Pick<TaskFlowResponse, "stretches">, now: num
   return [...totals].map(([who, ms]) => ({ who, ms })).toSorted((a, b) => b.ms - a.ms || a.who.localeCompare(b.who));
 }
 
-export type NowTone = "waiting" | "working" | "idle" | "closed" | "unclear";
+/** Keep short waits visible, even when a single approval is only a few seconds long. */
+export function flowDuration(ms: number): string {
+  if (ms <= 0) return "0s";
+  if (ms < 1_000) return "<1s";
+  const seconds = Math.floor(ms / 1_000) % 60;
+  if (ms < MINUTE) return `${seconds}s`;
+  if (ms < HOUR) return `${Math.floor(ms / MINUTE)}m${seconds === 0 ? "" : ` ${seconds}s`}`;
+  const minutes = Math.floor(ms / MINUTE) % 60;
+  return `${Math.floor(ms / HOUR)}h${minutes === 0 ? "" : ` ${minutes}m`}`;
+}
 
-/** The Now card: where the Task is, and since when. */
-export function describeNow(
-  flow: TaskFlowResponse,
-  now: number,
-): {
-  readonly headline: string;
-  readonly detail: string | null;
-  readonly tone: NowTone;
-} {
+/** The current request has its own clock, even when the same person was asked twice. */
+export function describeNow(flow: TaskFlowResponse, now: number, viewer: string) {
   const { current, status } = flow;
-  const since = current.since === null ? null : Date.parse(current.since);
-  const forSo = since === null ? null : `for ${formatSpan(now - since)}`;
-  if (status === "done" || status === "canceled") {
-    const took = since === null ? null : `took ${formatSpan(since - Date.parse(flow.created_at))}`;
-    return {
-      headline: status === "done" ? "Done" : "Canceled",
-      detail: took,
-      tone: "closed",
-    };
-  }
   const holder = current.holder;
-  const whose = holder.kind === "actor" ? `@${holder.handle}'s` : "a person's";
-  // What it needs first is listed under the headline, with titles.
-  const detail = forSo;
+  const detail = current.since === null || closed(status) ? null : `for ${flowDuration(now - Date.parse(current.since))}`;
+  const yours = holder.kind === "actor" && holder.handle === viewer;
   switch (status) {
-    case "waiting":
-      if (current.waiting_on === "external")
-        return {
-          headline: "Waiting on something outside Pier",
-          detail,
-          tone: "waiting",
-        };
-      return {
-        headline: `Waiting for ${whose} ${current.waiting_on === "approval" ? "approval" : "answer"}`,
-        detail,
-        tone: "waiting",
-      };
-    case "in_progress":
-      return {
-        headline: holder.kind === "actor" ? `With @${holder.handle}, in progress` : "In progress",
-        detail,
-        tone: "working",
-      };
-    case "todo":
-      return {
-        headline: holder.kind === "actor" ? `With @${holder.handle}, not started` : "Nobody has it",
-        detail,
-        tone: "idle",
-      };
+    case "done":
+    case "canceled":
     case "backlog":
-      return { headline: "In the backlog", detail, tone: "idle" };
+      return { headline: stretchLabel(holder), detail };
+    case "waiting": {
+      if (current.waiting_on === "external") return { headline: "Waiting outside Pier", detail };
+      const whose = yours ? "your" : holder.kind === "actor" ? `@${holder.handle}'s` : "a person's";
+      return { headline: `Waiting for ${whose} ${current.waiting_on === "approval" ? "approval" : "answer"}`, detail };
+    }
+    case "in_progress":
+      return { headline: stretchLabel(holder), detail };
+    case "todo":
+      return { headline: holder.kind === "actor" ? `With @${holder.handle}, not started` : "Nobody has it", detail };
   }
 }
 
@@ -198,13 +176,24 @@ export function groupFlow(flow: Pick<TaskFlowResponse, "nodes" | "stretches">): 
   readonly stretch: TaskFlowStretchDto;
   readonly nodes: readonly TaskFlowNodeDto[];
 }[] {
-  return flow.stretches.map((stretch, index) => {
-    const next = flow.stretches[index + 1]?.from_seq ?? Number.POSITIVE_INFINITY;
-    // The first stretch also holds anything said before it.
-    const from = index === 0 ? Number.NEGATIVE_INFINITY : stretch.from_seq;
-    return {
-      stretch,
-      nodes: flow.nodes.filter((node) => node.seq >= from && node.seq < next),
-    };
-  });
+  const groups: { stretch: TaskFlowStretchDto; nodes: TaskFlowNodeDto[] }[] = [];
+  let pos = 0;
+  for (const [index, stretch] of flow.stretches.entries()) {
+    const next = flow.stretches[index + 1]?.from_seq ?? Infinity;
+    let group = { stretch, nodes: [] as TaskFlowNodeDto[] };
+    groups.push(group);
+    while (pos < flow.nodes.length) {
+      const node = flow.nodes[pos]!;
+      if (node.seq >= next) break;
+      // The server groups by holder. A replacement question or an answer can leave the next move with the same actor.
+      if (node.seq > stretch.from_seq && node.changes.some((c) => c.kind === "asked" || (c.kind === "status" && (c.from === "waiting" || c.to === "todo")))) {
+        group.stretch = { ...group.stretch, to: node.at };
+        group = { stretch: { ...stretch, from_seq: node.seq, from: node.at }, nodes: [] };
+        groups.push(group);
+      }
+      group.nodes.push(node);
+      pos++;
+    }
+  }
+  return groups;
 }

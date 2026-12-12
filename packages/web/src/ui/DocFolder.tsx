@@ -1,16 +1,15 @@
 /**
  * Doc folders in the page (D-42 §6): the tree beside `#/docs`, the breadcrumb that leads back into it, the
- * row that moves a Doc, and the field that names a folder, suggesting the folders Docs are already in.
+ * dialog that moves a Doc, and the field that names a folder, suggesting the folders Docs are already in.
  */
 import {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
   type Ref,
+  type RefObject,
 } from "react";
 
 import type { DocDto } from "@pier/shared/protocol";
@@ -25,7 +24,7 @@ import {
 } from "../docs/docsIndex.ts";
 import { hashForDocs, type DocsStatusTab } from "../routes.ts";
 import { ALERT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
-import { SuggestInput } from "./kit.tsx";
+import { ModalDialog, SuggestInput } from "./kit.tsx";
 import { messageOf } from "./session.ts";
 
 const CRUMB_LINK =
@@ -112,7 +111,6 @@ export function DocFolderField({
   className = "",
   inputClassName = "",
   inputRef,
-  onKeyDown,
 }: {
   readonly value: string;
   onChange(value: string): void;
@@ -123,8 +121,6 @@ export function DocFolderField({
   readonly className?: string;
   readonly inputClassName?: string;
   readonly inputRef?: Ref<HTMLInputElement> | undefined;
-  readonly onKeyDown?:
-    ((event: KeyboardEvent<HTMLInputElement>) => void) | undefined;
 }) {
   const check = checkDocFolderInput(value);
   return (
@@ -138,7 +134,6 @@ export function DocFolderField({
         disabled={disabled}
         className={`w-full ${inputClassName}`}
         inputRef={inputRef}
-        onKeyDown={onKeyDown}
       />
       {!check.ok ? (
         <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
@@ -155,38 +150,32 @@ export function DocFolderField({
   );
 }
 
-/** The Doc's folder as a breadcrumb back into `#/docs`, and a field in its place to move the Doc. */
-export function DocFolderRow({
+/** Open the move form from anywhere in a long Doc without scrolling away from the current paragraph. */
+export function MoveDocDialog({
   info,
   folders,
+  opener,
+  onClose,
   onMove,
 }: {
   readonly info: DocDto;
   readonly folders: readonly string[];
+  readonly opener: RefObject<HTMLButtonElement | null>;
+  onClose(): void;
   onMove(folder: string | null): Promise<void>;
 }) {
   const folder = info.folder ?? null;
-  const [moving, setMoving] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(folder ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
-  const moveButtonRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const check = checkDocFolderInput(draft);
 
-  useEffect(() => {
-    if (moving) inputRef.current?.focus({ preventScroll: true });
-  }, [moving]);
-
   const stop = (): void => {
-    setMoving(false);
-    setProblem(undefined);
-    requestAnimationFrame(() =>
-      moveButtonRef.current?.focus({ preventScroll: true }),
-    );
+    if (!busy) onClose();
   };
-  const save = (event?: FormEvent): void => {
-    event?.preventDefault();
+  const save = (event: FormEvent): void => {
+    event.preventDefault();
     if (busy || !check.ok) return;
     if (check.folder === folder) {
       stop();
@@ -194,25 +183,21 @@ export function DocFolderRow({
     }
     setBusy(true);
     setProblem(undefined);
-    onMove(check.folder).then(
-      () => {
-        setBusy(false);
-        stop();
-      },
-      (failure: unknown) => {
-        setBusy(false);
-        setProblem(messageOf(failure));
-      },
-    );
+    onMove(check.folder).then(onClose, (failure: unknown) => {
+      setBusy(false);
+      setProblem(messageOf(failure));
+    });
   };
 
-  if (moving) {
-    return (
-      <form
-        onSubmit={save}
-        aria-label={`Move ${info.ref} to a folder`}
-        className="mb-3 flex flex-wrap items-start gap-2"
-      >
+  return (
+    <ModalDialog
+      open
+      title={`Move ${info.ref} to a folder`}
+      onClose={stop}
+      initialFocus={inputRef}
+      finalFocus={opener}
+    >
+      <form onSubmit={save} className="flex flex-wrap items-start justify-end gap-2 p-4">
         <DocFolderField
           label={`Folder of ${info.ref}`}
           placeholder="Folder, e.g. pier/release (empty: Unfiled)"
@@ -220,19 +205,9 @@ export function DocFolderRow({
           onChange={setDraft}
           folders={folders}
           disabled={busy}
-          className="min-w-52 flex-1 basis-60"
-          inputClassName={`${FIELD} py-1 text-sm`}
+          className="basis-full"
+          inputClassName={FIELD}
           inputRef={inputRef}
-          onKeyDown={(event) => {
-            if (
-              event.key !== "Escape" ||
-              event.currentTarget.getAttribute("aria-expanded") === "true"
-            )
-              return;
-            event.preventDefault();
-            event.stopPropagation();
-            stop();
-          }}
         />
         <button
           type="submit"
@@ -255,29 +230,7 @@ export function DocFolderRow({
           </p>
         )}
       </form>
-    );
-  }
-
-  return (
-    <div className="mb-2 flex min-w-0 items-center gap-1.5">
-      <DocFolderBreadcrumb
-        folder={folder}
-        status={info.status === "archived" ? "archived" : undefined}
-        rootLabel="Docs"
-      />
-      <button
-        ref={moveButtonRef}
-        type="button"
-        aria-label={`Move ${info.ref} to another folder`}
-        className={`${QUIET_BUTTON} shrink-0 px-1.5 py-0.5 text-xs`}
-        onClick={() => {
-          setDraft(folder ?? "");
-          setMoving(true);
-        }}
-      >
-        Move
-      </button>
-    </div>
+    </ModalDialog>
   );
 }
 

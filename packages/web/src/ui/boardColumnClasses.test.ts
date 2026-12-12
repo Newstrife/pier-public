@@ -17,15 +17,17 @@ describe("boardColumnLayout", () => {
     expect(boardColumnLayout({ id: "closed", singleColumn: false, empty: true, hasNote: true })).toBe("compact");
     expect(boardColumnLayout({ id: "backlog", singleColumn: false, empty: true, hasNote: false })).toBe("rail");
     expect(boardColumnLayout({ id: "closed", singleColumn: true, empty: false, hasNote: false })).toBe("single");
-    // Phones keep the same width as any other column; only a wide screen narrows it.
-    expect(boardColumnClasses("compact").section).toMatch(/^w-\[min\(20rem,calc\(100vw-4\.5rem\)\)\] sm:w-64 lg:w-60$/);
+    expect(boardColumnClasses("compact", "backlog", false).section).toBe(boardColumnClasses("full", "running", false).section);
   });
 
-  it("gives a phone one nearly screen-wide column at a time and shrinks an empty one to a rail at every width", () => {
-    expect(boardColumnClasses("full").section).toMatch(/^w-\[min\(20rem,calc\(100vw-4\.5rem\)\)\] sm:w-64 /);
-    expect(boardColumnClasses("full").section).toContain("lg:min-w-60");
-    expect(boardColumnClasses("rail").section).toBe("w-10");
-    expect(boardColumnClasses("rail").list).toBe("hidden");
-    expect(boardColumnClasses("full").list).toBe("");
+  it("gives Waiting more room on wide screens and snaps a stack as one column on phones", () => {
+    const full = boardColumnClasses("full", "waiting", false);
+    expect(full.section).toContain("100vw-3.5rem");
+    expect(full.section).toContain("lg:min-w-60");
+    expect(full.section).toContain("lg:grow-[1.28]");
+    expect(boardColumnClasses("rail", "todo", false).list).toBe("hidden");
+    expect(boardColumnClasses("full", "running", true).section).not.toContain("snap-start");
+    expect(boardColumnClasses("full", "unattended", true).section).toContain("w-full");
+    expect(boardColumnClasses("single", "requests", false).section).toContain("w-full");
   });
 });

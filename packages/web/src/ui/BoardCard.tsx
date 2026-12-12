@@ -14,7 +14,7 @@ import {
   statusLabel,
   type TaskCard,
 } from "../tasks/board.ts";
-import { prLabel, returnLabel, waitAge, waitLabel } from "../tasks/liveLabels.ts";
+import { prLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
@@ -22,29 +22,23 @@ import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import {
   ChannelIcon,
-  CHIP,
   formatTime,
   Icon,
   LINK,
   OUTLINE_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
-  REF,
-  TONE,
   UnreadBadge,
   Working,
 } from "./bits.tsx";
+import { BoardIcon } from "./BoardIcon.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 
-const CHIP_TONE = {
-  waiting: TONE.amber,
-  asking: TONE.sea,
-  heldUp: TONE.rose,
-  canceled: TONE.neutral,
-} as const;
+const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-300";
+const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-sky-800 dark:text-sky-300";
 
-/** One Task on the Board: its title, its request if it waits (two lines until expanded), what is happening on it now, and which Task it is, who has it, where. */
+/** A Board row keeps actions and links above its stretched Task link. */
 export function Card({
   card,
   compact = false,
@@ -59,7 +53,7 @@ export function Card({
   onOpenReply,
 }: {
   readonly card: TaskCard;
-  /** Drawn shorter from `lg`, in a narrow column that is scanned rather than worked in. */
+  /** Backlog and Closed use shorter rows on wide screens. */
   readonly compact?: boolean;
   readonly me: MeResponse["actor"];
   readonly agents: ReadonlySet<string>;
@@ -72,10 +66,10 @@ export function Card({
   /** Opens the Task, with the reply box for `choice` open; none opens it as it is. */
   onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
 }) {
-  const { task, inbox, working, queued, scheduledWakes, unattended, heldUpBy, waitsOnMe } = card;
+  const { task, inbox, queued, scheduledWakes, unattended, heldUpBy, waitsOnMe } = card;
   const merged = mergedPrsChip(task.merged_prs, task.status);
   const closed = task.status === "done" || task.status === "canceled";
-  const liveActivity = working ? describeTaskActivity(task, runs, now) : null;
+  const liveActivity = card.working ? describeTaskActivity(task, runs, now) : null;
   const scheduledWake = useMemo(
     () =>
       scheduledWakes.length === 0
@@ -125,11 +119,12 @@ export function Card({
   const canExpand = prompt.hasMore || (task.waiting_action == null && clipped);
   const showWaitingBox = isWaiting && (shownPrompt !== null || answerable || mayDecide);
 
-  const borderTone = selected
-    ? "border-signal-500 bg-signal-50/40 ring-2 ring-signal-500/25 dark:border-signal-400 dark:bg-signal-950/25 dark:ring-signal-400/25"
+  const reason = wakePreview(task.ref, scheduledWake?.reason ?? null);
+  const rowTone = selected
+    ? "bg-signal-50 ring-1 ring-signal-500 ring-inset dark:bg-signal-950/70 dark:ring-signal-300"
     : waitsOnMe
-      ? "border-ink-200 bg-white hover:border-signal-400 hover:shadow-sm dark:border-ink-700 dark:bg-ink-900 dark:hover:border-signal-400"
-      : "border-ink-200 bg-white hover:border-ink-300 hover:shadow-sm dark:border-ink-800 dark:bg-ink-900 dark:hover:border-ink-700";
+      ? "hover:bg-signal-50 dark:hover:bg-signal-950/60"
+      : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
 
   const nonBusyTitle =
     queued !== undefined && queued.reason !== "busy"
@@ -151,10 +146,16 @@ export function Card({
       <div
         title={cardTitle}
         data-task-unattended={unattended ? "true" : undefined}
-        className={`relative rounded-xl border px-3 py-3 shadow-2xs transition-colors ${compact ? "lg:px-2.5 lg:py-2" : ""} has-[[data-task-card]:focus-visible]:border-signal-500 has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500/35 ${borderTone}`}
+        className={`relative px-3.5 py-3 transition-colors ${compact ? "lg:py-2.5" : ""} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
       >
+        {isWaiting && (
+          <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-signal-700 dark:text-signal-300" : "text-ink-600 dark:text-ink-300"}`}>
+            <span className="min-w-0 break-words">{showWaitingBox ? heading : waitLabel(task, waitsOnMe)}</span>
+            {age && <span className="shrink-0 tabular-nums"><span className="sr-only">Waiting for </span>{age}</span>}
+          </p>
+        )}
         <p
-          className={`flex items-start gap-2 text-sm leading-snug font-semibold break-words ${compact ? "lg:text-[13px]" : ""} ${
+          className={`flex items-start gap-2 font-semibold leading-[1.42] text-[15px] break-words tracking-[-0.006em] ${waitsOnMe ? "" : "sm:text-[14px]"} ${compact ? "lg:font-[650]" : ""} ${
             task.status === "canceled" ? "text-ink-500 line-through decoration-ink-300 dark:decoration-ink-600" : closed ? "text-ink-600 dark:text-ink-300" : ""
           }`}
         >
@@ -168,7 +169,7 @@ export function Card({
               event.preventDefault();
               onSelectCard(task.ref);
             }}
-            className={`min-w-0 flex-1 outline-none after:absolute after:inset-0 after:rounded-xl ${compact && !whole ? "lg:line-clamp-2" : ""}`}
+            className={`min-w-0 flex-1 outline-none after:absolute after:inset-0 ${compact && !whole ? "lg:line-clamp-2" : ""}`}
           >
             {task.title}
           </a>
@@ -178,20 +179,11 @@ export function Card({
           />
         </p>
         {showWaitingBox && (
-          <div
-            className={`mt-2 rounded-lg px-2.5 py-2 ${
-              asking
-                ? "bg-ink-50 dark:bg-ink-800/60"
-                : "bg-signal-50/75 dark:bg-signal-950/45"
-            }`}
-          >
-            <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-800 dark:text-signal-300"}`}>
-              {heading}{age && <span className="font-normal opacity-75"> · {age}</span>}
-            </p>
+          <div className="mt-1.5 mb-2.5">
             {shownPrompt !== null && (
               <div
                 ref={promptRef}
-                className={`mt-1 min-w-0 break-words text-[13px] leading-5 [&_a]:relative [&_a]:z-10 ${clamp ? "line-clamp-2" : ""} ${
+                className={`min-w-0 break-words text-[13px] leading-5 [&_a]:relative [&_a]:z-10 ${clamp ? "line-clamp-2" : ""} ${
                   asking ? "text-ink-700 dark:text-ink-200" : "text-ink-800 dark:text-ink-100"
                 }`}
               >
@@ -254,109 +246,73 @@ export function Card({
           </div>
         )}
         {liveActivity !== null && activityText !== null && (
-          <p
-            data-task-live-state="working"
-            className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[11px] text-ink-600 dark:text-ink-300"
-          >
-            <span
-              className={`min-w-0 truncate ${
-                liveActivity.summary !== null ? "font-mono" : "font-medium text-ink-500 dark:text-ink-400"
-              }`}
-            >
-              {activityText}
+          <p data-task-live-state="working" className={`${SECONDARY} flex min-w-0 items-center gap-1`}>
+            <span className="inline-flex [&_[role=status]>span]:size-1 dark:[&_[role=status]>span]:bg-purple-300">
+              <Working label={`@${liveActivity.agentHandle} is working on ${task.ref}`} />
             </span>
+            <span className="min-w-0 truncate font-semibold text-working dark:text-purple-300">{activityText}</span>
             {liveActivity.age !== null && (
-              <span className={`shrink-0 ${liveActivity.stale ? "font-medium text-amber-700 dark:text-amber-400" : "text-ink-400 dark:text-ink-500"}`}>
+              <span className={`shrink-0 ${liveActivity.stale ? "font-medium text-amber-700 dark:text-amber-400" : ""}`}>
                 · {liveActivity.age}
               </span>
             )}
           </p>
         )}
-        {queued?.reason === "busy" && (
-          <p data-task-live-state="queued" className={`mt-1.5 rounded-md px-2 py-1 text-xs leading-snug break-words ${TONE.amber}`}>
-            @{queued.agent_handle}: <BusyWaitNote target={queued.busyTarget} linkClassName={`relative z-10 ${LINK}`} />
-          </p>
-        )}
-        {queued !== undefined && queued.reason !== "busy" && (
-          <p data-task-live-state="queued" className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <span className={`${CHIP} max-w-full break-words ${CHIP_TONE.waiting}`} title={nonBusyTitle}>
-              {WAKE_WAIT_LABEL[queued.reason]}
-            </span>
+        {queued !== undefined && (
+          <p data-task-live-state="queued" className="mt-1.5 text-xs font-medium break-words text-amber-800 dark:text-amber-300" title={nonBusyTitle}>
+            {queued.reason === "busy" ? (
+              <>@{queued.agent_handle}: <BusyWaitNote target={queued.busyTarget} linkClassName={`relative z-10 ${LINK}`} /></>
+            ) : WAKE_WAIT_LABEL[queued.reason]}
           </p>
         )}
         {scheduledWake !== null && (
-          <div data-task-live-state="scheduled" title={scheduledWake.title} className="mt-1.5 min-w-0 space-y-0.5">
-            <p className="flex min-w-0 items-center gap-1.5">
-              <span className={`${CHIP} max-w-full gap-1 ${TONE.sea}`}>
-                <Icon name="clock" className="size-3" />
-                <span className="truncate">{returnLabel(scheduledWakes[0]!, now, displayTimeZone)}</span>
-                {scheduledWake.extraCount > 0 && (
-                  <span className="shrink-0 opacity-75 tabular-nums">+{scheduledWake.extraCount}</span>
-                )}
+          <p data-task-live-state="scheduled" title={scheduledWake.title} className={`${FOLLOW_UP} items-center`}>
+            <Icon name="clock" className="size-3.5" />
+            <span className="shrink-0">{returnLabel(scheduledWakes[0]!, now, displayTimeZone)}</span>
+            {scheduledWake.extraCount > 0 && <span className="shrink-0 tabular-nums">+{scheduledWake.extraCount}</span>}
+            {(reason !== null || scheduledWake.byOtherAgent) && (
+              <span className="truncate font-normal text-ink-500 dark:text-ink-300">
+                · {scheduledWake.byOtherAgent ? `@${scheduledWake.agentHandle}${reason ? `: ${reason}` : ""}` : reason}
               </span>
-            </p>
-            {(scheduledWake.reason !== null || scheduledWake.byOtherAgent) && (
-              <p className="truncate text-[11px] text-ink-500 dark:text-ink-400">
-                {scheduledWake.byOtherAgent
-                  ? `@${scheduledWake.agentHandle}${scheduledWake.reason === null ? "" : `: ${scheduledWake.reason}`}`
-                  : scheduledWake.reason}
-              </p>
             )}
-          </div>
-        )}
-        {unattended && (
-          <p
-            data-task-live-state="unattended"
-            className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
-            title={unattendedTitle}
-          >
-            <Icon name="alert" className="size-3 shrink-0" />
-            <span>No follow-up scheduled</span>
           </p>
         )}
-        {/* Card metadata and status chips: reference, assignee, Home, blockers, and the pull requests a done Task merged. */}
-        <p className={`mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-ink-500 ${compact ? "lg:mt-1" : ""}`}>
-          <span className={REF}>{task.ref}</span>
-          {working && (
-            <Working
-              label={
-                liveActivity !== null
-                  ? `@${liveActivity.agentHandle} is working on ${task.ref}`
-                  : `An agent is working on ${task.ref}`
-              }
-            />
-          )}
-          {task.assignee === null ? (
-            <span className="text-ink-400">Nobody's</span>
-          ) : (
-            <span className="min-w-0 truncate" title={agents.has(task.assignee) ? `@${task.assignee} (agent)` : undefined}>
-              @{task.assignee}
+        {unattended && <span data-task-live-state="unattended" className="sr-only">No follow-up scheduled</span>}
+        {prs && (
+          <p className={`${FOLLOW_UP} items-baseline`} title={prs.title}>
+            <BoardIcon name="pr" className="size-3.5 self-center" />
+            <span className="min-w-0 break-words">
+              {prs.name}
+              <span className="font-normal text-ink-500 dark:text-ink-300">{prs.detail}</span>
             </span>
-          )}
+          </p>
+        )}
+        {heldUpBy.length > 0 && <p className={`${SECONDARY} font-medium break-words`}>Needs {heldUpBy.join(", ")} first</p>}
+        {merged !== null && (
+          <p className={`${SECONDARY} break-words ${merged.tone === "sea" ? "text-sky-800 dark:text-sky-300" : ""}`} title={merged.title} aria-label={merged.title}>
+            {merged.text}
+          </p>
+        )}
+        <p className={`${SECONDARY} flex min-w-0 items-center gap-1.5`}>
           {task.home !== null && (
-            <span className="inline-flex min-w-0 items-center gap-0.5 text-ink-400 dark:text-ink-500">
+            <span className="inline-flex min-w-0 items-center gap-px font-[685]" title={channelBareName(task.home)}>
               <ChannelIcon kind={task.home.kind === "private" ? "private" : "channel"} className="size-3" />
               <span className="truncate">{channelBareName(task.home)}</span>
               {task.home.archived_at != null && <span className="shrink-0">(archived)</span>}
               {task.home.kind === "private" && <span className="sr-only"> (private channel)</span>}
             </span>
           )}
-          {prs !== undefined && (
-            <span className={`${CHIP} max-w-full break-all ${TONE.sea}`} title={prs.title}>{prs.label}</span>
-          )}
-          {isWaiting && !showWaitingBox && (
-            <span className={`${CHIP} max-w-full truncate ${asking ? CHIP_TONE.asking : CHIP_TONE.waiting}`}>{waitLabel(task, waitsOnMe)}{age && ` · ${age}`}</span>
-          )}
-          {heldUpBy.length > 0 && <span className={`${CHIP} max-w-full break-words ${CHIP_TONE.heldUp}`}>Needs {heldUpBy.join(", ")} first</span>}
-          {task.status === "canceled" && <span className={`${CHIP} ${CHIP_TONE.canceled}`}>{statusLabel(task)}</span>}
-          {merged !== null && (
-            <span className={`${CHIP} max-w-full truncate ${TONE[merged.tone]} font-mono`} title={merged.title} aria-label={merged.title}>
-              {merged.text}
+          {task.assignee === null ? (
+            <span className="truncate">Nobody's</span>
+          ) : (
+            <span className="min-w-0 truncate" title={`@${task.assignee}${agents.has(task.assignee) ? " (agent)" : ""}`}>
+              @{task.assignee}
             </span>
           )}
+          {task.status === "canceled" && <span className="shrink-0">{statusLabel(task)}</span>}
+          <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums">{task.ref}</span>
         </p>
       </div>
     </li>
   );
 }
-

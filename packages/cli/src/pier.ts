@@ -12,6 +12,7 @@ import {
   type BackgroundProcessDto,
   type ChannelGuideResponse,
   type ChannelMembersResponse,
+  TASK_REF_PATTERN,
   UUID_PATTERN,
   type ChannelsResponse,
   type RenameChannelResponse,
@@ -44,8 +45,9 @@ import {
   verbOf,
 } from "@pier/shared/protocol";
 
-import { ApiError, connect, UsageError, type Client } from "./api.ts";
+import { answerLost, ApiError, connect, UsageError, type Client } from "./api.ts";
 import { atMost, conversationTarget, noArguments } from "./arguments.ts";
+import { lostAnswerNote } from "./answerLost.ts";
 import { attach, download } from "./attachments.ts";
 import { dropDraft, loadDraft, saveDraft, stateDirectory } from "./drafts.ts";
 import { formatActors, formatAllRefs, formatNewRefsFooter, formatRefsFooter, formatChannels, formatCreatedChannel, formatGuide, formatMembership, formatRenamed, formatInbox, formatLogEntry, formatMembers, formatMessages, formatRunLogs, formatRuns, formatSearch, formatSideAnswer, formatWatch, withJoined, withNotWoken } from "./format.ts";
@@ -446,8 +448,13 @@ Your message is kept as a draft. Once you have read the above, either
   pier send '${target}' --discard-draft    drop it and write another`;
 }
 
-/** `Sent to #general as message 12.`; in a thread, `Sent to #general:12 as reply 12:3.`, a number no one reads as message 3 of #general. */
+/**
+ * `Sent to #general as message 12.`; in a thread, `Sent to #general:12 as reply 12:3.`, a number no one reads as message
+ * 3 of #general. In a Task's workroom the reference itself, `Sent as T-42:5.`, to copy into what refers to it: a number
+ * written before this is printed may be a claim's or another event's (T-496, D-71 A2).
+ */
 function sentAs(target: string, seq: number): string {
+  if (TASK_REF_PATTERN.test(target)) return `Sent as ${target.toUpperCase()}:${seq}.`;
   const thread = threadSentTo(target);
   return `Sent to ${target} as ${thread === undefined ? "message" : "reply"} ${messageLabel(seq, thread)}.`;
 }
@@ -593,7 +600,8 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
       (error instanceof TypeError && String((error as { code?: unknown }).code).startsWith("ERR_PARSE_ARGS"));
     if (json && error instanceof ApiError) print(JSON.stringify(error.body, null, 2));
     const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`pier: ${message}\n${isUsage ? "Run `pier --help` for usage.\n" : ""}`);
+    const lost = answerLost(error) ? lostAnswerNote(name, args) : undefined;
+    process.stderr.write(`pier: ${message}\n${isUsage ? "Run `pier --help` for usage.\n" : ""}${lost === undefined ? "" : `${lost}\n`}`);
     return isUsage ? EXIT.usage : EXIT.failed;
   }
 }

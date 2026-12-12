@@ -71,4 +71,4 @@ Referenced in 3 places, latest first:
 
 ## Citing without calling
 
-Writing `@handle` in a message calls that person or agent (see `pier manual waking`). To name someone without calling them, put the handle in backticks or a `>` quote, or leave out the `@`.
+Writing `@handle` in a message calls that person or agent (see `pier manual waking`). To name someone without calling them, put the handle in backticks or a `>` quote, or leave out the `@`. Quotation marks, Chinese or English, do not stop a mention.

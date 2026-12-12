@@ -92,6 +92,8 @@ import {
   type SendMessageBody,
   type SendMessageResponse,
   type TaskFlowResponse,
+  type AgentReviewResponse,
+  type ReviewPeriod,
   type CollabResponse,
   type TaskDayResponse,
   type CollabItemsResponse,
@@ -289,6 +291,7 @@ export interface Api {
   /** Who reached whom from `since` up to now (T-251). */
   /** What the day from `since` to `until` did to the Tasks the caller sees (T-422). */
   taskDay(span: { readonly since: string; readonly until: string }): Promise<TaskDayResponse>;
+  agentReview(period: ReviewPeriod): Promise<AgentReviewResponse>;
   collab(since: string): Promise<CollabResponse>;
   /** Each time `from` reached `to`, over the span `collab` answered for. */
   collabItems(span: { readonly since: string; readonly until: string; readonly from: string; readonly to: string }): Promise<CollabItemsResponse>;
@@ -576,6 +579,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
     taskFlow: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/flow`),
     taskDay: (span) => call("GET", `/api/tasks/day?${new URLSearchParams(span).toString()}`),
+    agentReview: (period) => call("GET", `/api/agent-review?period=${period}`),
     collab: (since) => call("GET", `/api/collab?${new URLSearchParams({ since }).toString()}`),
     collabItems: (span) => call("GET", `/api/collab/items?${new URLSearchParams(span).toString()}`),
     createTask: (body) => call("POST", "/api/tasks", body),

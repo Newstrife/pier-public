@@ -28,7 +28,6 @@ describe("Pier's system prompt", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });
     expect(prompt).toContain("The first line of the reason is what they read first: put there the one thing you ask of them, who then acts, and how to answer");
     expect(prompt).toContain(`"Please merge PR #81 (<link>); Answer 'merged' once it is in"`);
-    expect(prompt).toContain(`"Shall I merge PR #81 (<link>)? Answer 'merge it' and I will"`);
     expect(prompt).toContain(`"May I delete the old backups (<link>)? Approve and I delete them"`);
   });
 
@@ -41,9 +40,10 @@ describe("Pier's system prompt", () => {
 
   it("asks for a reply to a message in a channel or a direct conversation in the thread under it", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });
-    expect(prompt).toContain("When replying to a message in a channel or a direct conversation, send to the thread under that message, even for its first reply.");
-    expect(prompt).toContain("reply to [12] in #general by sending to `'#general:12'`, and to [12] in your direct conversation with @handle by sending to `@handle:12`.");
-    expect(prompt).toContain("Send to the channel or direct conversation itself only to start a new topic: there, each message is a topic of its own, so answer it in its thread.");
+    expect(prompt).toContain("`pier send @handle \"text\"` to a direct conversation, where `@handle:12` is the thread under its message 12.");
+    expect(prompt).toContain(
+      "Answer a message in a channel or a direct conversation in its thread, even for a first reply; send to the channel or direct conversation itself only to start a new topic.",
+    );
     expect(prompt).toContain("In a thread, Task, or Doc, reply to the same target.");
   });
 
@@ -52,6 +52,53 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain("Messages and Docs are Markdown, and Pier draws a ```mermaid code block in them as a diagram.");
     expect(prompt).toContain("such as steps that branch, how a state changes, what depends on what, or how the parts of a system connect, draw it in one, and put your conclusion in one sentence before it.");
     expect(prompt).toContain("Do not draw what a sentence or a short list already says.");
+  });
+
+  it("calls someone with @ only to have them act now, and says that quotation marks do not stop a mention (D-71 A1)", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain("Write `@handle` only to call that person or agent now: it notifies them, and wakes an agent.");
+    expect(prompt).toContain("write the name without the `@`, and put UI text, commands and test examples in backticks.");
+    expect(prompt).toContain("Quotation marks, Chinese or English, do not stop a mention; backticks, a code block and a `>` quote do.");
+    expect(prompt).toContain("After a quote, leave a blank line before calling anyone.");
+  });
+
+  it("claims a new Task whose input holds all of it without reading it again, and reads first otherwise (D-71 A6)", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain(
+      "when the Task is newly given to you, is `todo` with nothing holding it up, and your input shows its brief, every message from [1] on and its source in full, start with `pier task claim T-42`.",
+    );
+    expect(prompt).toContain("Otherwise, as after a reopen or a handover, run `pier read T-42` first, and read a source left out with the command given.");
+    expect(prompt).toContain("Read it again when an event says the Task changed.");
+  });
+
+  it("ends the turn after opening a Task's pull request, with no wake to look at it (D-71 A4)", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain(
+      "Once you open a pull request from the Task's branch, end your turn, without waiting for Pier's \"watches\" line or setting a wake:",
+    );
+    expect(prompt).toContain("If it may not be watched, set one wake (`pier manual wakes`).");
+    expect(prompt).not.toContain("such as at a build or a review");
+  });
+
+  it("cites the background message only by the number its receipt gave (D-71 A2)", () => {
+    expect(pierSystemPrompt({ handle: "scout" })).toContain(
+      "wait for its receipt before you cite it in `block` or `done`: never guess its number.",
+    );
+  });
+
+  it("keeps the rules a runtime's own instructions would break", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain("where they disagree with these, these hold.");
+    expect(prompt).toContain("do not use the runtime's own ways of asking a person a question or for a confirmation");
+    expect(prompt).toContain("Do not use its timers or scheduled tasks either");
+    expect(prompt).toContain("publish or share anything outside Pier, with the runtime's own tools or any other, ask and wait for a yes");
+    expect(prompt).toContain("In any other session, change no files in a git repository: make a Task for the change.");
+  });
+
+  // D-71 A6 cut it from 2,489 to at most 1,950 o200k_base tokens, about 8,050 bytes; it is in every session's
+  // input. Details belong in `pier manual`: make room before adding to it.
+  it("stays within its budget", () => {
+    expect(Buffer.byteLength(pierSystemPrompt({ handle: "scout" }))).toBeLessThanOrEqual(8_100);
   });
 
   // That every command it names exists is checked against the one list of them, in tests/commands.test.ts.
@@ -67,7 +114,6 @@ describe("Pier's system prompt", () => {
       "<pier-task>",
       "pier task claim T-42",
       "pier task workspace <path of the repository>",
-      "pier task list --mine",
       "pier task done T-42",
       "pier task block T-42 --reason",
       "pier task block T-42 --on approval",
@@ -76,7 +122,6 @@ describe("Pier's system prompt", () => {
       "pier task --help",
       "pier doc show D-12",
       "pier doc edit D-12 --old",
-      "pier doc comment D-12 --reply 7",
       "pier wake --in 10m",
       "pier actors",
       "pier --help",

@@ -41,6 +41,7 @@ import {
 } from "../messages/listEnd.ts";
 import { INLINE_REF_TAG, Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
+import { parseReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { formatFullDateTime } from "../time.ts";
 import {
   buildReceiptDetails,
@@ -97,7 +98,8 @@ import {
 } from "./session.ts";
 import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
-import { ActivitySummary, TaskUpdate, useActivityFold } from "./TaskUpdates.tsx";
+import { ActivitySummary, ReleaseRow, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
+import { usePaneCovered } from "./PaneContext.ts";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
@@ -124,8 +126,6 @@ export interface ThreadControls {
   href(seq: number): string | undefined;
   /** Optional shareable fragment URL for "Copy thread link" (immutable `<dmId>:<seq>` for DMs); defaults to `href(seq)`. */
   copyHref?(seq: number): string | undefined;
-  /** Called when the user clicks a thread link, so another right-hand sidebar yields to the thread. */
-  onOpen?(opener: HTMLAnchorElement): void;
 }
 
 export type MessageDebugHandler = (message: MessageDto, opener?: HTMLElement | null) => void;
@@ -316,7 +316,6 @@ function ThreadLink({
   const open = threads.open === seq;
   const href = threads.href(seq);
   if (href === undefined) return null;
-  const handleClick = (event: { currentTarget: HTMLAnchorElement }): void => threads.onOpen?.(event.currentTarget);
 
   if (presentation.tone === "starter") {
     return (
@@ -324,7 +323,7 @@ function ThreadLink({
         href={href}
         data-thread-trigger={seq}
         data-thread-tone={presentation.tone}
-        onClick={handleClick}
+        data-pane-link="thread"
         aria-current={open ? "true" : undefined}
         className={
           starterPlacement === "touchBar"
@@ -344,7 +343,7 @@ function ThreadLink({
         href={href}
         data-thread-trigger={seq}
         data-thread-tone={presentation.tone}
-        onClick={handleClick}
+        data-pane-link="thread"
         aria-label={presentation.ariaLabel}
         aria-current={open ? "true" : undefined}
         className={`${THREAD_CHIP} bg-red-50 text-red-700 ring-red-600/25 hover:bg-red-100 dark:bg-red-950/60 dark:text-red-300 dark:ring-red-400/35 dark:hover:bg-red-900/50`}
@@ -366,7 +365,7 @@ function ThreadLink({
         href={href}
         data-thread-trigger={seq}
         data-thread-tone={presentation.tone}
-        onClick={handleClick}
+        data-pane-link="thread"
         aria-current={open ? "true" : undefined}
         className={`${THREAD_CHIP} bg-signal-50/60 text-signal-800 ring-signal-500/20 hover:bg-signal-100 dark:bg-signal-950/40 dark:text-signal-200 dark:ring-signal-400/25 dark:hover:bg-signal-900/60`}
       >
@@ -383,7 +382,7 @@ function ThreadLink({
         href={href}
         data-thread-trigger={seq}
         data-thread-tone={presentation.tone}
-        onClick={handleClick}
+        data-pane-link="thread"
         aria-current="true"
         className={`${THREAD_CHIP} bg-white text-signal-700 shadow-2xs ring-signal-500/55 hover:bg-signal-50/70 dark:bg-ink-900 dark:text-signal-300 dark:ring-signal-400/55 dark:hover:bg-ink-800`}
       >
@@ -398,7 +397,7 @@ function ThreadLink({
       href={href}
       data-thread-trigger={seq}
       data-thread-tone={presentation.tone}
-      onClick={handleClick}
+      data-pane-link="thread"
       aria-current={open ? "true" : undefined}
       className={`${THREAD_CHIP} ${TONE.neutral} hover:bg-ink-100 hover:text-ink-900 dark:hover:bg-ink-800 dark:hover:text-white`}
     >
@@ -423,7 +422,7 @@ function ThreadWorkingIndicator({
       href={href}
       data-thread-working={working.seq}
       title={working.label}
-      onClick={(event) => threads.onOpen?.(event.currentTarget)}
+      data-pane-link="thread"
       className="inline-flex max-w-full min-w-0 items-center gap-1 text-[11px] font-medium text-ink-600 no-underline transition-colors hover:text-ink-900 dark:text-ink-300 dark:hover:text-ink-100"
     >
       <Working label={working.label} />
@@ -434,6 +433,7 @@ function ThreadWorkingIndicator({
 
 function EventRow({
   entry,
+  onUserBodyResize,
   debugOpen,
   onDebug,
   coarsePointer,
@@ -441,6 +441,7 @@ function EventRow({
   onTouchSelect,
 }: {
   readonly entry: EventEntry;
+  readonly onUserBodyResize: () => void;
   readonly debugOpen: boolean;
   readonly onDebug: MessageDebugHandler | undefined;
   readonly coarsePointer: boolean;
@@ -448,10 +449,33 @@ function EventRow({
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
   // What the system says about a conversation: a mention joining someone, a Task transition, a Doc version, a due pier wake, a Run that failed.
-  const { message, failure } = entry;
+  const { message, failure, wait } = entry;
+  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize);
+  const menu = (
+    <MessageMoreMenu
+      message={message}
+      selected={debugOpen}
+      onDebug={onDebug}
+      variant={coarsePointer ? "touchBar" : "compact"}
+    />
+  );
+  const release = parseReleaseAnnouncement(message);
+  if (release) {
+    return (
+      <ReleaseRow
+        release={release}
+        message={message}
+        debugOpen={debugOpen}
+        menu={menu}
+        coarsePointer={coarsePointer}
+        onUserBodyResize={onUserBodyResize}
+      />
+    );
+  }
   const join = parseJoinEvent(message.content);
   return (
     <li
+      ref={anchor}
       data-conv-seq={message.conv_seq}
       onClick={
         coarsePointer && onDebug !== undefined && onTouchSelect !== undefined
@@ -461,7 +485,7 @@ function EventRow({
             }
           : undefined
       }
-      className={`group flex items-start gap-2.5 px-3 text-xs text-ink-600 sm:gap-3 sm:px-4 dark:text-ink-300 ${failure ? "py-1.5" : "py-0.5"} ${
+      className={`group flex items-start gap-2.5 px-3 text-xs text-ink-600 sm:gap-3 sm:px-4 dark:text-ink-300 ${failure || wait ? "py-1.5" : "py-0.5"} ${
         debugOpen
           ? "bg-signal-50 dark:bg-signal-900/30"
           : touchSelected
@@ -469,49 +493,48 @@ function EventRow({
             : ""
       }`}
     >
-      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
-        {failure === "stopped" ? (
-          <Icon name="alert" className="size-5 text-red-700 dark:text-red-300" />
-        ) : failure === "retrying" ? (
-          <Icon name="clock" className="size-4 text-ink-500 dark:text-ink-300" />
-        ) : (
-          <span className="mt-1.5 size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
-        )}
-      </span>
-      <p className="min-w-0 flex-1 break-words whitespace-pre-line">
-        {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
-        <span className="font-medium text-ink-500 dark:text-ink-400">
-          {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
-        </span>{" "}
-        {failure !== undefined ? (
-          <>
-            <strong className={failure === "stopped" ? "text-red-700 dark:text-red-300" : ""}>Run failed</strong>
-            {message.content.slice("Run failed".length)}
-          </>
-        ) : join === undefined ? (
-          message.content
-        ) : (
-          <>
-            added{" "}
-            {join.handles.map((handle, index) => (
-              <Fragment key={handle}>
-                {index > 0 && ", "}
-                <span className="font-medium text-ink-600 dark:text-ink-300">@{handle}</span>
-              </Fragment>
-            ))}{" "}
-            to <span className="font-medium text-ink-500 dark:text-ink-400">#{join.channel}</span>
-          </>
-        )}{" "}
-        · <MessageTime at={message.created_at} />
-      </p>
-      {(!coarsePointer || touchSelected || debugOpen) && (
-        <MessageMoreMenu
-          message={message}
-          selected={debugOpen}
-          onDebug={onDebug}
-          variant={coarsePointer ? "touchBar" : "compact"}
-        />
+      {wait ? (
+        <TaskWaitUpdate wait={wait} message={message} expanded={expanded} toggle={toggle} />
+      ) : (
+        <>
+          <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
+            {failure === "stopped" ? (
+              <Icon name="alert" className="size-5 text-red-700 dark:text-red-300" />
+            ) : failure === "retrying" ? (
+              <Icon name="clock" className="size-4 text-ink-500 dark:text-ink-300" />
+            ) : (
+              <span className="mt-1.5 size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
+            )}
+          </span>
+          <p className="min-w-0 flex-1 break-words whitespace-pre-line">
+            {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
+            <span className="font-medium text-ink-500 dark:text-ink-400">
+              {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
+            </span>{" "}
+            {failure !== undefined ? (
+              <>
+                <strong className={failure === "stopped" ? "text-red-700 dark:text-red-300" : ""}>Run failed</strong>
+                {message.content.slice("Run failed".length)}
+              </>
+            ) : join === undefined ? (
+              message.content
+            ) : (
+              <>
+                added{" "}
+                {join.handles.map((handle, index) => (
+                  <Fragment key={handle}>
+                    {index > 0 && ", "}
+                    <span className="font-medium text-ink-600 dark:text-ink-300">@{handle}</span>
+                  </Fragment>
+                ))}{" "}
+                to <span className="font-medium text-ink-500 dark:text-ink-400">#{join.channel}</span>
+              </>
+            )}{" "}
+            · <MessageTime at={message.created_at} />
+          </p>
+        </>
       )}
+      {(!coarsePointer || touchSelected || debugOpen) && menu}
     </li>
   );
 }
@@ -745,6 +768,7 @@ function ActivityRow({
   ) : (
     <EventRow
       entry={entry}
+      onUserBodyResize={onUserBodyResize}
       debugOpen={debugOpen}
       onDebug={onDebug}
       coarsePointer={coarsePointer}
@@ -985,7 +1009,7 @@ function ChatRow({
                 href={threadHref}
                 data-seq-anchor={message.conv_seq}
                 title={`${threads.readOnly === true ? "Open thread" : "Reply in thread"} (#${message.conv_seq}) · ${formatFullDateTime(message.created_at)}`}
-                onClick={(event) => threads.onOpen?.(event.currentTarget)}
+                data-pane-link="thread"
                 className="rounded no-underline hover:underline focus-visible:underline"
               >
                 <span className="sr-only">{threads.readOnly === true ? "Open thread" : "Reply in thread"} #{message.conv_seq} · </span>
@@ -1018,7 +1042,7 @@ function ChatRow({
           onUserResize={onUserBodyResize}
         />
         {hasPersistentFooter && (
-          <div className={`${hasPersistentChips ? "mt-1.5" : "mt-1"} flex flex-wrap items-center gap-x-2 gap-y-1`}>
+          <div className={`${hasPersistentChips ? "mt-1.5" : "mt-1"} flex flex-wrap items-center gap-x-3 gap-y-1`}>
             {hasPersistentThreadLink && threads !== undefined && threadPresentation !== undefined && (
               <ThreadLink seq={message.conv_seq} presentation={threadPresentation} threads={threads} />
             )}
@@ -1077,7 +1101,7 @@ function ChatRow({
                 href={threadHref}
                 data-thread-quick-open={message.conv_seq}
                 aria-label={threadOpen ? `Thread #${message.conv_seq} is open` : `Open thread (#${message.conv_seq})`}
-                onClick={(event) => threads.onOpen?.(event.currentTarget)}
+                data-pane-link="thread"
                 className={`inline-flex size-6 items-center justify-center rounded no-underline transition-colors ${
                   threadOpen
                     ? "bg-signal-50 text-signal-700 dark:bg-signal-950/60 dark:text-signal-300"
@@ -1121,7 +1145,7 @@ function InlineReceipts({
       data-message-receipts="inline"
       aria-label="Receipts"
       title={title}
-      className="min-w-0 text-[11px] leading-4 break-words text-ink-500 dark:text-ink-400"
+      className="min-w-0 text-[11px] leading-4 break-words text-ink-500 max-sm:basis-full dark:text-ink-400"
     >
       {summary.text}
     </span>
@@ -1370,7 +1394,8 @@ export function MessageList({
   /** Whether the list takes up room on the page: not while an agent's details are shown in its place. */
   const [shown, setShown] = useState(false);
   const shownRef = useRef(false);
-  const visible = usePageVisible();
+  const covered = usePaneCovered();
+  const visible = usePageVisible() && !covered;
 
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const { tasksByOrigin, tasksByRef } = useTimelineTasks(timeline.messages);

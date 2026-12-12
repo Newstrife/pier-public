@@ -11,6 +11,7 @@ import {
   type ActivityKindFilter,
   type ActivityRowView,
 } from "./activityFeed.ts";
+import { describeRequest } from "./activityRequests.ts";
 import { WAKE_WAIT_LABEL } from "./runs/activity.ts";
 import { arrangeBoard, LIVE_GROUPS, type BoardSources, type TaskCard } from "./tasks/board.ts";
 import { prLabel, returnLabel, waitAge } from "./tasks/liveLabels.ts";
@@ -84,7 +85,8 @@ export function buildActivityRows({ pages, work, docs, unreadDocs, openTaskRef, 
         last_activity_at: task.updated_at, last_chat_at: null,
         unread: card.inbox?.unread ?? 0, unread_capped: card.inbox?.unread_capped ?? false, mentioned: card.inbox?.mentioned ?? false,
       });
-      rows.set(id, { ...row, group, chips: taskChips(card, row, now, zone) });
+      const request = group === "requests" ? describeRequest(task, work.me, now) : undefined;
+      rows.set(id, { ...row, group, request, chips: taskChips(card, row, now, zone) });
     }
   }
 

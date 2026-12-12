@@ -1,11 +1,7 @@
 /**
- * The Board's bookmarks (T-420). On a wide screen To do, Backlog and Closed, which are looked up rather than worked in,
- * fold into a strip of vertical tabs hanging from one top corner of the Board, each with its count. Pulling one out
- * puts it back as an ordinary column on that side of the row, so keyboard moves, the open Task's column and scroll
- * positions work as for any other column; several may be out at once. Which ones a person pulled out by hand is kept
- * per browser and actor. One shown only because a Task in it was opened or just made is not kept, and neither is
- * anything shown while a focus filter is on. Below the wide breakpoint the Board is as it was: To do and Closed are
- * columns and Backlog is a toggle in the header.
+ * On wide screens, To do, Backlog and Closed open from the toolbar and fold from their heading or with Escape.
+ * Only manual changes are kept per browser and actor. Opening or creating a Task can reveal a column temporarily.
+ * On narrow screens To do and Closed stay in the row and Backlog has a toggle beside the filters.
  */
 
 import { visibleBoardColumns, type BoardColumn, type BoardColumnId, type BoardFocus } from "./board.ts";
@@ -16,17 +12,13 @@ export type BookmarkColumnId = (typeof BOOKMARK_COLUMNS)[number];
 export const isBookmarkColumn = (id: BoardColumnId): id is BookmarkColumnId =>
   (BOOKMARK_COLUMNS as readonly BoardColumnId[]).includes(id);
 
-/** Which top corner of the Board the bookmarks hang from; a column pulled out joins the row on that side. */
-export type BookmarkSide = "left" | "right";
-export const BOOKMARK_SIDE: BookmarkSide = "right";
-
 /** Tailwind's `lg`: from here the columns share the Board's width, so folding some gives the others room. */
 export const BOOKMARKS_MEDIA_QUERY = "(min-width: 64rem)";
 
 export interface BoardLayout {
-  /** The columns on screen, left to right, which is also the order keyboard moves go. */
+  /** The visible groups, before Running and Unattended share a column. */
   readonly columns: readonly BoardColumn[];
-  /** The tabs, top to bottom, pulled out or not; empty when the Board shows no bookmarks. */
+  /** All foldable groups, including the ones currently open. */
   readonly bookmarks: readonly BoardColumn[];
 }
 
@@ -38,13 +30,13 @@ export interface BoardLayout {
 export function layOutBoard(
   columns: readonly BoardColumn[],
   focus: BoardFocus,
-  { wide, out, side = BOOKMARK_SIDE }: { readonly wide: boolean; readonly out: ReadonlySet<BoardColumnId>; readonly side?: BookmarkSide },
+  { wide, out }: { readonly wide: boolean; readonly out: ReadonlySet<BoardColumnId> },
 ): BoardLayout {
   if (!wide || focus !== "all") return { columns: visibleBoardColumns(columns, focus, out.has("backlog")), bookmarks: [] };
   const live = columns.filter(({ id, cards }) => !isBookmarkColumn(id) && cards.length > 0);
   const bookmarks = columns.filter(({ id }) => isBookmarkColumn(id));
   const pulled = bookmarks.filter(({ id }) => out.has(id));
-  return { columns: side === "right" ? [...live, ...pulled] : [...pulled, ...live], bookmarks };
+  return { columns: [...live, ...pulled], bookmarks };
 }
 
 /** The column, as the Board arranged it, that holds the Task `ref`. */

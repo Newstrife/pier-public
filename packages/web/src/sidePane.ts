@@ -18,6 +18,9 @@ export const DEFAULT_MAX_SIDE_PANE_WIDTH = 544;
 /** Default width of `SidePane` as a fraction of the main workspace container. */
 export const DEFAULT_SIDE_PANE_RATIO = 0.42;
 
+const FLOATING_RATIO = 0.46;
+const FLOATING_CAP = 600;
+
 /** Maximized overlay width of `SidePane` as a fraction of the main workspace container. */
 export const MAX_SIDE_PANE_RATIO = 0.9;
 
@@ -36,18 +39,14 @@ export type SidePaneStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"
  */
 export const sidePaneMainClass = (open: boolean): string => (!open ? "flex flex-1" : "hidden lg:flex lg:flex-1");
 
-/**
- * Classes for the `<section>` root of `SidePane`:
- * - `< lg`: full-width view replacing the primary pane;
- * - `>= lg` and `!maximized`: side-by-side flex sibling (`lg:relative lg:flex-none`) so
- *   the primary pane keeps its own scrollbar, header actions, wakes bar, and composer;
- * - `>= lg` and `maximized`: 90%-wide right-aligned floating overlay (`lg:absolute`).
- */
+/** Desktop panels float by default. Only a deliberate split takes space from the main column. */
 export function sidePaneSectionClass({
+  docked = false,
   hidden = false,
   maximized,
   hasCustomWidth,
 }: {
+  readonly docked?: boolean;
   readonly hidden?: boolean | undefined;
   readonly maximized: boolean;
   readonly hasCustomWidth: boolean;
@@ -55,13 +54,13 @@ export function sidePaneSectionClass({
   const visibility = hidden ? "hidden" : "flex";
   const base =
     "min-h-0 min-w-0 w-full flex-1 flex-col bg-ink-50 outline-none focus-visible:outline-none max-lg:max-w-full max-lg:overflow-x-hidden lg:flex-none lg:border-l lg:border-ink-200 dark:bg-ink-900 lg:dark:border-ink-800";
-  if (maximized) {
-    return `${visibility} ${base} lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:w-[90%] lg:min-w-80 lg:max-w-[90%] lg:shadow-[-12px_0_28px_-10px_oklch(21.6%_0.017_255/0.14),-1px_0_0_0_oklch(21.6%_0.017_255/0.04)] lg:dark:shadow-[-16px_0_32px_-10px_rgb(0_0_0/0.55)]`;
-  }
-  const dockedWidth = hasCustomWidth
-    ? "lg:w-[var(--side-pane-width)] lg:min-w-80 lg:max-w-[min(90%,calc(100%-20rem))]"
-    : "lg:w-[42%] lg:min-w-80 lg:max-w-[min(34rem,calc(100%-20rem))]";
-  return `${visibility} ${base} lg:relative ${dockedWidth}`;
+  const overlay =
+    "lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:shadow-[-8px_0_36px_rgb(51_28_48/0.11),0_6px_12px_rgb(51_28_48/0.06)] lg:dark:border-ink-700 lg:dark:shadow-[-8px_0_40px_rgb(0_0_0/0.42),0_4px_12px_rgb(0_0_0/0.3)]";
+  const width = maximized ? "lg:w-[90%] lg:min-w-80 lg:max-w-[90%]"
+    : hasCustomWidth ? "lg:w-[var(--side-pane-width)] lg:min-w-80 lg:max-w-[min(90%,calc(100%-20rem))]"
+    : docked ? "lg:w-[42%] lg:min-w-80 lg:max-w-[min(34rem,calc(100%-20rem))]"
+    : "lg:w-[46%] lg:min-w-80 lg:max-w-[min(600px,calc(100%-20rem))]";
+  return `${visibility} ${base} ${docked && !maximized ? "lg:relative" : overlay} ${width}`;
 }
 
 /** Maximized overlay pixel width of `SidePane` (90% of `containerWidth`, at least 320px). */
@@ -91,26 +90,29 @@ export function clampSidePaneWidth(width: number, containerWidth: number): numbe
   return Math.min(maxDockedSidePaneWidth(containerWidth), Math.max(MIN_SIDE_PANE_WIDTH, rounded));
 }
 
-/** Default pixel width of `SidePane` (~42% of the main container, between 320px and 544px). */
-export function defaultSidePaneWidth(containerWidth: number): number {
-  if (!Number.isFinite(containerWidth) || containerWidth <= 0) return DEFAULT_MAX_SIDE_PANE_WIDTH;
-  const target = Math.min(DEFAULT_MAX_SIDE_PANE_WIDTH, Math.round(containerWidth * DEFAULT_SIDE_PANE_RATIO));
+/** Floating panels have more room for long replies. A split keeps the original compact default. */
+export function defaultSidePaneWidth(containerWidth: number, docked = false): number {
+  const cap = docked ? DEFAULT_MAX_SIDE_PANE_WIDTH : FLOATING_CAP;
+  if (!Number.isFinite(containerWidth) || containerWidth <= 0) return cap;
+  const target = Math.min(cap, Math.round(containerWidth * (docked ? DEFAULT_SIDE_PANE_RATIO : FLOATING_RATIO)));
   return clampSidePaneWidth(target, containerWidth);
 }
 
 /** Effective rendered pixel width of `SidePane` on wide screens (`>= lg`). */
 export function resolveSidePaneWidth({
   customWidth,
+  docked = false,
   maximized,
   containerWidth,
 }: {
   readonly customWidth: number | undefined;
+  readonly docked?: boolean;
   readonly maximized: boolean;
   readonly containerWidth: number;
 }): number {
   if (maximized) return maxSidePaneWidth(containerWidth);
   if (customWidth !== undefined) return clampSidePaneWidth(customWidth, containerWidth);
-  return defaultSidePaneWidth(containerWidth);
+  return defaultSidePaneWidth(containerWidth, docked);
 }
 
 /**

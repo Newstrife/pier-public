@@ -7,6 +7,11 @@
 
 import type { MarkdownNode } from "./diagram.ts";
 
+/** Full commit IDs and digests can wrap within a line without changing the quoted or copied text. */
+export function isLongHash(value: unknown): boolean {
+  return typeof value === "string" && /^(?:[a-f0-9]{40}|(?:sha256:)?[a-f0-9]{64})$/i.test(value);
+}
+
 /** Grammars `highlight.ts` registers, by the name a block may give its language with. */
 const GRAMMARS: Readonly<Record<string, string>> = {
   bash: "bash",

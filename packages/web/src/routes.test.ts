@@ -15,6 +15,7 @@ import {
   hashForDebug,
   hashForDoc,
   hashForManageUsage,
+  hashForManageSection,
   hashForSearch,
   hashForTarget,
   hashForCollab,
@@ -179,6 +180,11 @@ describe("the place in the URL", () => {
   });
 
   it("names the owner's settings, its token usage child page, and a computer's code when pier daemon login links there", () => {
+    expect(placeFromHash("#/settings")).toEqual({ kind: "settings" });
+    for (const section of ["agents", "computers", "channels", "repeating-wakes"] as const) {
+      expect(placeFromHash(hashForManageSection(section))).toEqual({ kind: "manage", section });
+    }
+    expect(placeFromHash("#/manage?section=unknown")).toEqual({ kind: "manage" });
     expect(placeFromHash(MANAGE_HASH)).toEqual({ kind: "manage" });
     expect(placeFromHash(MANAGE_USAGE_HASH)).toEqual({ kind: "manage_usage", filters: {} });
     expect(hashForManageUsage()).toBe("#/manage/usage");

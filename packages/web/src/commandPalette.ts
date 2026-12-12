@@ -23,6 +23,7 @@ import {
   MANAGE_HASH,
   RUNS_HASH,
   SAVED_HASH,
+  SETTINGS_HASH,
   SEARCH_HASH,
   TODAY_HASH,
 } from "./routes.ts";
@@ -81,7 +82,8 @@ const PAGES: readonly PaletteItem[] = [
   page("search", "Search", SEARCH_HASH, ["/"], ["find"]),
   page("runs", "Runs", RUNS_HASH, ["G", "R"], ["agents at work"]),
   page("debug", "Debug", DEBUG_HASH, undefined, ["wake traces"]),
-  page("manage", "Manage", MANAGE_HASH, undefined, ["settings", "computers", "agents", "channels"]),
+  page("manage", "Manage", MANAGE_HASH, undefined, ["computers", "agents", "channels"]),
+  page("settings", "Settings", SETTINGS_HASH, undefined, ["preferences", "time zone", "avatar", "notifications", "chime", "idle"]),
 ];
 
 const ACTIONS: readonly PaletteItem[] = [

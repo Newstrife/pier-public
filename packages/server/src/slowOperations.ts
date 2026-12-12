@@ -1,6 +1,6 @@
 // A request or one execution of a periodic job owns its own query counters, and writes at most one log line:
 // a slow one, a refused request (4xx from a caller the server recognises), or a failure (5xx). One JSON object
-// per line, the same fields for all three, so a weekly count and a per-release comparison read the same lines
+// per line, with extra query and pool detail on slow operations. Weekly and per-release reports read the same lines
 // (`scripts/request-log.ts`). Never a raw path, message text, target name, handle or token.
 //
 // Once a minute one `request_counts` line says how many requests each route template answered and how many of them
@@ -11,6 +11,7 @@ import type { RequestListener } from "node:http";
 import { monitorEventLoopDelay, type EventLoopUtilization } from "node:perf_hooks";
 import type { MiddlewareHandler } from "hono";
 import { matchedRoutes } from "hono/route";
+import type { QueryPhase } from "./db/queryPhase.ts";
 
 type Tick = "reconcile" | "push_delivery" | "side_question_sweep" | "pr_watch" | "web_heartbeat" | "daemon_heartbeat";
 
@@ -25,14 +26,22 @@ interface Failure {
   readonly at?: readonly string[];
 }
 
+interface PendingQuery {
+  readonly start: number;
+  readonly phase: QueryPhase;
+}
+
 interface Operation {
   readonly start: number;
   queries: number;
   queryMs: number;
-  pending: number;
+  pendingQueries?: Set<PendingQuery>;
+  longestQuery?: { ms: number; phase: QueryPhase };
+  /** Most callers already queued just before any checkout, excluding this checkout. */
+  checkoutMaxWaiting?: number;
   /** Time spent getting connections from the pool: waiting for a free one, or opening a new one. */
   checkoutMs?: number;
-  /** Checkouts still waiting; each has contributed its negative start time to `checkoutMs`, as pending queries do. */
+  /** Each checkout still waiting has contributed its negative start time to `checkoutMs`. */
   pendingCheckouts?: number;
   active: boolean;
   route?: () => string;
@@ -73,10 +82,28 @@ export function noteCaller(caller: Caller): void {
   if (op) op.caller = caller;
 }
 
+// Count concurrent queries separately in the total, but compare individual, unrounded durations.
+// Removing each entry once also makes late completions after a disconnect harmless.
+function endQuery(op: Operation, query: PendingQuery, end: number): void {
+  if (!op.pendingQueries?.delete(query)) return;
+  const ms = end - query.start;
+  op.queryMs += ms;
+  if (!op.longestQuery || ms > op.longestQuery.ms) op.longestQuery = { ms, phase: query.phase };
+}
+
+export function timeQuery(op: Operation, phase: QueryPhase): () => void {
+  const query = { start: performance.now(), phase };
+  op.queries++;
+  op.pendingQueries ??= new Set();
+  op.pendingQueries.add(query);
+  return () => endQuery(op, query, performance.now());
+}
+
 /** Starts timing a pool checkout for the current operation; call what it returns once the connection is there. */
-export function timeCheckout(): () => void {
+export function timeCheckout(waiting: number): () => void {
   const op = current();
   if (!op) return () => {};
+  op.checkoutMaxWaiting = Math.max(op.checkoutMaxWaiting ?? 0, waiting);
   op.pendingCheckouts = (op.pendingCheckouts ?? 0) + 1;
   op.checkoutMs = (op.checkoutMs ?? 0) - performance.now();
   let done = false;
@@ -141,7 +168,7 @@ export function safeFailure(error: unknown): Failure {
 }
 
 function begin(): Operation {
-  return { start: performance.now(), queries: 0, queryMs: 0, pending: 0, active: true };
+  return { start: performance.now(), queries: 0, queryMs: 0, active: true };
 }
 
 /** Ends the operation and writes its line when it has one; says whether it was slow. */
@@ -151,15 +178,22 @@ function finish(op: Operation, fields: () => object, logged = false): boolean {
   const elapsed = end - op.start;
   const slow = elapsed > thresholdMs;
   if (logged || slow) {
-    // Each pending query has contributed its negative start time. Include its time up to disconnect.
-    const queryMs = op.queryMs + op.pending * end;
+    // A disconnect can leave several queries in flight. Stop each at the same instant.
+    if (op.pendingQueries) {
+      for (const query of op.pendingQueries) endQuery(op, query, end);
+    }
     const checkoutMs = (op.checkoutMs ?? 0) + (op.pendingCheckouts ?? 0) * end;
     console.log(JSON.stringify({
       ...fields(),
       duration_ms: Math.round(elapsed),
       query_count: op.queries,
-      query_ms: Math.round(queryMs),
+      query_ms: Math.round(op.queryMs),
       checkout_ms: Math.round(checkoutMs),
+      ...(slow && {
+        query_max_ms: Math.round(op.longestQuery?.ms ?? 0),
+        query_max_phase: op.longestQuery?.phase ?? null,
+        checkout_max_waiting: op.checkoutMaxWaiting ?? 0,
+      }),
     }));
   }
   delete op.route;

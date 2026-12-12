@@ -108,12 +108,9 @@ function MobileNavLink({
 export interface MobileBottomNavProps {
   readonly place: Place | undefined;
   readonly liveness: Liveness;
-  readonly notificationsEnabled: boolean;
   readonly moreTriggerRef?: Ref<HTMLButtonElement> | undefined;
-  onOpenNotifications(): void;
   onOpenReleaseFromMenu(): void;
   onOpenShortcuts(): void;
-  onOpenAvatar(): void;
 }
 
 /**
@@ -123,12 +120,9 @@ export interface MobileBottomNavProps {
 export function MobileBottomNav({
   place,
   liveness,
-  notificationsEnabled,
   moreTriggerRef,
-  onOpenNotifications,
   onOpenReleaseFromMenu,
   onOpenShortcuts,
-  onOpenAvatar,
 }: MobileBottomNavProps) {
   const { me } = useSession();
   const desktopSidebar = useDesktopSidebarLayout();
@@ -324,14 +318,11 @@ export function MobileBottomNav({
                 <Menu.Separator className="my-1 h-px bg-ink-200 dark:bg-ink-700/80" />
                 <AccountMenuItems
                   footerPlaces={footerPlaces}
-                  notificationsEnabled={notificationsEnabled}
                   onWillOpenDialog={() => {
                     handingFocusToDialogRef.current = true;
                   }}
-                  onOpenNotifications={onOpenNotifications}
                   onOpenReleaseFromMenu={onOpenReleaseFromMenu}
                   onOpenShortcuts={onOpenShortcuts}
-                  onOpenAvatar={onOpenAvatar}
                 />
               </Menu.Popup>
             </Menu.Positioner>

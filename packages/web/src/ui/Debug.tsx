@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 
 import type { RunDto, WakeTraceDto } from "@pier/shared/protocol";
 
@@ -36,8 +36,6 @@ import {
   PAGE_TITLE,
 } from "./bits.tsx";
 import { Select } from "./kit.tsx";
-import { LazyMessageTracePaneSlot } from "./LazyPanels.tsx";
-import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import { Transcript } from "./Runs.tsx";
 import { StopButton } from "./StopButton.tsx";
 import {
@@ -53,7 +51,7 @@ import {
   useSession,
   useTasks,
 } from "./session.ts";
-import { sidePaneMainClass } from "./SidePane.tsx";
+import { usePane } from "./PaneContext.ts";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 
 const TRACE_PAGE_SIZE = 50;
@@ -94,24 +92,7 @@ export function Debug({ filters }: DebugProps) {
   const [runInput, setRunInput] = useState(filters.runId ?? "");
   const [runProblem, setRunProblem] = useState<string>();
   const [rememberedTargets, setRememberedTargets] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [inspectedEvent, setInspectedEvent] = useState<MessageTraceTarget | undefined>();
-  const [maximized, setMaximized] = useState(false);
-  if (inspectedEvent === undefined && maximized) setMaximized(false);
-  const traceOpenerRef = useRef<HTMLElement | null>(null);
-  const pendingFocusTraceRef = useRef(false);
-
-  const closeInspectedEvent = useCallback(() => {
-    pendingFocusTraceRef.current = true;
-    setInspectedEvent(undefined);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (inspectedEvent !== undefined || !pendingFocusTraceRef.current) return;
-    pendingFocusTraceRef.current = false;
-    if (traceOpenerRef.current?.isConnected === true) {
-      traceOpenerRef.current.focus({ preventScroll: true });
-    }
-  }, [inspectedEvent]);
+  const { trace: inspectedMessageId, inspect } = usePane();
 
   useEffect(() => {
     setRunInput(filters.runId ?? "");
@@ -221,11 +202,10 @@ export function Debug({ filters }: DebugProps) {
 
   const hasFilters = filters.agent !== undefined || filters.conversationId !== undefined || filters.runId !== undefined;
   const runDatalistId = useId();
-  const hasRightPane = inspectedEvent !== undefined;
 
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
-      <div className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className={HEADER}>
             <BackLink />
@@ -369,12 +349,9 @@ export function Debug({ filters }: DebugProps) {
                       key={trace.id}
                       trace={trace}
                       filters={filters}
-                      inspectedMessageId={inspectedEvent?.messageId}
+                      inspectedMessageId={inspectedMessageId}
                       onFilter={setFilters}
-                      onInspectEvent={(messageId, opener) => {
-                        traceOpenerRef.current = opener;
-                        setInspectedEvent({ messageId });
-                      }}
+                      onInspectEvent={(id, opener) => inspect(id, undefined, opener)}
                     />
                   ))}
                 </ol>
@@ -398,16 +375,6 @@ export function Debug({ filters }: DebugProps) {
           </div>
         </div>
       </div>
-
-      {inspectedEvent !== undefined && (
-        <LazyMessageTracePaneSlot
-          key={inspectedEvent.messageId}
-          target={inspectedEvent}
-          maximized={maximized}
-          onToggleMaximize={() => setMaximized((now) => !now)}
-          onClose={closeInspectedEvent}
-        />
-      )}
     </div>
   );
 }

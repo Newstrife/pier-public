@@ -66,7 +66,7 @@ const ids = (columns: readonly BoardColumn[]): BoardColumnId[] => columns.map(({
 const none = new Set<BoardColumnId>();
 
 describe("Board bookmarks", () => {
-  it("folds To do, Backlog and Closed into tabs on a wide screen and pulls out only those out, on their side", () => {
+  it("folds To do, Backlog and Closed into tabs on a wide screen and opens selected columns on the right", () => {
     const columns = board();
     const folded = layOutBoard(columns, "all", { wide: true, out: none });
     expect(ids(folded.columns)).toEqual(["waiting", "in_progress"]);
@@ -75,7 +75,6 @@ describe("Board bookmarks", () => {
 
     const out = new Set<BoardColumnId>(["closed", "todo"]);
     expect(ids(layOutBoard(columns, "all", { wide: true, out }).columns)).toEqual(["waiting", "in_progress", "todo", "closed"]);
-    expect(ids(layOutBoard(columns, "all", { wide: true, out, side: "left" }).columns)).toEqual(["todo", "closed", "waiting", "in_progress"]);
   });
 
   it("moves the keyboard only through what is on screen, in screen order", () => {
@@ -83,9 +82,8 @@ describe("Board bookmarks", () => {
     const right = layOutBoard(columns, "all", { wide: true, out: new Set(["backlog"]) }).columns;
     expect(stepBoardCard(right, "T-2", "right")).toBe("T-4");
     expect(stepBoardCard(right, "T-4", "right")).toBeUndefined();
-    const left = layOutBoard(columns, "all", { wide: true, out: new Set(["backlog"]), side: "left" }).columns;
-    expect(resolveBoardKeyTarget(left, undefined, "down")).toBe("T-4");
-    expect(stepBoardCard(left, "T-4", "right")).toBe("T-1");
+    expect(resolveBoardKeyTarget(right, undefined, "down")).toBe("T-1");
+    expect(stepBoardCard(right, "T-4", "left")).toBe("T-2");
     expect(stepBoardCard(layOutBoard(columns, "all", { wide: true, out: none }).columns, "T-2", "right")).toBeUndefined();
   });
 

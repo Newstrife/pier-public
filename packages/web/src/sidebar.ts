@@ -34,6 +34,7 @@ import {
   hashForTarget,
   isDmThreadConversation,
   MANAGE_HASH,
+  SETTINGS_HASH,
   RUNS_HASH,
   type Place,
 } from "./routes.ts";
@@ -572,23 +573,19 @@ export function channelBareName(
 
 // --- Bottom account menu workspace destinations ---
 
-export type SidebarFooterPlaceKind = "saved" | "runs" | "debug" | "manage";
+export type SidebarFooterPlaceKind = "saved" | "runs" | "debug" | "manage" | "settings";
 
 export interface SidebarFooterPlaceItem {
   readonly kind: SidebarFooterPlaceKind;
   readonly href: string;
   readonly sigil: SidebarFooterPlaceKind;
-  readonly label: "Saved" | "Runs" | "Debug" | "Manage";
+  readonly label: "Saved" | "Runs" | "Debug" | "Manage" | "Settings";
   readonly open: boolean;
   readonly working?: string | undefined;
   readonly workingCount?: number | undefined;
 }
 
-/**
- * Low-frequency operational and administrative views (`Runs`, `Debug`, `Manage`)
- * tucked into the sidebar's bottom account menu so primary navigation stays focused
- * on `Board`, `Docs`, channels, threads, and direct messages.
- */
+/** Both the desktop account menu and mobile More menu use these destinations. */
 export function sidebarFooterPlaces(options: {
   readonly place: Place | undefined;
   readonly atWorkCount: number;
@@ -617,8 +614,9 @@ export function sidebarFooterPlaces(options: {
       href: MANAGE_HASH,
       sigil: "manage",
       label: "Manage",
-      open: place?.kind === "manage" || place?.kind === "manage_usage",
+      open: place?.kind === "manage" || place?.kind === "manage_usage" || place?.kind === "agent_review",
     },
+    { kind: "settings", href: SETTINGS_HASH, sigil: "settings", label: "Settings", open: place?.kind === "settings" },
   ];
 }
 
@@ -709,8 +707,10 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
     case "saved":
     case "runs":
     case "debug":
+    case "settings":
     case "manage":
     case "manage_usage":
+    case "agent_review":
       return "more";
     case "conversation":
     // Phones reach search from the Channels list's filter.
@@ -718,7 +718,6 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
       return "channels";
   }
 }
-
 /** Maps active channel/Doc `conversation.id`s to accessible live-work labels (`@max is working`). */
 export function buildChannelWorkingLabels(
   atWork: readonly Pick<RunDto, "agent_handle" | "conversation">[],

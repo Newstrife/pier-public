@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEventHandl
 
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
-import { GATHER_PETALS } from "../pwa/beaconFavicon.ts";
+import { CALLSIGN, SMALL_CALLSIGN } from "../pwa/beaconFavicon.ts";
 import {
   createWordmarkMorseController,
   type MorseBeaconPhase,
@@ -260,6 +260,7 @@ export const FIELD =
 export const LINK =
   "font-medium text-ink-900 underline decoration-signal-400 underline-offset-[3px] hover:decoration-2 dark:text-ink-50 dark:decoration-signal-500";
 export const FIELD_LABEL = "block text-[13px] font-medium text-ink-700 dark:text-ink-300";
+export const FIELD_HELP = "mt-1 text-[13px] leading-5 text-ink-600 dark:text-ink-300";
 export const GROUP_LABEL = "text-xs font-semibold text-ink-600 dark:text-ink-300";
 export const PAGE_NOTICE =
   "m-auto max-w-md p-6 text-center text-sm leading-relaxed break-words text-ink-600 dark:text-ink-300";
@@ -283,16 +284,19 @@ export const TONE = {
 export const REF =
   "inline-flex shrink-0 items-center rounded-sm border border-ink-300/80 px-1 font-mono text-[11px] leading-4 font-medium text-ink-500 tabular-nums dark:border-ink-700 dark:text-ink-400";
 
-/** Three petals surround the person, whose dot also serves as the beacon. */
+/** The upper left dot of the Callsign mark flashes when the viewer clicks it in the wordmark. */
 export function PierMark({
   className = "size-5",
+  large = false,
   beaconPhase = "idle",
   onBeaconClick,
 }: {
   readonly className?: string;
+  readonly large?: boolean;
   readonly beaconPhase?: MorseBeaconPhase | undefined;
   onBeaconClick?(): void;
 }) {
+  const { path, beaconY } = large ? CALLSIGN : SMALL_CALLSIGN;
   const showRing = beaconPhase === "on" || beaconPhase === "acknowledged";
   const beaconClass =
     beaconPhase === "off"
@@ -301,28 +305,28 @@ export function PierMark({
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 32 32"
+      viewBox="0 0 24 24"
       fill="none"
       data-beacon-phase={beaconPhase === "idle" ? undefined : beaconPhase}
       className={`shrink-0 ${className}`}
     >
       {showRing && (
         <circle
-          cx={24}
-          cy={8}
-          r={7}
+          cx={4}
+          cy={beaconY}
+          r={3.4}
           fill="none"
-          strokeWidth={2}
+          strokeWidth={1.2}
           className={beaconPhase === "on" ? "stroke-signal-400/85" : "stroke-signal-500/55"}
         />
       )}
-      <path d={GATHER_PETALS} fill="currentColor" />
-      <circle cx={24} cy={8} r={showRing ? 4 : 7} className={beaconClass} />
+      <path d={path} fill="currentColor" />
+      <circle cx={4} cy={beaconY} r={showRing ? 1.9 : 4} className={beaconClass} />
       {onBeaconClick !== undefined && (
-        <circle
-          cx={24}
-          cy={8}
-          r={8}
+        <rect
+          y={beaconY - 6}
+          width={10}
+          height={12}
           fill="transparent"
           className="cursor-pointer"
           onClick={(event) => {
@@ -360,9 +364,10 @@ export function Wordmark({ large = false }: { readonly large?: boolean }) {
   }, []);
 
   return (
-    <span className={`flex items-center gap-[0.16em] font-serif leading-none font-[710] tracking-[-0.035em] text-petal lowercase ${large ? "text-[32px]" : "text-[24px]"}`}>
+    <span className={`flex items-center gap-[0.16em] font-serif leading-none font-[710] tracking-[-0.035em] text-brand lowercase ${large ? "text-[32px]" : "text-[24px]"}`}>
       <PierMark
         className="size-[0.8em]"
+        large={large}
         beaconPhase={beaconPhase}
         onBeaconClick={handleBeaconClick}
       />
@@ -427,6 +432,7 @@ const ICONS = {
   board: "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v6h-4z",
   docs: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4",
   runs: "M4 17l5-5-5-5M12 19h8",
+  settings: "M10 3h4l.6 2.3 1.6.9 2.3-.6 2 3.5-1.7 1.7v2.4l1.7 1.7-2 3.5-2.3-.6-1.6.9L14 21h-4l-.6-2.3-1.6-.9-2.3.6-2-3.5 1.7-1.7v-2.4L3.5 9.1l2-3.5 2.3.6 1.6-.9zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   /** Three sliders. */
   manage: "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4",
   /** A pulse trace across a line. */

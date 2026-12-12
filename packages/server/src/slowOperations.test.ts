@@ -3,11 +3,14 @@ import type { AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { timeClientQueries } from "./db/timedPool.ts";
 import { captureRoute, noteCaller, noteErrorCode, safeFailure, startRequestCounts, timeCheckout, timeRequests, timeTick } from "./slowOperations.ts";
 
 vi.hoisted(() => vi.stubEnv("PIER_SLOW_OPERATION_MS", "20"));
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => vi.unstubAllEnvs());
+
+const noQueries = { query_count: 0, query_ms: 0, query_max_ms: 0, query_max_phase: null, checkout_max_waiting: 0 };
 
 it("times the streamed response through finish, keeping only the method, template, status and counters", async () => {
   let now = 0;
@@ -29,7 +32,7 @@ it("times the streamed response through finish, keeping only the method, templat
     await writer.close();
     expect(await read).toBe("A");
     expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-      { event: "slow_request", commit: null, method: "GET", route: "/files/:id", status: 206, code: null, caller: "token", duration_ms: 21, query_count: 0, query_ms: 0, checkout_ms: 0 },
+      { event: "slow_request", commit: null, method: "GET", route: "/files/:id", status: 206, code: null, caller: "token", duration_ms: 21, ...noQueries, checkout_ms: 0 },
     ]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -43,8 +46,16 @@ it("logs an early disconnect once with no status and suppresses ticks at or belo
   timeTick("web_heartbeat", () => { now += 20; });
   expect(log).not.toHaveBeenCalled();
   const closed = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<never>();
+  let checkedOut: (() => void) | undefined;
+  const client = { query: (_text: string, _values: unknown[]) => pending.promise };
+  timeClientQueries(client);
   const server = createServer(timeRequests((req, res) => {
-    now += 21;
+    void client.query("select * from private_table where id = $1 for share", ["secret"]).catch(() => {});
+    now += 6;
+    void client.query("commit", []).catch(() => {});
+    checkedOut = timeCheckout(2);
+    now += 15;
     res.on("close", closed.resolve);
     req.destroy();
   }));
@@ -54,8 +65,13 @@ it("logs an early disconnect once with no status and suppresses ticks at or belo
       get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/secret`).on("error", () => resolve());
     });
     await closed.promise;
+    now += 50;
+    checkedOut?.();
+    pending.reject(new Error("secret"));
+    await pending.promise.catch(() => {});
     expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-      { event: "slow_request", commit: null, method: "GET", route: "unmatched", status: null, code: null, caller: "none", duration_ms: 21, query_count: 0, query_ms: 0, checkout_ms: 0 },
+      { event: "slow_request", commit: null, method: "GET", route: "unmatched", status: null, code: null, caller: "none",
+        duration_ms: 21, query_count: 2, query_ms: 36, query_max_ms: 21, query_max_phase: "row_lock", checkout_ms: 15, checkout_max_waiting: 2 },
     ]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -86,7 +102,7 @@ it("writes a slow refusal once, as a refusal with its duration, and a passer-by'
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-  const line = { event: "rejected", commit: null, method: "POST", route: "/things/:id", status: 409, code: "UNSEEN_MESSAGES", duration_ms: 25, query_count: 0, query_ms: 0, checkout_ms: 0 };
+  const line = { event: "rejected", commit: null, method: "POST", route: "/things/:id", status: 409, code: "UNSEEN_MESSAGES", duration_ms: 25, ...noQueries, checkout_ms: 0 };
   expect(log.mock.calls.map(([text]) => JSON.parse(text))).toEqual([{ ...line, caller: "agent" }, { ...line, caller: "none" }]);
 });
 
@@ -155,14 +171,46 @@ it("counts a checkout still waiting when the operation ends, up to that moment",
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   let checkedOut: (() => void) | undefined;
   timeTick("push_delivery", () => {
-    const first = timeCheckout();
+    const first = timeCheckout(3);
     now += 5;
     first();
-    checkedOut = timeCheckout();
+    checkedOut = timeCheckout(1);
     now += 30;
   });
   checkedOut?.();
   expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-    { event: "slow_tick", commit: null, tick: "push_delivery", duration_ms: 35, query_count: 0, query_ms: 0, checkout_ms: 35 },
+    { event: "slow_tick", commit: null, tick: "push_delivery", duration_ms: 35, ...noQueries, checkout_ms: 35, checkout_max_waiting: 3 },
+  ]);
+});
+
+it("keeps a longer completed query over concurrent and unfinished calls, comparing before rounding", async () => {
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const first = Promise.withResolvers<never>();
+  const last = Promise.withResolvers<never>();
+  const client = {
+    query(config: { text: string }, _values: unknown[]) {
+      if (config.text === "commit") return first.promise;
+      if (config.text === "rollback") return last.promise;
+      now += 21.1;
+      throw new Error("secret");
+    },
+  };
+  timeClientQueries(client);
+  await timeTick("reconcile", async () => {
+    const failed = client.query({ text: "commit" }, []).catch(() => {});
+    expect(() => client.query({ text: "select 'secret'" }, [])).toThrow("secret");
+    now += 0.3;
+    first.reject(new Error("secret"));
+    await failed;
+    void client.query({ text: "rollback" }, []).catch(() => {});
+    now += 4;
+  });
+  last.reject(new Error("secret"));
+  await last.promise.catch(() => {});
+  expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+    { event: "slow_tick", commit: null, tick: "reconcile", duration_ms: 25, query_count: 3, query_ms: 47,
+      query_max_ms: 21, query_max_phase: "commit", checkout_ms: 0, checkout_max_waiting: 0 },
   ]);
 });

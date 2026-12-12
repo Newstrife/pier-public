@@ -7,9 +7,16 @@ import { ApiError, isUnauthenticatedError, type Api } from "../api/client.ts";
 import { applyChange, refreshEverything } from "../messages/timelineStore.ts";
 import { installForegroundResume } from "../pwa/connectivity.ts";
 import { connectEvents, RESUME_COALESCE_MS, type ChangeEvent, type Liveness } from "./eventSocket.ts";
+import { createQueryRefresher } from "./queryRefresh.ts";
 
 export const LIVE_SYNC_MAX_RETRIES = 2;
 export const LIVE_SYNC_RETRY_BASE_MS = 1_000;
+/**
+ * Events that arrive within this long of the first one are applied together (T-501, D-72 A2): one change to a Task
+ * comes as `task:updated` and, a database query later, `conv:updated` for its workroom, and each used to fetch the same
+ * lists again. Counted from the first event, so a stream of events postpones none by more than this.
+ */
+export const LIVE_SYNC_BATCH_MS = 50;
 
 const report = (error: unknown): void => console.error("Fetching what changed failed:", error);
 
@@ -75,8 +82,13 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
   let socketOffline = false;
   let disposed = false;
   const jobs = new Map<string, SyncJob>();
+  /** Events waiting for the end of their batch, one per change key, in the order they first came. */
+  let batch: { readonly events: Map<string, ChangeEvent>; readonly timer: ReturnType<typeof setTimeout> } | undefined;
 
   const canSync = (): boolean => !disposed && !socketOffline && options.shouldSync?.() !== false;
+  // A list fetching when an event comes is fetched again once that fetch is done, unless the page went offline,
+  // signed out or is confirming who is signed in by then.
+  const refresher = createQueryRefresher(options.queries, { canFetch: canSync });
 
   const clearJobTimer = (job: SyncJob): void => {
     if (job.retryTimer !== undefined) {
@@ -95,7 +107,14 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     jobs.delete(key);
   };
 
+  const dropBatch = (): void => {
+    if (batch === undefined) return;
+    clearTimeout(batch.timer);
+    batch = undefined;
+  };
+
   const cancelRetries = (): void => {
+    dropBatch();
     for (const key of jobs.keys()) dropJob(key);
   };
 
@@ -177,18 +196,32 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     void execute(job);
   };
 
+  /** Applies the events of the batch: what they ask to be fetched again is put together, one fetch a list. */
+  const flushBatch = (): void => {
+    const events = batch?.events;
+    dropBatch();
+    if (events === undefined || !canSync()) return;
+    for (const [key, event] of events) {
+      schedule(key, event, () => applyChange(options.api, options.queries, event, refresher));
+    }
+  };
+
   return {
     refresh(refreshOptions) {
       if (!canSync()) return false;
       if (refreshOptions?.skipIfInFlight === true && jobs.get("refresh")?.inFlight === true) return false;
+      // The waiting events start now, as each would have on its own, and what they fetch joins the full refresh.
+      flushBatch();
       for (const key of jobs.keys()) {
         if (key !== "refresh") dropJob(key);
       }
-      schedule("refresh", undefined, () => refreshEverything(options.api, options.queries));
+      schedule("refresh", undefined, () => refreshEverything(options.api, options.queries, refresher));
       return true;
     },
     apply(event) {
-      schedule(changeKey(event), event, () => applyChange(options.api, options.queries, event));
+      if (!canSync()) return;
+      if (batch === undefined) batch = { events: new Map(), timer: setTimeout(flushBatch, LIVE_SYNC_BATCH_MS) };
+      batch.events.set(changeKey(event), event);
     },
     setLiveness(liveness) {
       if (disposed) return;

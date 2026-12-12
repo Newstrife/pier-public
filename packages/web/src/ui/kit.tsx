@@ -9,7 +9,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Toast } from "@base-ui/react/toast";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { useRef, type KeyboardEvent, type ReactElement, type ReactNode, type Ref } from "react";
+import { useRef, type ReactElement, type ReactNode, type Ref } from "react";
 
 import { Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
 
@@ -48,6 +48,7 @@ export interface SelectOption<Value> {
 export function Select<Value>({
   label,
   compactLabel,
+  indicator = "updown",
   value,
   options,
   onChange,
@@ -57,6 +58,7 @@ export function Select<Value>({
   readonly label: string;
   /** A phone-sized alternative for the selected value. The menu always shows the complete labels. */
   readonly compactLabel?: string | undefined;
+  readonly indicator?: "updown" | "chevronDown";
   readonly value: Value;
   readonly options: readonly SelectOption<Value>[];
   onChange(value: Value): void;
@@ -86,7 +88,7 @@ export function Select<Value>({
           {compactLabel !== undefined && <span aria-hidden="true" className="truncate sm:hidden">{compactLabel}</span>}
         </span>
         <BaseSelect.Icon className="shrink-0 text-ink-400">
-          <Icon name="updown" className="size-3.5" />
+          <Icon name={indicator} className="size-3.5" />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
@@ -125,7 +127,6 @@ export function SuggestInput({
   disabled = false,
   className = "",
   inputRef,
-  onKeyDown,
 }: {
   readonly label: string;
   readonly value: string;
@@ -135,7 +136,6 @@ export function SuggestInput({
   readonly disabled?: boolean;
   readonly className?: string;
   readonly inputRef?: Ref<HTMLInputElement> | undefined;
-  readonly onKeyDown?: ((event: KeyboardEvent<HTMLInputElement>) => void) | undefined;
 }) {
   return (
     <Autocomplete.Root items={suggestions} value={value} onValueChange={onChange} openOnInputClick>
@@ -147,7 +147,6 @@ export function SuggestInput({
         autoComplete="off"
         spellCheck={false}
         className={className}
-        onKeyDown={onKeyDown}
       />
       <Autocomplete.Portal>
         <Autocomplete.Positioner className="z-50 outline-none" sideOffset={4} align="start">

@@ -1,18 +1,7 @@
 import type { BoardColumnId } from "../tasks/board.ts";
 
-/**
- * How a Board column is drawn. An empty column is a narrow `rail` with its title and 0 at every width, giving its
- * width to the columns with cards, unless it carries a note (such as Closed saying only the newest Tasks were loaded)
- * that its 0 would hide. On a phone a column with cards (`full`) is nearly the screen's width, so one column is read
- * at a time with the next one peeking in; from `sm` it is `w-64`, and from `lg` it is at least 15rem and the columns
- * share what is left, the board scrolling sideways when they do not fit. Backlog and Closed, which are scanned rather
- * than worked in, are `compact` from `lg`: a narrower column of shorter cards, leaving the width to the columns in
- * between. The only column shown fills the board (`single`).
- */
+/** Empty columns stay narrow unless a note or an explicit request to open the column needs the space. */
 export type BoardColumnLayout = "single" | "full" | "compact" | "rail";
-
-/** Columns drawn narrow with short cards on a wide screen. */
-const COMPACT_COLUMNS: ReadonlySet<BoardColumnId> = new Set(["backlog", "closed"]);
 
 export function boardColumnLayout(column: {
   readonly id: BoardColumnId;
@@ -22,23 +11,20 @@ export function boardColumnLayout(column: {
 }): BoardColumnLayout {
   if (column.singleColumn) return "single";
   if (column.empty && !column.hasNote) return "rail";
-  return COMPACT_COLUMNS.has(column.id) ? "compact" : "full";
+  return column.id === "backlog" || column.id === "closed" ? "compact" : "full";
 }
 
-const WIDTH: Record<BoardColumnLayout, string> = {
-  single: "w-full max-w-xl",
-  full: "w-[min(20rem,calc(100vw-4.5rem))] sm:w-64 lg:w-auto lg:min-w-60 lg:flex-1 lg:basis-0",
-  compact: "w-[min(20rem,calc(100vw-4.5rem))] sm:w-64 lg:w-60",
-  rail: "w-10",
-};
+/** Leave a hint of the next column on phones. From lg, share the width with extra room for follow-up details. */
+export const BOARD_LANE_WIDTH = "w-[min(24rem,calc(100vw-3.5rem))] sm:w-64 lg:w-auto lg:min-w-60 lg:basis-0";
 
-/** Extra classes for a column's parts in `layout`, added to their base classes. */
-export function boardColumnClasses(layout: BoardColumnLayout) {
-  const rail = layout === "rail";
+export function boardColumnClasses(layout: BoardColumnLayout, id: BoardColumnId, stacked: boolean) {
+  if (layout === "rail") return { section: "w-12 shrink-0 snap-start", heading: "flex-col rounded-lg bg-ink-100 py-2.5 text-xs dark:bg-ink-800", list: "hidden" };
+  const width = layout === "single" ? "w-full max-w-xl" : `${BOARD_LANE_WIDTH} ${id === "waiting" ? "lg:grow-[1.28]" : "lg:grow"}`;
   return {
-    section: WIDTH[layout],
-    heading: rail ? "flex-col pb-3" : "px-3 pb-2",
-    title: rail ? "[writing-mode:vertical-rl]" : "",
-    list: rail ? "hidden" : "",
+    section: stacked ? "min-h-[min(40%,8rem)] w-full shrink" : `shrink-0 snap-start ${width}`,
+    heading: "h-[34px] px-1 pb-1 text-sm",
+    list: id === "requests"
+      ? "rounded-lg border-signal-300 bg-signal-50/30 dark:border-signal-800 dark:bg-signal-950/30"
+      : `border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900 ${id === "unattended" ? "rounded-b-lg" : "rounded-lg"}`,
   };
 }

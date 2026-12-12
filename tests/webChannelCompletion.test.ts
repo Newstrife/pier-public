@@ -189,6 +189,7 @@ describeWeb("# channel completion in WebKit (T-182)", () => {
 
       // Doc comment box and reply box share `useMentions` and support `#` channel completion too.
       await page.goto(`${server.url}/#/d/${encodeURIComponent(docRef)}`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Comments", exact: true }).click();
       const commentBox = page.locator('textarea[aria-label="New comment"]');
       await commentBox.waitFor();
       await commentBox.click();

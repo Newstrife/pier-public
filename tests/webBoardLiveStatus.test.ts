@@ -310,6 +310,28 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       // taskB is still unattended (even with an idle Run).
       await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("unattended");
 
+      // The stacked groups are one keyboard column. The next column is Waiting.
+      const runningBox = await page.locator("#board-column-running-list").boundingBox();
+      const unattendedBox = await page.locator("#board-column-unattended-list").boundingBox();
+      expect(unattendedBox?.x).toBe(runningBox?.x);
+      expect(unattendedBox?.y).toBeGreaterThan((runningBox?.y ?? 0) + (runningBox?.height ?? 0));
+      const focused = () => page.evaluate('document.activeElement?.getAttribute("data-task-card")');
+      await cardIn("running", taskA.ref).focus();
+      await page.keyboard.press("j");
+      await expect.poll(focused).toBe(taskB.ref);
+      await page.keyboard.press("ArrowUp");
+      await expect.poll(focused).toBe(taskA.ref);
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(focused).toBe(taskAsking.ref);
+
+      // Short landscape windows need a full-height list for each group.
+      await page.setViewportSize({ width: 1280, height: 360 });
+      await expect.poll(async () => (await page.locator("#board-column-unattended-list").boundingBox())?.y).toBe(runningBox?.y);
+      await cardIn("waiting", taskAsking.ref).focus();
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(focused).toBe(taskB.ref);
+      await page.setViewportSize({ width: 1280, height: 800 });
+
       // Step 5a: Query failure on /api/wakes while stale empty `{ wakes: [] }` is cached must suppress `No follow-up scheduled`.
       wakesMode = "fail";
       await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {

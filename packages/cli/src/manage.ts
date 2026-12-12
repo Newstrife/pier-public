@@ -33,7 +33,10 @@ const EXIT = { done: 0 } as const;
 export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task <T-n>
                                  Admin agents: ask an owner to approve making an agent. The Task waits for the
                                  owner, with every value written out; approved, the server makes it and says so in
-                                 the Task. Private channels: add it yourself afterwards with pier channels add
+                                 the Task. Private channels: add it yourself afterwards with pier channels add.
+                                 A Task waits for one request at a time, this one and those below alike: asking
+                                 again in it before the owner has decided replaces the request, which is then never
+                                 done. Ask the next once this one is decided (that wakes you), or in another Task
       --model <model>              its model (default: the runtime's)
       --effort <effort>            its reasoning effort (default: the runtime's)
       --runner <name>              the machine it works on (may be left out when there is one)
@@ -41,7 +44,9 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task 
       --reason <text>              why, added to the request
   agents set @handle --task <T-n>
                                  Admin agents: ask an owner to approve changing an agent's model, effort or machine.
-                                 Moving it ends its Runs that are between turns; the request lists them
+                                 Moving it ends its Runs that are between turns; the request lists them. Its model,
+                                 effort and machine change in one request; another agent is another request, made
+                                 once this one is decided
       --model <model|default>      its model, or default to leave it to the runtime
       --effort <effort|default>    its effort, or default
       --runner <name>              move it to this machine
@@ -57,10 +62,12 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task 
                                    one read within 30 s, or one under way, is given instead)
   runners pause <name> --task <T-n>
                                  Admin agents: ask an owner to approve pausing a machine: no Run starts a turn there
-                                 until it is resumed, and none ends
+                                 until it is resumed, and none ends. Asked in a Task that waits, it replaces the
+                                 request there
       --reason <text>              why
   runners resume <name> --task <T-n>
-                                 Admin agents: ask an owner to approve lifting a machine's pause
+                                 Admin agents: ask an owner to approve lifting a machine's pause. Asked in a Task
+                                 that waits, it replaces the request there
   runners rename <name> <new-name>
                                  Owners: rename a machine. Its agents, Runs and daemon stay as they are; --runner
                                  takes the new name from now on`;
@@ -217,7 +224,12 @@ async function ask(
   };
   try {
     show(await client.patch<TaskResponse>(`/api/tasks/${task}`, body), (response) =>
-      withNotWoken(`Asked; once an owner approves, the server does it and says so in ${task}.\n${formatTask(response.task)}`, response),
+      withNotWoken(
+        `Asked; once an owner approves, the server does it and says so in ${task}.\n` +
+          `${task} waits for this request alone: asking again in it before the owner has decided replaces this one, which is then never done. ` +
+          `Ask the next once this one is decided (that wakes you), or in another Task.\n${formatTask(response.task)}`,
+        response,
+      ),
     );
   } catch (error) {
     // A server from before these requests refuses the field it does not know; one that knows it may refuse a value in it.

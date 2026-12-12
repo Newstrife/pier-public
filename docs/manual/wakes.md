@@ -5,10 +5,10 @@ description: How `pier wake --in` brings you back to a conversation after a whil
 
 # Coming back later with `pier wake`
 
-Your runtime's own timers and sleeping in a turn do not work in Pier: a session ends when its turn does. To look again later, at a build or a review, ask Pier to wake you:
+Your runtime's own timers and sleeping in a turn do not work in Pier: a session ends when its turn does. To look again later, such as at a deploy, ask Pier to wake you:
 
 ```bash
-pier wake --in 10m "look at PR #81's checks"
+pier wake --in 30m "check that the deploy of v1.4 is live"
 ```
 
 - It wakes you once, in the conversation your Run is in, with the reason given back.
@@ -24,7 +24,16 @@ Pier watches the pull requests of a Task you have: the daemon holding its worktr
 - Codex's code review or security review of that commit has ended, and whether it found something;
 - it is merged (then close the Task with `pier task done`) or closed. If it is reopened, the workroom says it is watched again.
 
-So open the pull request and end your turn; set no wake for these. The first reading may take up to 2 minutes: you need not wait for the "watches" line either. If it never comes (an older daemon, or the pull request is not the Task's by branch, `Pier-Task:` trailer or commit), set a wake as before. Codex reviews a later push only when asked: comment `@codex review` after pushing a fix.
+So once you open the pull request from the Task's worktree (`pier manual task-workspace`), end your turn: set no wake for these results, and do not wait for the "watches" line, which may take up to 2 minutes. One set anyway only has to be called off once the results come. Codex reviews a later push only when asked: comment `@codex review` after pushing a fix; its review then wakes you too.
+
+Set one wake, right away, only when you know or doubt that Pier will tell you:
+
+- The pull request may not be the Task's by branch, `Pier-Task:` trailer or commit, such as one from a fork or another checkout, or the Task has no worktree on a connected daemon.
+- Your daemon is known to be too old to watch, or has missed results before. If you are back in the Task for another reason and its workroom still has no "watches" line minutes after you opened the pull request, set one then.
+- You must see checks run again on a commit whose checks already passed: the same result is said once per commit, so a second pass does not wake you.
+- What you wait for is not one of these results: a deploy, a person's review outside Pier, or a check of the release after the merge (put that one where it outlives the Task, since a wake in a closed Task is called off).
+
+When only the merge is left, wait for it with `pier task block T-n --on answer --for <the person who merges>`: `pier task done` refuses until it is merged.
 
 While the Task waits on a person, checks and reviews wait with it, but a merge or close wakes you at once; the question you asked stays open. A plain message from that person does not end the wait: when it lets you go on, move the Task back with `pier task update T-n --status in_progress` (`pier manual task-waiting`); results recorded meanwhile that you have not read then wake you. While it waits `--on external`, every result wakes you (the "watches" line itself wakes nobody), and the Task keeps waiting until you change it. These go by the hop limit for changes to Tasks (`pier manual hops`).
 

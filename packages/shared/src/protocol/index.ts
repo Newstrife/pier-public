@@ -777,6 +777,7 @@ export interface MarkAllReadResponse {
 
 export * from "./attachments.ts";
 export * from "./avatar.ts";
+export * from "./agentReview.ts";
 export * from "./collab.ts";
 export * from "./commands.ts";
 export * from "./daemonFrames.ts";

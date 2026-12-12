@@ -24,6 +24,8 @@ import {
   steppedSidePaneWidth,
 } from "../sidePane.ts";
 import { BackLink, HEADER, Icon, ICON_BUTTON, PAGE_TITLE } from "./bits.tsx";
+import { isPlainLeftClick } from "../routes.ts";
+import { InsidePane, usePane } from "./PaneContext.ts";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 
 export { sidePaneMainClass };
@@ -64,13 +66,7 @@ export interface SidePaneProps {
 const subscribeWidth = (listener: () => void): (() => void) => sidePaneWidthStore.subscribe(listener);
 const getWidthSnapshot = (): number | undefined => sidePaneWidthStore.get();
 
-/**
- * Right-hand panel shared by channel threads, Task workrooms, channel details,
- * and message wake-trace timelines. On wide screens (`>= lg`) it sits side by
- * side with the primary pane when unmaximized (with a draggable left edge,
- * shared `localStorage` width memory, and a 90% floating maximize toggle); on
- * narrow screens (`< lg`) it covers the main pane in full with a back button.
- */
+/** The desktop layout lasts until the panel closes. Only the width is saved across visits. */
 export function SidePane({
   ariaLabel,
   title,
@@ -89,6 +85,7 @@ export function SidePane({
   children,
   className = "",
 }: SidePaneProps) {
+  const { docked, setDocked } = usePane();
   const customWidth = useSyncExternalStore(subscribeWidth, getWidthSnapshot);
   const paneRef = useRef<HTMLElement>(null);
   const dragRef = useRef<ActiveDrag | undefined>(undefined);
@@ -130,14 +127,14 @@ export function SidePane({
   }, [dragging]);
 
   const maxWidth = maximized ? maxSidePaneWidth(containerWidth) : maxDockedSidePaneWidth(containerWidth);
-  const effectiveWidth = resolveSidePaneWidth({ customWidth, maximized, containerWidth });
+  const effectiveWidth = resolveSidePaneWidth({ docked, customWidth, maximized, containerWidth });
 
   const onHandlePointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
     const liveContainerWidth = paneRef.current?.parentElement?.clientWidth ?? containerWidth;
     const livePaneWidth =
       paneRef.current?.getBoundingClientRect().width ??
-      resolveSidePaneWidth({ customWidth, maximized, containerWidth: liveContainerWidth });
+      resolveSidePaneWidth({ docked, customWidth, maximized, containerWidth: liveContainerWidth });
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -185,7 +182,7 @@ export function SidePane({
   const onHandleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const liveContainerWidth = paneRef.current?.parentElement?.clientWidth ?? containerWidth;
-    const current = resolveSidePaneWidth({ customWidth, maximized, containerWidth: liveContainerWidth });
+    const current = resolveSidePaneWidth({ docked, customWidth, maximized, containerWidth: liveContainerWidth });
     const next = steppedSidePaneWidth(current, event.key, liveContainerWidth);
     if (next === undefined) return;
     event.preventDefault();
@@ -203,9 +200,10 @@ export function SidePane({
     <section
       ref={paneRef}
       tabIndex={-1}
+      data-side-pane={maximized ? "maximized" : docked ? "docked" : "floating"}
       aria-label={ariaLabel}
       style={customStyle}
-      className={`${sidePaneSectionClass({ hidden, maximized, hasCustomWidth: customWidth !== undefined })} ${className}`}
+      className={`${sidePaneSectionClass({ docked, hidden, maximized, hasCustomWidth: customWidth !== undefined })} ${className}`}
     >
       <div
         role="separator"
@@ -235,7 +233,11 @@ export function SidePane({
       </div>
       <header className={HEADER}>
         {backHref !== undefined ? (
-          <BackLink href={backHref} label={backLabel} until="lg" />
+          <BackLink href={backHref} label={backLabel} until="lg" onClick={(event) => {
+            if (!isPlainLeftClick(event)) return;
+            event.preventDefault();
+            onClose();
+          }} />
         ) : (
           <button type="button" aria-label={backLabel} className={`${ICON_BUTTON} -ml-1.5 lg:hidden`} onClick={onClose}>
             <Icon name="back" />
@@ -245,6 +247,22 @@ export function SidePane({
         {subtitle}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {headerExtra}
+          {!maximized && (
+            <button
+              type="button"
+              className={`${ICON_BUTTON} max-lg:hidden aria-pressed:bg-ink-100 dark:aria-pressed:bg-ink-700`}
+              aria-label={docked ? "Float over page" : "Show side by side"}
+              title={docked ? "Float over page" : "Show side by side"}
+              aria-pressed={docked}
+              onClick={() => setDocked((was) => !was)}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={1.75}>
+                <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                <path d="M13.5 4v16" />
+                <path fill="currentColor" opacity=".2" stroke="none" d="M14 5h5a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-5z" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             className={`${ICON_BUTTON} max-lg:hidden`}
@@ -260,7 +278,7 @@ export function SidePane({
           </button>
         </div>
       </header>
-      {children}
+      <InsidePane value={true}>{children}</InsidePane>
     </section>
   );
 }

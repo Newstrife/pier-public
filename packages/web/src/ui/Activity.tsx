@@ -7,8 +7,6 @@ import {
   useState,
 } from "react";
 
-import type { MessageDto } from "@pier/shared/protocol";
-
 import {
   activityStepForKey,
   buildHarbourWatchLog,
@@ -19,7 +17,6 @@ import {
   groupActivityRows,
   isDefaultActivityFilter,
   stepActivityTarget,
-  summarizeActivityRows,
   type ActivityFilter,
   type ActivityKindFilter,
   type HarbourWatchLog,
@@ -27,7 +24,7 @@ import {
 import { activityOverview, buildActivityRows } from "../liveActivity.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { ACTIVITY_HASH, hashForActivity, INBOX_HASH, navigateHash } from "../routes.ts";
+import { ACTIVITY_HASH, hashForTarget, INBOX_HASH } from "../routes.ts";
 import {
   Avatar,
   BackLink,
@@ -40,11 +37,10 @@ import {
   LIST_PANEL,
   EMPTY_LIST,
 } from "./bits.tsx";
+import { ActivityRequestRow } from "./ActivityRequestRow.tsx";
 import { ActivityRow } from "./ActivityRow.tsx";
-import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
-import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useDocs, useNow } from "./session.ts";
-import { sidePaneMainClass } from "./SidePane.tsx";
+import { usePane } from "./PaneContext.ts";
 
 export interface ActivityProps {
   readonly taskRef?: string | undefined;
@@ -89,42 +85,25 @@ function WorkingAgents({ log }: { readonly log: HarbourWatchLog }) {
  */
 export function Activity({ taskRef }: ActivityProps) {
   const activity = useActivity();
-  const { sources, actors: actorsQuery, runs: runsQuery, open, wakes } = useLiveWork();
+  const { sources, actors: actorsQuery, runs: runsQuery, open, waiting, wakes } = useLiveWork();
   const docs = useDocs().data?.docs;
   const [backlogOpen, setBacklogOpen] = useState(false);
   const checkOlderDocs = activity.hasNextPage && (activity.data?.pages[0]?.docs?.needs_me ?? 0) > 0;
-  const unreadDocs = useDocInbox(checkOlderDocs).data;
+  const olderDocs = useDocInbox(checkOlderDocs);
+  const unreadDocs = olderDocs.data;
   const nowMs = useNow(true, 60_000);
-  const openTaskRef = taskRef?.toUpperCase();
+  const { show, detail, open: hasRightPane } = usePane();
+  const selected = taskRef ?? (detail?.kind === "doc" ? detail.ref : detail?.target);
   const baseHash =
     typeof location !== "undefined" && location.hash.startsWith(INBOX_HASH) ? INBOX_HASH : ACTIVITY_HASH;
 
   const [filter, setFilter] = useState<ActivityFilter>(DEFAULT_ACTIVITY_FILTER);
-  const [maximized, setMaximized] = useState(false);
-  const [debugTarget, setDebugTarget] = useState<MessageTraceTarget | undefined>();
-  const [prevOpenTaskRef, setPrevOpenTaskRef] = useState(openTaskRef);
-  if (openTaskRef !== prevOpenTaskRef) {
-    setPrevOpenTaskRef(openTaskRef);
-    if (openTaskRef !== undefined && debugTarget !== undefined) {
-      setDebugTarget(undefined);
-    }
-    if (openTaskRef === undefined && debugTarget === undefined && maximized) {
-      setMaximized(false);
-    }
-  }
-
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     listRef.current?.scrollTo(0, 0);
   }, [filter]);
-  const rootRef = useRef<HTMLDivElement>(null);
   const primaryPaneRef = useRef<HTMLDivElement>(null);
   const rowElementsRef = useRef(new Map<string, HTMLAnchorElement>());
-  const taskOpenerRef = useRef<HTMLElement | null>(null);
-  const debugOpenerRef = useRef<HTMLElement | null>(null);
-  const pendingFocusTaskTargetRef = useRef<string | null>(null);
-  const pendingFocusDebugOpenerRef = useRef(false);
-
   const registerRow = useCallback((target: string, element: HTMLAnchorElement | null) => {
     if (element === null) {
       rowElementsRef.current.delete(target);
@@ -144,75 +123,36 @@ export function Activity({ taskRef }: ActivityProps) {
   }, []);
 
   const openTaskFromList = useCallback(
-    (nextTaskRef: string, opener: HTMLElement | null = null) => {
-      if (opener !== null) taskOpenerRef.current = opener;
-      navigateHash(hashForActivity(nextTaskRef, baseHash));
-    },
-    [baseHash],
+    (ref: string, opener: HTMLElement | null) => show(hashForTarget(ref), opener),
+    [show],
   );
 
-  const closeTaskPane = useCallback(() => {
-    pendingFocusTaskTargetRef.current = openTaskRef ?? "";
-    setMaximized(false);
-    navigateHash(baseHash);
-  }, [baseHash, openTaskRef]);
-
-  const onDebugWorkroom = useCallback(
-    (message: MessageDto, conversationTarget: string, opener?: HTMLElement | null) => {
-      debugOpenerRef.current = opener ?? null;
-      setDebugTarget({
-        messageId: message.id,
-        preview: message,
-        conversationHint: { conversationId: message.conversation_id, target: conversationTarget },
-      });
-    },
-    [],
-  );
-
-  const closeDebugPane = useCallback(() => {
-    pendingFocusDebugOpenerRef.current = true;
-    setDebugTarget(undefined);
-  }, []);
-
+  const previous = useRef(selected);
   useLayoutEffect(() => {
-    if (openTaskRef !== undefined || pendingFocusTaskTargetRef.current === null) return;
-    const closingTarget = pendingFocusTaskTargetRef.current;
-    pendingFocusTaskTargetRef.current = null;
-    const rowEl = closingTarget !== "" ? rowElementsRef.current.get(closingTarget) : undefined;
-    if (rowEl?.isConnected === true) {
-      rowEl.focus({ preventScroll: true });
-      rowEl.scrollIntoView({ block: "nearest" });
-      return;
-    }
-    if (taskOpenerRef.current?.isConnected === true) {
-      taskOpenerRef.current.focus({ preventScroll: true });
-    }
-  }, [openTaskRef]);
-
-  useLayoutEffect(() => {
-    if (debugTarget !== undefined || !pendingFocusDebugOpenerRef.current) return;
-    pendingFocusDebugOpenerRef.current = false;
-    if (debugOpenerRef.current?.isConnected === true) {
-      debugOpenerRef.current.focus({ preventScroll: true });
-    }
-  }, [debugTarget]);
+    if (!hasRightPane) focusRow(previous.current);
+    previous.current = selected;
+  }, [selected, hasRightPane, focusRow]);
 
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const rows = useMemo(
     () => buildActivityRows({
       pages: activity.data?.pages ?? [], work: sources, docs,
       unreadDocs: checkOlderDocs ? unreadDocs?.entries : undefined,
-      openTaskRef, now: nowMs, zone: displayTimeZone,
-    }),
-    [activity.data, sources, docs, checkOlderDocs, unreadDocs, openTaskRef, nowMs, displayTimeZone],
+      openTaskRef: taskRef, now: nowMs, zone: displayTimeZone,
+    }).map((row) => row.target === selected ? { ...row, selected: true } : row),
+    [activity.data, sources, docs, checkOlderDocs, unreadDocs, taskRef, selected, nowMs, displayTimeZone],
   );
   const overview = activityOverview(rows, filter.kind);
-  const incomplete = open.isError || runsQuery.isError || wakes.isError || actorsQuery.isError || open.data?.truncated === true;
+  const requestCount = overview.find(({ id }) => id === "requests")!.count;
+  const requestError = waiting.isError || waiting.data?.truncated === true || (checkOlderDocs && olderDocs.isError);
+  const requestsReady = !requestError && !activity.isError && activity.data !== undefined &&
+    waiting.data !== undefined && (!checkOlderDocs || unreadDocs !== undefined);
+  const incomplete = requestError || open.isError || runsQuery.isError || wakes.isError || actorsQuery.isError || open.data?.truncated === true;
   const ready = open.data !== undefined && sources.runs !== undefined && sources.wakes !== undefined && sources.agents !== undefined;
   const selectedBacklog = rows.some((row) => row.group === "backlog" && row.selected);
   useLayoutEffect(() => {
     if (selectedBacklog) setBacklogOpen(true);
-  }, [selectedBacklog, openTaskRef]);
+  }, [selectedBacklog, selected]);
   const showBacklog = backlogOpen || filter.onlyAttention;
   const latestPage = activity.data?.pages[activity.data.pages.length - 1];
   const headerSummary = useMemo(
@@ -231,10 +171,6 @@ export function Activity({ taskRef }: ActivityProps) {
       : undefined,
     [actorsQuery.data, sources.runs],
   );
-  const scopedCounts = useMemo(
-    () => summarizeActivityRows(rows, filter.kind),
-    [rows, filter.kind],
-  );
   const filteredRows = useMemo(
     () => filterActivityRows(rows, filter),
     [rows, filter],
@@ -248,13 +184,13 @@ export function Activity({ taskRef }: ActivityProps) {
     [dayGroups, showBacklog],
   );
 
-  const openRowVisible = openTaskRef !== undefined && visibleTargets.includes(openTaskRef);
+  const openRowVisible = selected !== undefined && visibleTargets.includes(selected);
   useEffect(() => {
-    if (!openRowVisible || openTaskRef === undefined) return;
+    if (!openRowVisible || selected === undefined) return;
     const primaryPane = primaryPaneRef.current;
     if (primaryPane === null || primaryPane.clientHeight === 0) return;
-    rowElementsRef.current.get(openTaskRef)?.scrollIntoView({ block: "nearest" });
-  }, [openTaskRef, openRowVisible]);
+    rowElementsRef.current.get(selected)?.scrollIntoView({ block: "nearest" });
+  }, [selected, openRowVisible]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -270,8 +206,7 @@ export function Activity({ taskRef }: ActivityProps) {
       const target = event.target instanceof Element ? event.target : document.activeElement;
       if (isEditableTarget(target instanceof HTMLElement ? target : target)) return;
 
-      const root = rootRef.current;
-      if (root !== null && target instanceof Node && root.contains(target) && !primaryPane.contains(target)) {
+      if (target instanceof Element && target.closest("[data-side-pane]")) {
         // Leave ArrowUp/ArrowDown and j/k untouched when focus lives inside the right-hand TaskPane or trace pane.
         return;
       }
@@ -291,63 +226,50 @@ export function Activity({ taskRef }: ActivityProps) {
       }
 
       const activeRow =
-        document.activeElement instanceof Element ? document.activeElement.closest("[data-activity-target]") : null;
-      const focusedTarget = activeRow?.getAttribute("data-activity-target") ?? undefined;
+        document.activeElement instanceof Element ? document.activeElement.closest("[data-activity-target], [data-request-target]") : null;
+      const focusedTarget = activeRow?.getAttribute("data-activity-target") ?? activeRow?.getAttribute("data-request-target") ?? undefined;
       const currentTarget =
         focusedTarget ??
-        (openTaskRef !== undefined && visibleTargets.includes(openTaskRef) ? openTaskRef : undefined);
+        (selected !== undefined && visibleTargets.includes(selected) ? selected : undefined);
       const nextTarget = stepActivityTarget(visibleTargets, currentTarget, delta);
       if (nextTarget === undefined) return;
       event.preventDefault();
       focusRow(nextTarget);
+      const row = rowElementsRef.current.get(nextTarget);
+      if (hasRightPane && row && nextTarget !== selected) show(row.getAttribute("href")!, row);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusRow, openTaskRef, visibleTargets]);
+  }, [focusRow, selected, visibleTargets, show, hasRightPane]);
 
-  const hasRightPane = openTaskRef !== undefined || debugTarget !== undefined;
   const hasActiveFilter = !isDefaultActivityFilter(filter);
   const hasOlder = activity.hasNextPage && !filter.focus;
-  const liveDots = { requests: "bg-signal-600 dark:bg-signal-300", running: "bg-working", waiting: "bg-sky-600", unattended: "bg-amber-700 dark:bg-amber-300" };
+  const requests = dayGroups.find((group) => group.key === "requests")?.rows ?? [];
+  const onlyRequests = filter.focus === "requests";
+  const compact = !requestsReady || requestCount > 3;
+  const countText = requestsReady ? String(requestCount) : requestCount > 0 ? `${requestCount}+` : "…";
+  const toggleFocus = (focus: ActivityFilter["focus"]) =>
+    setFilter((current) => ({ ...current, onlyAttention: false, focus: current.focus === focus ? undefined : focus }));
 
   return (
-    <div ref={rootRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+    <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div
         ref={primaryPaneRef}
-        className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <header className={HEADER}>
           <BackLink />
           <h1 className={PAGE_TITLE}>Activity</h1>
-          {headerSummary !== undefined && (
+          {requestsReady && requestCount === 0 && filter.kind === "all" && headerSummary !== undefined && (
             <span className="min-w-0 truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">{headerSummary}</span>
           )}
           {watchLog && watchLog.atWorkCount > 0 && <WorkingAgents log={watchLog} />}
         </header>
 
-        <div ref={listRef} className="min-h-0 flex-1 scroll-pt-32 overflow-y-auto px-3 pb-4 sm:px-4">
+        <div ref={listRef} className="min-h-0 flex-1 scroll-pt-20 overflow-y-auto px-3 pb-4 sm:px-4">
           <div className="@container mx-auto w-full max-w-4xl">
             <div className="sticky top-0 z-10 mb-1 bg-ink-50 py-3 dark:bg-ink-900">
-              <div role="group" aria-label="Filter live activity" className="mb-2.5 grid grid-cols-4 gap-1 rounded-xl border border-ink-200 bg-white p-1 shadow-2xs dark:border-ink-700 dark:bg-ink-950/60">
-                {overview.map(({ id, title, count }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-label={`${title} (${ready ? count : "…"})`}
-                    aria-pressed={filter.focus === id}
-                    title={id === "running" ? "Counts conversations with active Runs, including Tasks still waiting for a reply." : undefined}
-                    onClick={() => setFilter((current) => ({ ...current, onlyAttention: false, focus: current.focus === id ? undefined : id }))}
-                    className="flex flex-col items-center justify-center gap-1 rounded-md px-0.5 py-1.5 text-[11px] font-medium leading-tight text-ink-600 transition-colors hover:bg-ink-100 aria-pressed:bg-ink-900 aria-pressed:text-white @[30rem]:flex-row-reverse @[30rem]:gap-2 @[30rem]:text-xs dark:text-ink-300 dark:hover:bg-ink-800 dark:aria-pressed:bg-ink-100 dark:aria-pressed:text-ink-900"
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold tabular-nums">
-                      <span aria-hidden className={`size-2 rounded-full ${count > 0 ? liveDots[id] : "bg-ink-300 dark:bg-ink-700"}`} />
-                      {ready ? count : "–"}
-                    </span>
-                    <span>{title}</span>
-                  </button>
-                ))}
-              </div>
               {incomplete && <p role="status" className="mb-2 text-xs text-amber-700 dark:text-amber-300">Some live information is unavailable.</p>}
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div
@@ -383,19 +305,6 @@ export function Activity({ taskRef }: ActivityProps) {
                   }`}
                 >
                   <span>Unread &amp; waiting</span>
-                  {scopedCounts.attention > 0 && (
-                    <span
-                      className={`inline-flex min-w-4 items-center justify-center rounded px-1 text-center text-[11px] leading-4 font-semibold tabular-nums ${
-                        filter.onlyAttention
-                          ? "bg-white/20 text-white dark:bg-ink-900/15 dark:text-ink-900"
-                          : scopedCounts.actionable > 0
-                            ? "bg-signal-100 text-signal-900 dark:bg-signal-400/20 dark:text-signal-200"
-                            : "bg-ink-200/90 text-ink-700 dark:bg-ink-700 dark:text-ink-100"
-                      }`}
-                    >
-                      {scopedCounts.attention}
-                    </span>
-                  )}
                 </button>
               </div>
             </div>
@@ -406,10 +315,61 @@ export function Activity({ taskRef }: ActivityProps) {
                 <button type="button" className={PRIMARY_BUTTON} onClick={() => void activity.refetch()}>Try again</button>
               </div>
             )}
+            <section aria-label="Waiting on you" data-activity-day="Waiting on you">
+              <div className="mb-2 flex flex-wrap items-center gap-2 px-0.5">
+                <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink-900 @[34rem]:text-base dark:text-ink-100">
+                  Waiting on you
+                  <span className={`rounded-md px-1.5 text-sm leading-[22px] tabular-nums ${requestCount
+                    ? "bg-signal-700 text-white dark:bg-signal-300 dark:text-ink-950"
+                    : "bg-ink-100 text-ink-600 dark:bg-ink-800 dark:text-ink-300"}`}>
+                    {requests.length !== requestCount && requestsReady ? `${requests.length} of ` : ""}{countText}
+                  </span>
+                </h2>
+                <span className="ml-auto text-xs text-ink-500 max-[360px]:hidden dark:text-ink-400">
+                  {requests.length > 1 && requests[0]?.request?.age && "Oldest first"}
+                </span>
+                <button
+                  type="button"
+                  aria-label={onlyRequests ? "Show all groups" : `Show only Waiting on you (${countText})`}
+                  className={`${OUTLINE_BUTTON} max-[360px]:ml-auto`}
+                  onClick={() => toggleFocus("requests")}
+                >
+                  {onlyRequests ? "Show all" : "Show only"}
+                </button>
+              </div>
+              {requests.length > 0 && (
+                <ul className={LIST_PANEL}>
+                  {requests.map((row) => (
+                    <ActivityRequestRow key={row.id} row={row} compact={compact} backHref={baseHash} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
+                  ))}
+                </ul>
+              )}
+            </section>
+            {!onlyRequests && (
+              <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="px-0.5 text-[15px] font-semibold text-ink-800 dark:text-ink-200">Other activity</h2>
+                <div role="group" aria-label="Filter live activity" className="flex flex-wrap gap-1.5 @max-[34rem]:w-full">
+                  {overview.map(({ id, title, count }) => id === "requests" ? null : (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-label={`${title} (${ready ? count : "…"})`}
+                      aria-pressed={filter.focus === id}
+                      title={id === "running" ? "Counts conversations with active Runs, including Tasks still waiting for a reply." : undefined}
+                      onClick={() => toggleFocus(id)}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-ink-100 px-2 py-1 text-xs font-medium whitespace-nowrap text-ink-600 transition-colors hover:bg-ink-200 aria-pressed:bg-ink-900 aria-pressed:text-white dark:bg-ink-800 dark:text-ink-200 dark:hover:bg-ink-700 dark:aria-pressed:bg-ink-100 dark:aria-pressed:text-ink-900"
+                    >
+                      {title} <span className="font-semibold tabular-nums">{ready ? count : "–"}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {dayGroups.length === 0 && !activity.isError && (
               <div className={EMPTY_LIST}>
-                {activity.isPending || (!ready && !incomplete) ? "Loading…" : describeEmptyActivityFilter(filter)}
-                {hasActiveFilter && (
+                {requestError ? "Some requests could not be loaded." : activity.isPending || !requestsReady || (!ready && !incomplete)
+                  ? "Loading…" : describeEmptyActivityFilter(filter)}
+                {hasActiveFilter && (!onlyRequests || filter.kind !== "all") && (
                   <div className="mt-3">
                     <button type="button" className={OUTLINE_BUTTON} onClick={() => setFilter(DEFAULT_ACTIVITY_FILTER)}>Show all activity</button>
                   </div>
@@ -417,7 +377,7 @@ export function Activity({ taskRef }: ActivityProps) {
               </div>
             )}
             <div className="space-y-4">
-              {dayGroups.map((group) => (
+              {dayGroups.map((group) => group.key === "requests" ? null : (
                 <section key={group.key} aria-label={group.label} data-activity-day={group.label}>
                   <h2 className="px-1 text-sm font-semibold text-ink-800 select-none dark:text-ink-200">
                     {group.key === "backlog" && !filter.onlyAttention ? (
@@ -451,30 +411,6 @@ export function Activity({ taskRef }: ActivityProps) {
           </div>
         </div>
       </div>
-      {openTaskRef !== undefined && (
-        <LazyTaskPaneSlot
-          key={openTaskRef}
-          taskRef={openTaskRef}
-          backHref={baseHash}
-          backLabel="Back to Activity"
-          maximized={maximized}
-          hidden={debugTarget !== undefined}
-          onOpenTask={(nextRef) => openTaskFromList(nextRef)}
-          onDebug={onDebugWorkroom}
-          debugMessageId={debugTarget?.messageId}
-          onToggleMaximize={() => setMaximized((current) => !current)}
-          onClose={closeTaskPane}
-        />
-      )}
-      {debugTarget !== undefined && (
-        <LazyMessageTracePaneSlot
-          key={debugTarget.messageId}
-          target={debugTarget}
-          maximized={maximized}
-          onToggleMaximize={() => setMaximized((current) => !current)}
-          onClose={closeDebugPane}
-        />
-      )}
     </div>
   );
 }

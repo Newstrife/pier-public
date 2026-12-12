@@ -15,7 +15,7 @@ import { PlaceLink } from "../ui/TaskLink.tsx";
 import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
 import { autolinkEnd } from "./autolinkEnd.ts";
-import { codeBlockInfo } from "./codeBlock.ts";
+import { codeBlockInfo, isLongHash } from "./codeBlock.ts";
 import { diagramSource } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
@@ -456,6 +456,7 @@ function createComponents(deferMedia: boolean, enableDocReading: boolean): Compo
 
   return {
     ...base,
+    code: ({ node: _node, ...props }) => <code {...props} data-doc-hash={isLongHash(props.children) || undefined} />,
     h1: ({ node, children }) => <DocHeadingBlock Tag="h1" node={node}>{children}</DocHeadingBlock>,
     h2: ({ node, children }) => <DocHeadingBlock Tag="h2" node={node}>{children}</DocHeadingBlock>,
     h3: ({ node, children }) => <DocHeadingBlock Tag="h3" node={node}>{children}</DocHeadingBlock>,
