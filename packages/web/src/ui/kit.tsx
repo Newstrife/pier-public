@@ -15,12 +15,12 @@ import { Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
 
 /** Every popup's surface: paper on paper, lifted by a hairline and a soft shadow. */
 export const SURFACE =
-  "rounded-lg border border-ink-200 bg-white text-ink-900 shadow-[0_8px_24px_-6px_oklch(21.6%_0.017_255/0.16),0_1px_0_0_oklch(21.6%_0.017_255/0.04)] outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-100 dark:shadow-[0_8px_24px_-6px_rgb(0_0_0/0.5)]";
+  "rounded-xl border border-ink-200 bg-white text-ink-900 shadow-[0_8px_24px_-6px_oklch(21.6%_0.017_255/0.16),0_1px_0_0_oklch(21.6%_0.017_255/0.04)] outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-100 dark:shadow-[0_8px_24px_-6px_rgb(0_0_0/0.5)]";
 /** Popups fade and settle in, and back out. */
 export const POP =
   "origin-[var(--transform-origin)] transition-[scale,opacity] duration-100 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0";
 export const MENU_ITEM =
-  "flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-sm outline-none select-none data-disabled:opacity-40 data-highlighted:bg-ink-100 dark:data-highlighted:bg-ink-700";
+  "flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 pointer-coarse:min-h-11 text-sm outline-none select-none data-disabled:opacity-40 data-highlighted:bg-ink-100 dark:data-highlighted:bg-ink-700";
 
 /** The providers the parts below need; once, around the signed-in page. */
 export function KitProvider({ children }: { readonly children: ReactNode }) {
@@ -78,7 +78,7 @@ export function Select<Value>({
     >
       <BaseSelect.Trigger
         aria-label={label}
-        className={`inline-flex min-w-0 items-center justify-between gap-1.5 rounded-md border text-left transition-colors select-none data-disabled:opacity-60 data-popup-open:border-ink-400 data-popup-open:outline-none ${className}`}
+        className={`inline-flex min-w-0 items-center justify-between gap-1.5 rounded-lg border text-left transition-colors select-none data-disabled:opacity-60 data-popup-open:border-ink-400 data-popup-open:outline-none ${className}`}
       >
         <span className="flex min-w-0 items-center gap-1.5">
           {chosenOption?.icon}
@@ -293,9 +293,9 @@ export function ModalDialog({
           >
             <header className="flex shrink-0 items-start justify-between gap-3 border-b border-ink-200 px-4 py-3 dark:border-ink-700/80">
               <div className="min-w-0 flex-1">
-                <Dialog.Title className="text-[15px] leading-snug font-semibold break-words">{title}</Dialog.Title>
+                <Dialog.Title className="text-base leading-snug font-semibold tracking-tight break-words">{title}</Dialog.Title>
                 {subtitle !== undefined && (
-                  <Dialog.Description render={<div />} className="mt-1 text-xs break-words text-ink-500 dark:text-ink-400">
+                  <Dialog.Description render={<div />} className="mt-1 text-[13px] leading-5 break-words text-ink-600 dark:text-ink-300">
                     {subtitle}
                   </Dialog.Description>
                 )}

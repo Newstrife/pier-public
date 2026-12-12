@@ -51,6 +51,8 @@ import {
   REF,
   TONE,
   Working,
+  PAGE_TITLE,
+  PAGE_NOTICE,
 } from "./bits.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { toasts } from "./kit.tsx";
@@ -579,7 +581,7 @@ function Stream({
     return (
       <div
         data-channel-welcome={openChannel}
-        className="mx-4 mt-4 mb-3 rounded-xl border border-ink-200/80 bg-white/65 px-4 py-3.5 dark:border-ink-800 dark:bg-ink-950/40"
+        className="mx-4 mt-4 mb-3 max-w-2xl rounded-xl border border-ink-200/80 bg-ink-50 p-4 dark:border-ink-800 dark:bg-ink-950/40"
       >
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -591,7 +593,7 @@ function Stream({
           <span className="min-w-0 truncate text-sm font-semibold">{channelBareName(channelLabel)}</span>
           <span className={`${CHIP} ${TONE.neutral}`}>{visibility.label}</span>
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-ink-600 dark:text-ink-400">
+        <p className="mt-2 text-[13px] leading-relaxed text-ink-600 dark:text-ink-300">
           {channelKind === "private"
             ? `This is the beginning of ${channelLabel}. Only channel members can read this channel and its Tasks and Docs.`
             : `This is the beginning of ${channelLabel}. Everyone in the workspace can read and join here.`}{" "}
@@ -602,7 +604,7 @@ function Stream({
         {guide !== null && (
           <a
             href={hashForDoc(guide.doc)}
-            className="mt-2.5 flex min-w-0 items-center gap-2 rounded-lg border border-ink-200 bg-ink-50/75 px-3 py-2 text-xs no-underline transition-colors hover:border-ink-300 hover:bg-ink-100/70 dark:border-ink-800 dark:bg-ink-900/70 dark:hover:border-ink-700 dark:hover:bg-ink-800/70"
+            className="mt-2.5 flex min-w-0 items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2 text-[13px] no-underline transition-colors hover:border-ink-300 hover:bg-ink-100/70 dark:border-ink-800 dark:bg-ink-900/70 dark:hover:border-ink-700 dark:hover:bg-ink-800/70"
           >
             <span className={REF}>{guide.doc}</span>
             <span className="min-w-0 flex-1 truncate font-medium text-ink-800 dark:text-ink-100">
@@ -618,16 +620,16 @@ function Stream({
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div ref={streamBoxRef} className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className={`${HEADER} max-sm:min-h-10 max-sm:flex-nowrap max-sm:gap-x-1.5 max-sm:px-3 max-sm:py-1`}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-ink-900">
+          <header className={`${HEADER} max-sm:min-h-10 max-sm:flex-nowrap max-sm:py-1 max-sm:gap-x-1.5`}>
             <BackLink />
             {direct === undefined && !isTask && (isChannel || target.startsWith("#")) && (
-              <ChannelIcon kind={channelKind} className="size-4 text-ink-400 dark:text-ink-500" />
+              <ChannelIcon kind={channelKind} className="size-4 text-ink-600 sm:size-5 dark:text-ink-300" />
             )}
             {direct === undefined && !isTask && kind === "thread" && (
               <Icon name="thread" className="size-4 text-ink-400 dark:text-ink-500" />
             )}
-            <h1 className="min-w-0 truncate text-[15px] font-semibold">
+            <h1 className={`min-w-0 truncate ${PAGE_TITLE}`}>
               {direct !== undefined ? (
                 <><span className="max-sm:hidden">{direct.display_name}</span><span className="sm:hidden">{direct.handle}</span></>
               ) : isTask ? (
@@ -655,6 +657,7 @@ function Stream({
               </a>
             )}
             <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:shrink sm:gap-3">
+              {isTask && <TaskViewSwitch taskRef={target} view={taskView} onChange={(view) => navigateHash(hashForTaskView(target, view), "push")} />}
               {headerThreadWork !== null && mobileThreadWorkLabel !== undefined && (
                 <a
                   href={headerThreadWork.href}
@@ -717,7 +720,7 @@ function Stream({
                   }
                   className={`${CHIP} shrink-0 gap-1 font-semibold no-underline transition-colors ${
                     headerUnreadThreads.mentioned
-                      ? "bg-red-50 text-red-700 ring-red-600/25 hover:bg-red-100 dark:bg-red-950/60 dark:text-red-300 dark:ring-red-400/35 dark:hover:bg-red-900/50"
+                      ? "bg-signal-50/70 text-signal-800 ring-signal-500/20 hover:bg-signal-100 dark:bg-signal-950/50 dark:text-signal-200 dark:ring-signal-400/25 dark:hover:bg-signal-900/60"
                       : "text-signal-700 ring-transparent hover:bg-signal-50 dark:text-signal-300 dark:hover:bg-signal-950/60"
                   }`}
                 >
@@ -738,7 +741,7 @@ function Stream({
                 <button
                   ref={channelDetailsButtonRef}
                   type="button"
-                  className={`${activeChannelDetails ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0`}
+                  className={`${activeChannelDetails ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0 max-[360px]:px-1.5`}
                   aria-pressed={activeChannelDetails}
                   aria-controls={CHANNEL_DETAILS_ID}
                   onClick={() => {
@@ -790,12 +793,11 @@ function Stream({
             </div>
           </header>
           {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
-          {isTask && <TaskViewSwitch taskRef={target} view={taskView} onChange={(view) => navigateHash(hashForTaskView(target, view), "push")} />}
           {isTask && taskView === "flow" && <LazyTaskFlowSlot taskRef={target} />}
           {/* Kept while the Flow is shown, hidden: back on the conversation, it is where it was. */}
           <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${isTask && taskView === "flow" ? "hidden" : ""}`}>
             {nobody ? (
-              <p className="m-auto px-4 text-center text-sm break-words text-ink-500">Nobody here is called {target}.</p>
+              <p className={PAGE_NOTICE}>Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (
               <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
                 <TaskSidebarContext value={onOpenChannelTask}>
@@ -849,7 +851,7 @@ function Stream({
                 </TaskSidebarContext>
               </SaveAllowedContext></ThreadSidebarContext>
             ) : timeline.error === null ? (
-              <p className="m-auto text-sm text-ink-500">Loading…</p>
+              <p className={PAGE_NOTICE}>Loading…</p>
             ) : (
               <div className="m-auto flex max-w-full flex-col items-center gap-3 p-4 text-center">
                 <p role="alert" className="text-sm break-words text-red-700 dark:text-red-400">

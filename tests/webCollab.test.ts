@@ -36,6 +36,8 @@ describeWeb("Collaboration map", () => {
         return route.fulfill({ json: { ...Object.fromEntries(query), total: 0, items: [] } });
       });
       await page.goto(`${web.server.url}/#/collab`);
+      await page.getByText("8 of 30 participants", { exact: false }).waitFor();
+      expect(await page.locator("[data-collab-actor]").count()).toBe(8);
       await page.locator('button[aria-label="Focus on a participant"]').click();
       await page.getByRole("option", { name: `@${name}` }).click();
       const panel = page.getByRole("region", { name: `Dealings of @${name}` });
@@ -54,6 +56,48 @@ describeWeb("Collaboration map", () => {
       await page.route("**/api/collab?**", (route) => route.fulfill({ json: { ...data, actors: [], edges: [] } }));
       await page.getByRole("button", { name: "Today" }).click();
       await page.getByRole("heading", { name: "No visible interactions" }).waitFor();
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  it("orders my waits first and opens the precise direction behind a reply or a hidden line", async ({ web }) => {
+    const context = await web.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await web.signIn(page);
+      const me = web.workspace.owner.handle;
+      const names = [me, "fox", "ivy", ...Array.from({ length: 20 }, (_, i) => `agent-${i}`)];
+      const data: CollabResponse = {
+        since: "2026-12-05T15:00:00.000Z",
+        until: "2026-12-12T15:00:00.000Z",
+        actors: names.map((handle) => ({ handle, display_name: handle, kind: handle === me ? "human" : "agent" })),
+        edges: [
+          { ...edge("fox", me, 35), ask: 4, replies: { count: 3, median_ms: 42_000 }, ask_open: 1,
+            oldest_open_ask: { task: "T-42", at: "2026-12-12T14:43:00.000Z" } },
+          edge(me, "fox", 19),
+          { ...edge("fox", "ivy", 7), ask: 1, ask_open: 1, oldest_open_ask: { task: "T-24", at: "2026-12-12T13:00:00.000Z" } },
+          ...names.slice(3).map((handle) => edge("fox", handle, 1)),
+        ],
+      };
+      await page.route("**/api/collab?**", (route) => route.fulfill({ json: data }));
+      await page.route("**/api/collab/items?**", (route) => route.fulfill({ json: { total: 0, items: [] } }));
+      await page.goto(`${web.server.url}/#/collab`);
+      const waits = page.getByRole("link", { name: /Task is waiting/ });
+      await waits.first().waitFor();
+      expect(await waits.first().getAttribute("href")).toBe("#/t/T-42");
+      expect(await waits.first().textContent()).toContain("17m");
+      expect(await waits.last().getAttribute("href")).toBe("#/t/T-24");
+      expect(await page.locator("[data-collab-actor]").count()).toBe(18);
+      await page.getByRole("button", { name: /replied to 3 asks/ }).click();
+      const detail = page.getByRole("region", { name: `@fox → @${me}` });
+      await detail.getByText("3 replies · 42s median").waitFor();
+      await detail.getByRole("button", { name: "All lines" }).click();
+      const hidden = page.locator('[data-collab-edge="fox>agent-19"]');
+      expect(await hidden.count()).toBe(0);
+      await page.getByRole("button", { name: /@fox → @agent-19/ }).click();
+      await hidden.waitFor();
+      await page.getByRole("heading", { name: "@fox → @agent-19 · 1" }).waitFor();
     } finally {
       await context.close();
     }

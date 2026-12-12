@@ -22,4 +22,5 @@ export function offeredOptions(
 
 /** What a tap on the option says it does, in words a screen reader and a tooltip give. */
 export const optionLabel = (option: TaskWaitingOption): string =>
-  option.decision === "approved" ? `Approve: ${option.text}` : option.decision === "declined" ? `Decline: ${option.text}` : `Answer: ${option.text}`;
+  (option.decision === "approved" ? `Approve: ${option.text}` : option.decision === "declined" ? `Decline: ${option.text}` : `Answer: ${option.text}`) +
+  (option.detail === undefined ? "" : ` (${option.detail})`);

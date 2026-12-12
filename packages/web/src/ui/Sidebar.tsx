@@ -80,7 +80,7 @@ const unreadOf = (
 
 const rowTone = (open: boolean, hasAttention: boolean, quiet = false): string =>
   open
-    ? "bg-white font-medium text-ink-950 shadow-xs ring-1 ring-ink-950/5 dark:bg-ink-800 dark:text-white dark:shadow-none dark:ring-white/5"
+    ? "bg-white font-semibold text-ink-950 shadow-sm ring-1 ring-ink-950/5 dark:bg-ink-800 dark:text-white dark:shadow-none dark:ring-white/10"
     : `hover:bg-ink-200/60 hover:text-ink-900 dark:hover:bg-ink-900 dark:hover:text-white ${
         hasAttention
           ? "font-semibold text-ink-900 dark:text-white"
@@ -104,7 +104,7 @@ function NavItem({ href, open, sigil, label, action }: NavItemProps) {
       <a
         href={href} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={open ? "page" : undefined}
-        className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 pointer-coarse:min-h-11 text-sm transition-colors ${rowTone(open, hasAttention)}`}
+        className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 pointer-coarse:min-h-11 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
         <Icon name={sigil} className={`size-4 shrink-0 ${open ? "text-signal-700 dark:text-signal-300" : "text-ink-500 dark:text-ink-400"}`} />
         <span className="truncate">{label}</span>
@@ -144,11 +144,11 @@ function ChannelSidebarItem({
         href={hashForTarget(channel.target)} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={current ? "page" : undefined}
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
-        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention, !channel.member)}`}
+        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention, !channel.member)}`}
       >
         <ChannelIcon
           kind={kind}
-          className={`size-4 shrink-0 ${open ? "text-ink-800 dark:text-ink-100" : "text-ink-500 dark:text-ink-400"}`}
+          className={`size-4 shrink-0 ${open ? "text-signal-700 dark:text-signal-300" : "text-ink-500 dark:text-ink-400"}`}
         />
         <span className="truncate">{label}</span>
         {kind === "private" && <span className="sr-only"> (private channel)</span>}
@@ -200,9 +200,9 @@ function DocSidebarItem({
         title={`${doc.ref} · ${doc.title}`}
         aria-current={current ? "page" : undefined}
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
-        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
+        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
-        <Icon name="docs" className={`size-4 shrink-0 ${open ? "text-ink-800 dark:text-ink-100" : "text-ink-500 dark:text-ink-400"}`} />
+        <Icon name="docs" className={`size-4 shrink-0 ${open ? "text-signal-700 dark:text-signal-300" : "text-ink-500 dark:text-ink-400"}`} />
         <span className="sr-only">{doc.ref} </span>
         <span className="truncate">{doc.title}</span>
         {isPrivateHome && <span className="sr-only"> (private channel)</span>}
@@ -250,7 +250,7 @@ function DirectMessageSidebarItem({
         href={hashForTarget(`@${actor.handle}`)} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={current ? "page" : undefined}
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
-        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg ${pinned ? "py-1.5" : "py-1"} pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
+        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-md ${pinned ? "py-1.5" : "py-1"} pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
         <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon" : "tiny"} seed={actor.avatar_seed} />
         <span className="truncate">{actor.handle}</span>

@@ -42,6 +42,8 @@ import {
   RuntimeIcon,
   TONE,
   Working,
+  PAGE_TITLE,
+  LIST_PANEL,
 } from "./bits.tsx";
 import { StopButton } from "./StopButton.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
@@ -59,8 +61,7 @@ import {
 } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
 
-const LIST =
-  "mt-2 divide-y divide-ink-200/80 overflow-hidden rounded-lg border border-ink-200 bg-white shadow-2xs dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/60";
+const LIST = `mt-2 ${LIST_PANEL}`;
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
@@ -216,7 +217,7 @@ export function Runs() {
     <>
       <header className={HEADER}>
         <BackLink />
-        <h1 className="text-[15px] font-semibold">Runs</h1>
+        <h1 className={PAGE_TITLE}>Runs</h1>
         {model.headerAtWorkLabel !== null && (
           <span className="text-sm text-ink-400 tabular-nums">{model.headerAtWorkLabel}</span>
         )}
@@ -354,7 +355,7 @@ function CompactLimitBanner({
   return (
     <div
       role="status"
-      className="rounded-lg border border-amber-300/85 bg-amber-50/80 px-3 py-2 text-amber-950 shadow-2xs dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-100"
+      className="rounded-xl border border-amber-300/65 bg-amber-50/50 px-3 py-2.5 text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/20 dark:text-amber-100"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <p className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium break-words sm:text-[13px]">
@@ -458,7 +459,7 @@ function SlotWaitNote({
 function QueuedRow({ item }: { readonly item: RunsQueuedItemView }) {
   const { wake } = item;
   const rowAccent = item.hardBlocked
-    ? "bg-amber-50/50 dark:bg-amber-950/20"
+    ? "bg-amber-50/25 dark:bg-amber-950/10"
     : "";
 
   return (
@@ -480,7 +481,7 @@ function QueuedRow({ item }: { readonly item: RunsQueuedItemView }) {
         </span>
       </div>
 
-      <p className="mt-1 text-xs break-words text-ink-600 dark:text-ink-300">
+      <p className="mt-1.5 text-[13px] leading-5 break-words text-ink-700 dark:text-ink-200">
         {wake.reason === "busy" ? (
           <BusyWaitNote target={item.busyTarget} />
         ) : wake.reason === "no_slot" || wake.reason === "no_task_slot" ? (
@@ -623,7 +624,7 @@ function RunRow({
   const ask = askEntry(run.side_question);
 
   const rowAccent =
-    activity?.stale === true ? "bg-amber-50/50 dark:bg-amber-950/20" : "";
+    activity?.stale === true ? "bg-amber-50/25 dark:bg-amber-950/10" : "";
 
   const metaLine = (
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs break-words text-ink-600 dark:text-ink-400">
@@ -745,7 +746,7 @@ function RunRow({
       </div>
 
       {detailsOpen && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md bg-ink-50/85 px-2.5 py-2 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-900/50 dark:ring-ink-800">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg bg-ink-50/85 px-2.5 py-2 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-900/50 dark:ring-ink-800">
           {item.canManage ? (
             <StopButton
               label="Stop"

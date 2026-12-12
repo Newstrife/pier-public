@@ -1,7 +1,6 @@
 /**
- * When a message counts as long, and whether it opens with a TL;DR line (T-241). One rule for both sides:
- * the server refuses an agent's long message without one, and the page folds a long message that has one
- * down to that line.
+ * The server requires a TL;DR on long agent messages (T-241). The page recognizes the same label
+ * and uses separate limits to decide when to fold a message (T-493).
  *
  * Measured on the text as written, not as rendered, so that an agent can check its own message before sending.
  */

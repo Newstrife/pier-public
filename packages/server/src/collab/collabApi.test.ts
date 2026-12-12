@@ -27,8 +27,8 @@ const ok = <T>(response: { status: number; body: T; error?: { code: string; mess
   expect(response.error).toBeUndefined();
   return response.body;
 };
-const counts = (summary: CollabResponse): Record<string, Omit<CollabEdgeDto, "from" | "to" | "ask_waited_ms">> =>
-  Object.fromEntries(summary.edges.map(({ from, to, ask_waited_ms: _waited, ...rest }) => [`${from}→${to}`, rest]));
+const counts = (summary: CollabResponse): Record<string, Pick<CollabEdgeDto, "mention" | "dm" | "task" | "ask" | "ask_open">> =>
+  Object.fromEntries(summary.edges.map(({ from, to, mention, dm, task, ask, ask_open }) => [`${from}→${to}`, { mention, dm, task, ask, ask_open }]));
 const edge = (mention: number, dm: number, task: number, ask: number, open = 0) => ({ mention, dm, task, ask, ask_open: open });
 
 describe("GET /api/collab", () => {
@@ -81,7 +81,7 @@ describe("GET /api/collab", () => {
     expect(counts(third)).toEqual({ [`${s}→${t}`]: edge(1, 0, 0, 1, 1), [`${o}→${s}`]: edge(0, 0, 1, 0) });
     expect(third.actors.map((actor) => actor.handle).toSorted()).toEqual([o, s, t].toSorted());
 
-    // The owner looking on opens the direct conversation and its thread by their ids, as `#/agent-dms` does.
+    // The owner looking on opens the direct conversation and its thread by their ids, as the map's links do.
     const items = (from: string, to: string, caller: WebSessionCaller | TestActor = page) =>
       api.collabItems(caller, `?since=${encodeURIComponent(since)}&until=${encodeURIComponent(new Date().toISOString())}&from=${from}&to=${to}`);
     const pair = [s, t].toSorted().join("+");
@@ -115,8 +115,25 @@ describe("GET /api/collab", () => {
     expect(then.items).toMatchObject([{ kind: "ask", open: true }]);
     expect(then.items[0]?.waited_ms).toBe(new Date(before.until).getTime() - new Date(then.items[0]?.at ?? 0).getTime());
 
+    const pending = before.edges.find((each) => each.from === scout.handle && each.to === keel.handle);
+    expect(pending?.oldest_open_ask).toEqual({ task: task.ref, at: then.items[0]?.at });
+    expect(pending?.replies).toBeUndefined();
+
     const now = ok(await api.collab(owner, `?since=${encodeURIComponent(since)}`));
-    expect(now.edges.find((each) => each.from === scout.handle && each.to === keel.handle)).toMatchObject({ ask: 1, ask_open: 0 });
+    const answered = now.edges.find((each) => each.from === scout.handle && each.to === keel.handle);
+    expect(answered).toMatchObject({ ask: 1, ask_open: 0, replies: { count: 1, median_ms: answered?.ask_waited_ms } });
+    expect(answered?.oldest_open_ask).toBeUndefined();
+  });
+
+  it("keeps an open ask and its Task reference inside the visibility of its Home", async () => {
+    const channel = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, scout.id]));
+    const task = ok(await api.createTask(owner, { title: "approval", assignee: scout.handle, home: `#${channel.name}` })).task;
+    ok(await api.updateTask(scout, task.ref, { status: "in_progress" }));
+    ok(await api.updateTask(scout, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "OK?" }));
+    const query = `?since=${encodeURIComponent(since)}`;
+    const find = (data: CollabResponse) => data.edges.find((e) => e.from === scout.handle && e.to === owner.handle);
+    expect(find(ok(await api.collab(page, query)))?.oldest_open_ask?.task).toBe(task.ref);
+    expect(find(ok(await api.collab(keel, query)))).toBeUndefined();
   });
 
   it("refuses a span that runs backwards or longer than 31 days", async () => {

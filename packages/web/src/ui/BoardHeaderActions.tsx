@@ -10,7 +10,7 @@ import { MoreMenu, type MenuAction } from "./kit.tsx";
  * the toggle's place: the one that is on shows there, pressed, and the other is in the menu.
  * The visible buttons stay compact; an `after:` box (measured from inside the border) stretches their touch target to the 44px line.
  */
-const PHONE_TARGET = "relative max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2.5";
+const PHONE_TARGET = "relative max-[360px]:gap-1 max-[360px]:px-1.5 max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2.5";
 
 export function BoardHeaderActions({
   focus,
@@ -51,7 +51,7 @@ export function BoardHeaderActions({
   phoneMenu.push({ label: "Collab", onSelect: () => navigateHash(COLLAB_HASH, "push") });
 
   return (
-    <div className="ml-auto flex flex-wrap items-center gap-1.5 max-sm:min-h-11 max-sm:flex-nowrap sm:order-last">
+    <div className="ml-auto flex flex-wrap items-center gap-1.5 max-[360px]:gap-1 max-sm:min-h-11 max-sm:flex-nowrap sm:order-last">
       {hasUnreadTasks && (
         <button type="button" className={`${QUIET_BUTTON} max-sm:hidden`} title="Mark all read" disabled={markingAllRead} onClick={onMarkAllRead}>
           <Icon name="check" className="my-px hidden size-3.5 lg:@max-[40rem]:block" />

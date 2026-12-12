@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type {
+  ManagedAgentDto,
   UsageSummaryDto,
   UsageTokens,
   WorkspaceUsageResponse,
@@ -8,6 +9,7 @@ import type {
 } from "@pier/shared/protocol";
 
 import {
+  agentUsageRows,
   buildActiveUsageScope,
   buildDailyUsageChart,
   EMPTY_SUMMARY,
@@ -178,6 +180,34 @@ describe("stacked daily bar chart and active scope", () => {
     by_runtime: [],
     by_computer: [],
   };
+
+  it("joins current settings by handle without dropping usage or adding empty agents to the chart", () => {
+    const agent: ManagedAgentDto = {
+      handle: "one", runtime: "codex", runner_id: "r1", runner_name: "mini", model: null, effort: null, channels: [],
+    };
+    const series = ["one", "two"].map((handle, index): WorkspaceUsageSeriesDto => ({
+      ...modelSeries(null, index === 0 ? m1.summary : m2.summary),
+      key: `agent:${handle}`, dimension: "agent", agent_handle: handle,
+    }));
+    const { rows } = buildActiveUsageScope({ ...sampleResponse, by_agent: series }, {
+      breakdown: "agent", metric: "output", selectedSeriesKey: null, selectedDate: null, swatchBySeriesKey: new Map(),
+    });
+    const entries = agentUsageRows(rows, [
+      { ...agent, handle: "idle", archived_at: "2026-12-01T00:00:00Z", model: "explicit" },
+      agent,
+      { ...agent, handle: "elsewhere", runner_id: "r2" },
+    ], [
+      { id: "r1", runtimes: { codex: { status: "ok", models: [{ id: "usual", default: true }] } } },
+    ]);
+    expect(entries.map((entry) => entry.handle)).toEqual(["one", "two", "idle", "elsewhere"]);
+    expect(entries[0]?.model).toBe("usual (default)");
+    expect(entries[0]?.usage?.sharePercent).toBeCloseTo(5_000 / 9_000 * 100);
+    expect(entries[1]?.settings).toBeUndefined();
+    expect(entries[1]?.usage).toBe(rows[1]);
+    expect(entries[2]).toMatchObject({ model: "explicit", usage: undefined });
+    expect(entries[3]?.model).toBe("Default model");
+    expect(rows).toHaveLength(2);
+  });
 
   it("assigns distinct swatches to the top 5 named series and folds overflow + unreported shares into Other", () => {
     const chart = buildDailyUsageChart(sampleResponse, {

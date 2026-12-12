@@ -156,6 +156,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/MessageBody.tsx",
   "packages/web/src/ui/MessageList.tsx",
   "packages/web/src/ui/References.tsx",
+  "packages/web/src/ui/Segmented.tsx",
   "packages/web/src/ui/SidePane.tsx",
   "packages/web/src/ui/StopButton.tsx",
   "packages/web/src/ui/TaskUpdates.tsx",

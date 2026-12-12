@@ -335,7 +335,6 @@ describe("what being an admin gives an agent besides channels", () => {
 
     const checks: [string, (caller: TestActor) => Promise<ApiResult<unknown>>][] = [
       ["stop a Run", (caller) => api.call(caller.token, "POST", `/api/runs/${run.id}/stop`)],
-      ["read a Run's transcript", (caller) => api.call(caller.token, "GET", `/api/runs/${run.id}/logs`)],
       ["ask a side question", (caller) => api.call(caller.token, "POST", `/api/runs/${run.id}/side-questions`, { body: { question: "Hi?" } })],
       ["spend a limit reset", (caller) => api.call(caller.token, "POST", `/api/runners/${workspace.runnerId}/runtime-usage/codex/limit-reset`, { body: { idempotency_key: randomUUID() } })],
       ["approve a Task", (caller) => api.decideTask(caller, ref, "approve")],
@@ -343,7 +342,6 @@ describe("what being an admin gives an agent besides channels", () => {
       ["fetch another agent's memory", (caller) => git(caller, workspace.agent.handle)],
       ["list background processes", (caller) => api.call(caller.token, "GET", "/api/background")],
       ["list agents to manage", (caller) => api.call(caller.token, "GET", "/api/agents")],
-      ["debug traces", (caller) => api.call(caller.token, "GET", "/api/debug/traces")],
     ];
     for (const [what, check] of checks) {
       const byMember = await check(member);
@@ -359,7 +357,7 @@ describe("what being an admin gives an agent besides channels", () => {
 });
 
 describe("one admin agent, from what it may do to what it may not (D-40 C)", () => {
-  it("lists machines and reads their usage, manages a channel it sees and asks for a change, but decides, reads and spends nothing else of the owner's", async () => {
+  it("lists machines, reads their usage and Runs' transcripts, manages a channel it sees and asks for a change, but decides, reads and spends nothing else of the owner's", async () => {
     const run = await database.db.transaction((tx) => startRun(tx, workspace));
     const [runner] = await database.db.select({ name: runners.name }).from(runners).where(eq(runners.id, workspace.runnerId));
 
@@ -390,10 +388,17 @@ describe("one admin agent, from what it may do to what it may not (D-40 C)", () 
     const byMember = await api.call(workspace.agent.token, "GET", `/api/runners/${workspace.runnerId}/runtime-usage/codex`);
     expect([byMember.status, byMember.error?.code]).toEqual([403, "FORBIDDEN"]);
 
-    // What it may not: decide the request, read a Run's transcript, spend a limit reset, read another agent's memory.
+    // It reads another agent's Run transcript (T-408): past the check, to a daemon that never answers. A member
+    // agent may not, its own Run's included.
+    const logs = await api.call(admin.token, "GET", `/api/runs/${run.id}/logs`);
+    expect(logs.error?.code).not.toBe("FORBIDDEN");
+    expect(logs.error?.message).toMatch(/did not answer in time/);
+    const ownLogs = await api.call(workspace.agent.token, "GET", `/api/runs/${run.id}/logs`);
+    expect([ownLogs.status, ownLogs.error?.code]).toEqual([403, "FORBIDDEN"]);
+
+    // What it may not: decide the request, spend a limit reset, read another agent's memory.
     const seen = { waiting_event_id: request.waiting_event_id };
     expect((await api.decideTask(admin, ref, "approve", seen)).status).toBe(403);
-    expect((await api.call(admin.token, "GET", `/api/runs/${run.id}/logs`)).status).toBe(403);
     const reset = await api.call(admin.token, "POST", `/api/runners/${workspace.runnerId}/runtime-usage/codex/limit-reset`, {
       body: { idempotency_key: randomUUID() },
     });

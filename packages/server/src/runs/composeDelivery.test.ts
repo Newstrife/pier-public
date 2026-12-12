@@ -1,10 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { estimateTokens } from "@pier/shared/protocol";
+import { estimateTokens, QUOTE_GUTTER } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { conversationMembers, readStates, wakes } from "../db/schema.ts";
+import { conversationMembers, messages, readStates, tasks, wakes } from "../db/schema.ts";
 import {
   createActor,
   createConversation,
@@ -63,7 +63,7 @@ const compose = (conversationId: string, options: Partial<DeliveryOptions> = {})
 /** The line that says which rule brought a delivery to the agent, and how far from a person's message it is. */
 const wokenBy = (rule: string, hops = 0): string => `Woken by: ${rule}. Hops since a person's message: ${hops} of 4.`;
 /** What the line says of changes to Tasks once what the turn says wakes nobody. */
-const TASKS_STILL = "changes to Tasks (giving one, asking with --for, answering, reopening) still wake whoever they are for until hop 16:";
+const TASKS_STILL = "changes to Tasks (giving one, asking with --for, answering, reopening) and pier wake still wake whoever they are for until hop 16:";
 
 /** The text with every timestamp replaced, since the database sets them. */
 const timeless = (text: string | undefined): string | undefined =>
@@ -1475,6 +1475,14 @@ async function askedOf() {
   return { owning, task, byOwning, ask, room: task.workroom_conversation_id };
 }
 
+/** The question the Task asks now, put that many hops from a person's message, as when an agent's turn asked it. */
+async function questionAt(room: string, wakeDepth: number) {
+  const [task] = await database.db.select({ questionId: tasks.waitingEventId }).from(tasks).where(eq(tasks.workroomConversationId, room));
+  const questionId = task?.questionId ?? "";
+  const [question] = await database.db.update(messages).set({ wakeDepth }).where(eq(messages.id, questionId)).returning({ convSeq: messages.convSeq });
+  return { id: questionId, convSeq: question?.convSeq ?? 0 };
+}
+
 describe("a Task that asks the agent for an answer", () => {
   it("wakes it once with the whole workroom, then for what is said there while it is asked", async () => {
     const { owning, task, ask, room } = await askedOf();
@@ -1505,6 +1513,83 @@ describe("a Task that asks the agent for an answer", () => {
     expect((await api.answerTask(workspace.agent, task.ref, { answer: "Sound." }, { upToSeq: 100 })).status).toBe(200);
     expect((await api.send(owning, task.ref, { content: "thanks", force: true })).status).toBe(201);
     expect(await needsOfAgent()).toEqual([]);
+  });
+
+  it("wakes it in the Task when it read the question in another session, with what was said there, for the question alone (T-467)", async () => {
+    const { task, ask, room } = await askedOf();
+    await say(task.ref, "the plan is in the brief");
+    await ask();
+    const question = await questionAt(room, 2);
+    await say(task.ref, "a remark after the question");
+    // From a session of its own elsewhere, as `pier read T-n` while it checks how the Task stands.
+    await api.read(workspace.agent, task.ref);
+    expect(await cursorOf(room)).toEqual({ read: question.convSeq + 1, delivered: 0 });
+
+    expect((await needsOfAgent()).map((need) => need.causes)).toEqual([[question]]);
+    const delivery = await compose(room, { firstOfRun: true });
+    const text = timeless(delivery?.text) ?? "";
+    // Everything this conversation's turns were not given, read elsewhere or not: this session has seen none of it.
+    expect(text).toContain("the plan is in the brief");
+    expect(text).toContain(`waits for an answer from ${mention}: Is the plan sound?`);
+    expect(text).toContain("a remark after the question");
+    expect(text).toContain(`You are asked. Answer with: pier task answer ${task.ref} "..."`);
+    // What the person said was read already: the question alone brings the delivery, at its own hop.
+    expect(delivery).toMatchObject({ causes: [question.id], wakeDepth: 2, fromHuman: false });
+    expect(text).toContain(wokenBy("a Task that waits for your answer", 2));
+    // Not when the turn in flight was given it already.
+    expect(await compose(room, { alreadyPending: question.convSeq + 1 })).toBeUndefined();
+
+    // Given to a turn that ended well, answered or not, it wakes the agent no more.
+    await acknowledged(room, delivery);
+    expect(await cursorOf(room)).toEqual({ read: question.convSeq + 1, delivered: question.convSeq + 1 });
+    expect(await needsOfAgent()).toEqual([]);
+    expect(await compose(room)).toBeUndefined();
+  });
+
+  it("finds the question it read past 200 messages it read too, and is brought by it alone (T-467)", async () => {
+    const { task, ask, room } = await askedOf();
+    await database.db.transaction(async (tx) => {
+      for (let index = 0; index < 200; index += 1) {
+        await appendMessage(tx, { conversationId: room, senderId: workspace.ownerId, kind: "chat", content: `word ${index}`, countsUnread: true, breaksFreshness: true });
+      }
+    });
+    await ask();
+    const question = await questionAt(room, 2);
+    // Read through the question elsewhere: one `pier read` shows a page, so the cursor is put there directly.
+    await database.db
+      .insert(readStates)
+      .values({ actorId: workspace.agentId, targetKind: "conv", targetId: room, lastReadSeq: question.convSeq })
+      .onConflictDoUpdate({ target: [readStates.actorId, readStates.targetKind, readStates.targetId], set: { lastReadSeq: question.convSeq } });
+    expect(await cursorOf(room)).toEqual({ read: question.convSeq, delivered: 0 });
+
+    const delivery = await compose(room);
+
+    expect(delivery).toMatchObject({ causes: [question.id], wakeDepth: 2, fromHuman: false });
+    // The Task's creation and 200 words, read and given to no turn here: shown from the question, and pointed to.
+    expect(delivery?.text).toContain(`At least 200 earlier messages in ${task.ref}, from [1] on, are not shown here: pier read '${task.ref}' --after 0`);
+    expect(delivery?.seen[0]?.messages).toEqual([{ id: question.id, conv_seq: question.convSeq }]);
+    expect(delivery?.pending).toStrictEqual({ delivered: question.convSeq });
+  });
+
+  it("shows the questions asked at once in the Task's block and in the event that asks, for later deliveries (T-473)", async () => {
+    const { byOwning, room, task } = await askedOf();
+    await byOwning({
+      status: "waiting",
+      waiting_on: "answer",
+      waiting_note: "Two questions on the plan",
+      waiting_for: workspace.agent.handle,
+      waiting_questions: [
+        { text: "Keep the old flag?", options: [{ text: "Keep it" }, { text: "Drop it", detail: "callers break" }] },
+        { text: "Which tests?", multi: true, options: [{ text: "unit" }, { text: "realPg" }] },
+      ],
+    });
+    const text = timeless((await compose(room, { firstOfRun: true }))?.text) ?? "";
+    const listed = ['1. Keep the old flag? (choose one)', '   - "Keep it"', '   - "Drop it": callers break', "2. Which tests? (choose any)"];
+    expect(text).toContain(`Questions asked with it:\n${listed.map((line) => `${QUOTE_GUTTER}${line}`).join("\n")}`);
+    expect(text).toContain(`waits for an answer from ${mention}: Two questions on the plan`);
+    // A later delivery has no block: the event that asks says them too.
+    const [asking] = await database.db.select({ content: messages.content }).from(messages).where(eq(messages.id, (await api.task(workspace.owner, task.ref)).body.task.waiting_event_id ?? ""));
+    expect(asking?.content).toContain(`Questions:\n${listed.join("\n")}`);
   });
 
   it("does not wake it later for a question no longer asked of it", async () => {
@@ -1589,7 +1674,7 @@ describe("why the agent is woken, said with every delivery", () => {
     expect(await hops(4)).toBeUndefined();
   });
 
-  it("says at the last hop, reached only by its own wake, that it may set no further one", async () => {
+  it("says past the limit for chat, reached by its own wake, that it may still set one, as it may change Tasks", async () => {
     const direct = await say(mention, "watch the build");
     await database.db.transaction((tx) =>
       acknowledgeDeliveries(tx, workspace.agentId, { [direct.conversation_id]: { delivered: 1, read: { from: 0, to: 1 } } }, { markRead: true }),
@@ -1598,10 +1683,24 @@ describe("why the agent is woken, said with every delivery", () => {
 
     const delivery = await compose(direct.conversation_id);
 
-    expect(firstLine(delivery?.text)).toBe(
-      `${wokenBy("your own pier wake", 4)} What you say now wakes no agent, and pier wake is refused; ${TASKS_STILL} yours now are hop 5.`,
-    );
+    expect(firstLine(delivery?.text)).toBe(`${wokenBy("your own pier wake", 4)} What you say now wakes no agent; ${TASKS_STILL} yours now are hop 5.`);
     expect(delivery?.wakeDepth).toBe(4);
+  });
+
+  it("says at the last hop for changes to Tasks, reached by its own wake, that it may set no further one", async () => {
+    const direct = await say(mention, "watch the build");
+    await database.db.transaction((tx) =>
+      acknowledgeDeliveries(tx, workspace.agentId, { [direct.conversation_id]: { delivered: 1, read: { from: 0, to: 1 } } }, { markRead: true }),
+    );
+    await ownWake(direct.conversation_id, 15);
+
+    const delivery = await compose(direct.conversation_id);
+
+    expect(firstLine(delivery?.text)).toBe(
+      "Woken by: your own pier wake. Hops since a person's message: 15 of 4, and of 16 for changes to Tasks. " +
+        "What you send or do now wakes no agent, and pier wake is refused.",
+    );
+    expect(delivery?.wakeDepth).toBe(15);
   });
 
   it("starts the count over with a person's message among those delivered", async () => {

@@ -31,6 +31,11 @@ export function requireOwnerOrAdminAgent(actor: RoleHolder): void {
   if (!isOwnerOrAdminAgent(actor)) throw new ForbiddenError("Only an owner, or an agent an owner made an admin, may do that.");
 }
 
+/** For what the owner reads and an agent reads as far as it may see, such as wake records and usage: no other person. */
+export function requireOwnerOrAgent(actor: RoleHolder, message = "Only the owner, or an agent, may read that."): void {
+  if (!isOwner(actor) && actor.kind !== "agent") throw new ForbiddenError(message);
+}
+
 export function requireOwnerWebSession(
   actor: Actor,
   message = "Only a signed-in human workspace owner in the web page may publish or update a public preview.",

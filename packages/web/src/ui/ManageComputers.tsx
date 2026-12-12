@@ -274,7 +274,7 @@ function ComputerRow({
       : `${runner.agents.length} ${runner.agents.length === 1 ? "agent" : "agents"}`;
 
   return (
-    <li className="overflow-hidden rounded-lg border border-ink-200 bg-white shadow-2xs dark:border-ink-800 dark:bg-ink-950/60">
+    <li className="overflow-hidden rounded-xl border border-ink-200 bg-white shadow-2xs dark:border-ink-800 dark:bg-ink-950/60">
       {/* First-screen compact computer summary */}
       <div className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div className="min-w-0 flex-1">
@@ -389,7 +389,7 @@ function ComputerRow({
 
       {/* Folded: Version, Pause, assigned agents, task-slots config, and per-runtime slot breakdown */}
       {detailsOpen && (
-        <div className="space-y-3 border-t border-ink-100 bg-ink-50/40 px-3.5 py-3 dark:border-ink-800/80 dark:bg-ink-900/30">
+        <div className="space-y-4 border-t border-ink-200/75 bg-ink-50/70 px-3.5 py-4 dark:border-ink-800/80 dark:bg-ink-900/30">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className={NOTE}>{status.detail}</span>
@@ -687,7 +687,7 @@ function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }
       : 0;
 
   return (
-    <div className="rounded-md bg-ink-50/80 px-3 py-2 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-900/50 dark:ring-ink-800">
+    <div className="rounded-lg bg-ink-100/70 px-3 py-2.5 dark:bg-ink-800/60">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {group.runtime !== null && <RuntimeIcon runtime={group.runtime} className="size-3.5" />}
@@ -925,7 +925,7 @@ function AddComputer({ initialCode, onDone }: { readonly initialCode: string; on
         </button>
       </div>
 
-      <p role="status" className="text-sm break-words">
+      <p role="status" className="border-t border-ink-200 pt-3 text-sm leading-relaxed break-words dark:border-ink-800">
         {!complete ? (
           <span className="text-ink-500">Enter the 8-letter code it shows.</span>
         ) : waiting.isPending ? (

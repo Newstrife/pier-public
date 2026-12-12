@@ -28,7 +28,7 @@ import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import { watchedPrsByRoom } from "./prWatch.ts";
 import { waitingActionDto } from "./waitingAction.ts";
-import { waitingOptionsOf } from "./waitingOptions.ts";
+import { waitingOptionsOf, waitingQuestionsOf } from "./waitingOptions.ts";
 
 /** What the server keeps in memory about Runs and its own release build, shown on a Task beside what is stored. */
 export interface TaskLiveState {
@@ -133,6 +133,7 @@ export async function findTasks(
       waiting_since: row.waitingSince?.toISOString() ?? null,
       waiting_by: row.waitingBy ?? null,
       waiting_options: waitingOptionsOf(row.waitingEventMetadata),
+      waiting_questions: waitingQuestionsOf(row.waitingEventMetadata),
       waiting_action: row.status === "waiting" ? waitingActionDto(row.waitingEventMetadata) : null,
       decisions: decisions.get(row.id) ?? [],
       assignee: row.assignee,

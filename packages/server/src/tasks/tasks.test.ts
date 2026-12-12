@@ -672,6 +672,87 @@ describe("ready answers offered with what a Task waits for", () => {
   });
 });
 
+const questions = [
+  { text: "Merge PR #312 now?", options: [{ text: "Merge now" }, { text: "After screenshots", detail: "I add them first" }] },
+  { text: "Which docs change?", multi: true, options: [{ text: "pier manual" }, { text: "D-2" }, { text: "README" }] },
+];
+const asks = (asked: unknown) => ({ status: "waiting", waiting_on: "answer", waiting_note: "Two questions before I merge", waiting_questions: asked });
+
+describe("several questions asked at once (T-473)", () => {
+  it("are kept with the event that asks them, said in it, and answered with one text", async () => {
+    const { owner, agent } = await seed();
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const asked = await change(agent, task.ref, asks(questions));
+    expect([asked.waiting_questions, asked.waiting_options]).toEqual([questions, []]);
+    expect((await api.task(owner, task.ref)).body.task.waiting_questions).toEqual(questions);
+    // Whoever reads the workroom rather than the Task reads them in the event that asks.
+    expect((await events(task)).at(-1)?.[1]).toContain(
+      'Two questions before I merge\n\nQuestions:\n1. Merge PR #312 now? (choose one)\n   - "Merge now"\n   - "After screenshots": I add them first\n2. Which docs change? (choose any)',
+    );
+
+    // Renamed while it waits, the questions stand.
+    const renamed = await change(owner, task.ref, { title: "Ship the cards" });
+    expect([renamed.waiting_event_id, renamed.waiting_questions]).toEqual([asked.waiting_event_id, questions]);
+
+    const answer = '1. Merge PR #312 now? → "Merge now"\n2. Which docs change? → "pier manual", "D-2"';
+    const answered = await api.answerTask(owner, task.ref, { answer, waiting_event_id: asked.waiting_event_id });
+    expect([answered.status, answered.body.task?.waiting_questions]).toEqual([200, []]);
+    expect((await events(task)).at(-1)).toEqual(["event", `answered: ${answer}; waiting → in progress`]);
+  });
+
+  it("are asked anew when only a detail or which allow several changes: an answer to the old card is refused", async () => {
+    const { owner, agent } = await seed();
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const asked = await change(agent, task.ref, asks(questions));
+    const [first, second] = questions;
+    const otherDetail = await change(agent, task.ref, asks([{ ...first, options: [first!.options[0], { text: "After screenshots" }] }, second]));
+    expect(otherDetail.waiting_event_id).not.toBe(asked.waiting_event_id);
+    const single = await change(agent, task.ref, asks([first, { ...second, multi: undefined }]));
+    expect(single.waiting_event_id).not.toBe(otherDetail.waiting_event_id);
+    expect(single.waiting_questions?.[1]?.multi).toBeUndefined();
+    // The same questions again, asked the same way, are still the same request.
+    expect((await change(agent, task.ref, asks(single.waiting_questions))).waiting_event_id).toBe(single.waiting_event_id);
+
+    const stale = await api.answerTask(owner, task.ref, { answer: "1. Merge PR #312 now? → \"Merge now\"", waiting_event_id: asked.waiting_event_id });
+    expect([stale.status, stale.error?.code]).toEqual([409, "TASK_CONFLICT"]);
+    // Said anew without them, it asks none.
+    expect((await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Anything else?" })).waiting_questions).toEqual([]);
+  });
+
+  it("are refused where they do not fit", async () => {
+    const { owner, agent } = await seed();
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const one = questions[0];
+    // Only with an answer, and not with options of its own.
+    expect(await refused(agent, task.ref, { waiting_questions: [one] })).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, { ...asks([one]), waiting_on: "approval" })).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, { ...asks([one]), waiting_on: "external" })).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, { ...asks([one]), waiting_options: [{ text: "Yes" }] })).toEqual([400, "INVALID_REQUEST"]);
+    // One to four questions, each with two to six different options that decide nothing.
+    expect(await refused(agent, task.ref, asks([]))).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, asks([one, one, one, one, one]))).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, asks([{ text: "Sure?", options: [{ text: "Yes" }] }]))).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, asks([{ text: "Sure?", options: [{ text: "Yes" }, { text: "Yes" }] }]))).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, asks([{ text: "Sure?", options: [{ text: "Yes", decision: "approved" }, { text: "No" }] }]))).toEqual([
+      400,
+      "INVALID_REQUEST",
+    ]);
+    expect(await refused(agent, task.ref, asks([{ text: "x".repeat(201), options: one!.options }]))).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, asks([{ text: "Sure?", multi: false, options: one!.options }]))).toEqual([400, "INVALID_REQUEST"]);
+    // A detail goes with an answer's option, not an approval's.
+    expect(
+      await refused(agent, task.ref, offering("approval", [{ text: "Merge now", decision: "approved", detail: "and deploy" }])),
+    ).toEqual([400, "INVALID_REQUEST"]);
+    expect((await api.task(owner, task.ref)).body.task.status).toBe("in_progress");
+    // Three questions are fine; so is a detail on a single question's option.
+    expect((await change(agent, task.ref, asks([one, questions[1], { ...one!, text: "And then?" }]))).waiting_questions).toHaveLength(3);
+    expect((await change(agent, task.ref, offering("answer", [{ text: "Yes", detail: "and deploy" }]))).waiting_options).toEqual([{ text: "Yes", detail: "and deploy" }]);
+  });
+});
+
 /** A Task the seeded agent has and is at work on, which everyone sees, and two other agents to ask. */
 async function asking() {
   const workspace = await seed();

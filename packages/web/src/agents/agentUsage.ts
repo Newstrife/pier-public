@@ -119,12 +119,24 @@ export function estimateNote(estimate: AgentUsageResponse["estimate"]): string {
   return `Estimated at standard API list prices, whatever the account pays: a subscription pays none of it per token. Each Run is priced with the list current when it started (now ${estimate.current_price_version}). Cache writes are priced at ${rate}, and models priced request by request at their lowest tier, as lower bounds.`;
 }
 
+/** Cache reads are part of total input even when the runtime cannot split the rest into new input and writes. */
+export function formatCacheHitRate({ input, cache_read: read }: UsageTokens): string {
+  if (input.status === "complete" && input.value === 0) return "No input";
+  if (input.status === "unknown" || read.status === "unknown" || input.value === null || read.value === null) {
+    return "Unreported";
+  }
+  if (input.status !== "complete" || read.status !== "complete") return "Partial";
+  const percent = (read.value / input.value) * 100;
+  if (percent > 0 && percent < 0.1) return "<0.1%";
+  if (percent > 99.9 && percent < 100) return ">99.9%";
+  return `${Number(percent.toFixed(1))}%`;
+}
+
 export interface InputCompositionBreakdown {
   readonly cacheReadPct: number;
   readonly cacheWritePct: number;
   readonly inputNewPct: number;
   readonly partial: boolean;
-  readonly cacheReadLabel: string;
 }
 
 /**
@@ -156,7 +168,6 @@ export function describeInputComposition(tokens: UsageTokens): InputCompositionB
     cacheWritePct,
     inputNewPct,
     partial,
-    cacheReadLabel: `${Math.round(cacheReadPct)}% cache read${partial ? " (partial)" : ""}`,
   };
 }
 

@@ -8,6 +8,7 @@
 import type { TaskStatus } from "@pier/shared/protocol";
 
 import type { DisposeDraftStoreOptions, DraftStorage, DraftStoreOptions } from "../messages/drafts.ts";
+import { readQuestionDrafts, type QuestionDraft } from "./questionCard.ts";
 import { SESSION_KEY } from "../session.ts";
 import {
   DEFAULT_BOARD_FILTERS,
@@ -25,6 +26,8 @@ export interface TaskFormDraft {
   readonly note: string;
   readonly closing?: TaskStatus | undefined;
   readonly conclusion: string;
+  /** What is chosen so far on a card of several questions (T-473), for the request it was chosen on. */
+  readonly picks?: { readonly request: string | null; readonly drafts: readonly QuestionDraft[] } | undefined;
 }
 
 export const EMPTY_TASK_FORM_DRAFT: TaskFormDraft = {
@@ -39,7 +42,8 @@ const isEmptyDraft = (draft: TaskFormDraft): boolean =>
   draft.decision === undefined &&
   draft.note === "" &&
   draft.closing === undefined &&
-  draft.conclusion === "";
+  draft.conclusion === "" &&
+  draft.picks === undefined;
 
 export const TASK_FORM_DRAFT_STORAGE_PREFIX = "pier.taskFormDrafts.";
 export const taskFormDraftStorageKey = (actorId: string): string => `${TASK_FORM_DRAFT_STORAGE_PREFIX}${actorId}`;
@@ -93,7 +97,13 @@ function parsePersistedTaskDrafts(raw: string | null): Map<string, TaskFormDraft
       const note = typeof entry.note === "string" ? entry.note : "";
       const closing = isTaskStatus(entry.closing) ? entry.closing : undefined;
       const conclusion = typeof entry.conclusion === "string" ? entry.conclusion : "";
-      const draft: TaskFormDraft = { decision, noteRequest, note, closing, conclusion };
+      const rawPicks = entry.picks as { request?: unknown; drafts?: unknown } | undefined;
+      const pickedDrafts = typeof rawPicks === "object" && rawPicks !== null ? readQuestionDrafts(rawPicks.drafts) : undefined;
+      const picks =
+        pickedDrafts !== undefined && (typeof rawPicks?.request === "string" || rawPicks?.request === null)
+          ? { request: rawPicks.request, drafts: pickedDrafts }
+          : undefined;
+      const draft: TaskFormDraft = { decision, noteRequest, note, closing, conclusion, ...(picks === undefined ? {} : { picks }) };
       if (!isEmptyDraft(draft)) loaded.set(key, draft);
     }
   } catch {
@@ -118,6 +128,9 @@ export interface TaskFormDraftStore {
   /** Opens or collapses (`choice = undefined`) the reply box for `request`, keeping any unsent note written for `request`. */
   chooseDecision(taskRef: string, choice: TaskReplyChoice | undefined, request: string | null): void;
   writeNote(taskRef: string, note: string, request: string | null): void;
+  /** Keeps what is chosen on a card of several questions for `request`; none forgets it. */
+  writePicks(taskRef: string, drafts: readonly QuestionDraft[] | undefined, request: string | null): void;
+  /** Forgets the reply box, its note and what was chosen on a card of questions: once answered, or given up. */
   clearDecision(taskRef: string): void;
   /** Opens or collapses (`status = undefined`) a closing move, keeping any unsent conclusion. */
   chooseClosing(taskRef: string, status: TaskStatus | undefined): void;
@@ -225,12 +238,18 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
       put(key, { ...current, note, noteRequest: note === "" && current.decision === undefined ? undefined : request });
     },
+    writePicks(taskRef, drafts, request) {
+      if (disposed) return;
+      const key = keyOf(taskRef);
+      const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
+      put(key, { ...current, picks: drafts === undefined ? undefined : { request, drafts } });
+    },
     clearDecision(taskRef) {
       if (disposed) return;
       const key = keyOf(taskRef);
       const current = held.get(key);
       if (current === undefined) return;
-      put(key, { ...current, decision: undefined, noteRequest: undefined, note: "" });
+      put(key, { ...current, decision: undefined, noteRequest: undefined, note: "", picks: undefined });
     },
     chooseClosing(taskRef, status) {
       if (disposed) return;

@@ -60,13 +60,22 @@ describe("reading a Run's transcript", () => {
     expect(await reading).toEqual({ run_id: runId, first: 3, entries: [ENTRY], total: 4 });
   });
 
-  it("is for the owner, whoever the machine's row names, and never an agent", async () => {
+  it("is for the owner, whoever the machine's row names, and an admin agent; no other agent, not even of its own Run", async () => {
     const { logs, asked, sent } = logsWith([workspace.runnerId]);
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" };
 
-    await expect(logs.read(agent, runId, undefined)).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(logs.read({ ...agent, role: "admin" }, runId, undefined)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(logs.read(agent, runId, undefined)).rejects.toThrow(
+      "Only the owner, or an agent the owner made an admin, can read a Run's transcript. Ask an admin agent or the owner to read it.",
+    );
+    await expect(logs.read(person(workspace.ownerId, "member"), runId, undefined)).rejects.toBeInstanceOf(ForbiddenError);
     expect(sent).toHaveLength(0);
+
+    // An admin agent reads another agent's Run (T-408).
+    const byAdmin = logs.read({ ...agent, id: "5e000000-0000-4000-8000-000000000001", handle: "keeper", role: "admin" }, runId, undefined);
+    const first = await asked();
+    logs.answered(workspace.runnerId, { type: "run:logs", request_id: first.frame.request_id, first: 0, entries: [ENTRY], total: 1 });
+    expect((await byAdmin).entries).toEqual([ENTRY]);
+    sent.length = 0;
 
     // runners.owner_actor_id is still written, but no check reads it.
     await database.db.update(runners).set({ ownerActorId: workspace.agentId }).where(eq(runners.id, workspace.runnerId));

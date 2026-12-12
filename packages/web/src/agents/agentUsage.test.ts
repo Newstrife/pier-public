@@ -16,6 +16,7 @@ import {
   estimateNote,
   exactCost,
   exactTokenValue,
+  formatCacheHitRate,
   formatTokenValue,
   formatUsd,
   groupCostShare,
@@ -95,6 +96,29 @@ describe("token and cost status wording", () => {
     expect(note).toContain("lower bound");
   });
 
+  it("divides reads by all input, including writes, even when the runtime cannot report writes separately", () => {
+    const tokens: UsageTokens = {
+      ...completeTokens(1_800, 42),
+      input_new: { value: null, status: "unknown" },
+      cache_read: { value: 1_500, status: "complete" },
+      cache_write: { value: null, status: "unknown" },
+    };
+    expect(formatCacheHitRate(tokens)).toBe("83.3%");
+    expect(formatCacheHitRate({ ...tokens, cache_read: { value: 0, status: "partial" } })).toBe("Partial");
+    expect(formatCacheHitRate({ ...tokens, input: { value: 100, status: "partial" } })).toBe("Partial");
+    expect(formatCacheHitRate({ ...tokens, cache_read: { value: null, status: "unknown" } })).toBe("Unreported");
+    expect(formatCacheHitRate({ ...tokens, input: { value: null, status: "unknown" } })).toBe("Unreported");
+    expect(formatCacheHitRate(completeTokens(0))).toBe("No input");
+    expect(formatCacheHitRate(completeTokens(100))).toBe("0%");
+    const rate = (value: number) => formatCacheHitRate({
+      ...completeTokens(10_000),
+      cache_read: { value, status: "complete" },
+    });
+    expect(rate(1)).toBe("<0.1%");
+    expect(rate(9_999)).toBe(">99.9%");
+    expect(rate(10_000)).toBe("100%");
+  });
+
   it("computes input cache composition shares only when all three input components are reported and positive", () => {
     expect(describeInputComposition(completeTokens(0, 0))).toBeNull();
     expect(
@@ -119,7 +143,6 @@ describe("token and cost status wording", () => {
       cacheWritePct: 10,
       inputNewPct: 5,
       partial: false,
-      cacheReadLabel: "85% cache read",
     });
 
     const partial = describeInputComposition({
@@ -130,7 +153,6 @@ describe("token and cost status wording", () => {
       output: { value: 40, status: "complete" },
     });
     expect(partial?.partial).toBe(true);
-    expect(partial?.cacheReadLabel).toBe("90% cache read (partial)");
   });
 
   it("computes relative spend share across priced groups without fabricating bars for unknown or zero costs", () => {

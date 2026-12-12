@@ -24,6 +24,7 @@ import {
   BackLink,
   CHIP,
   FIELD,
+  FILTER_SELECT,
   formatTime,
   HEADER,
   LINK,
@@ -32,6 +33,7 @@ import {
   QUIET_BUTTON,
   RuntimeIcon,
   TONE,
+  PAGE_TITLE,
 } from "./bits.tsx";
 import { Select } from "./kit.tsx";
 import { LazyMessageTracePaneSlot } from "./LazyPanels.tsx";
@@ -227,8 +229,8 @@ export function Debug({ filters }: DebugProps) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className={HEADER}>
             <BackLink />
-            <h1 className="text-[15px] font-semibold">Debug</h1>
-            <span className="text-sm text-ink-400">Wake, delivery and Run traces (7 days)</span>
+            <h1 className={PAGE_TITLE}>Debug</h1>
+            <span className="min-w-0 flex-1 text-xs leading-snug text-ink-500 dark:text-ink-400">Wake, delivery and Run traces (7 days)</span>
             <div className="ml-auto flex items-center gap-2">
               <button
                 type="button"
@@ -241,7 +243,7 @@ export function Debug({ filters }: DebugProps) {
             </div>
           </header>
 
-          <div className="border-b border-ink-200 px-4 py-2.5 dark:border-ink-800">
+          <div className="border-b border-ink-200 px-3 py-2.5 sm:px-4 dark:border-ink-800">
             <div className="flex flex-wrap items-center gap-2">
               <Select
                 label="Filter traces by agent"
@@ -251,7 +253,7 @@ export function Debug({ filters }: DebugProps) {
                   ...agents.map((handle) => ({ value: handle, label: `@${handle}` })),
                 ]}
                 onChange={(agent) => setFilters({ ...filters, agent: agent ?? undefined })}
-                className={`${FIELD} max-w-full min-w-36`}
+                className={`${FILTER_SELECT} max-sm:flex-1 sm:min-w-36`}
               />
 
               <Select
@@ -262,10 +264,10 @@ export function Debug({ filters }: DebugProps) {
                   ...conversations.map((choice) => ({ value: choice.id, label: choice.label })),
                 ]}
                 onChange={(conversationId) => setFilters({ ...filters, conversationId: conversationId ?? undefined })}
-                className={`${FIELD} max-w-full min-w-44`}
+                className={`${FILTER_SELECT} max-sm:flex-1 sm:min-w-44`}
               />
 
-              <form onSubmit={onSubmitRun} className="flex min-w-0 basis-56 flex-1 items-center gap-1.5">
+              <form onSubmit={onSubmitRun} className="flex min-w-0 flex-1 basis-full items-center sm:basis-56 gap-1.5">
                 <input
                   list={runDatalistId}
                   value={runInput}
@@ -593,7 +595,7 @@ function TraceStreamRow({
   const target = trace.conversation_target ?? undefined;
 
   return (
-    <li className="px-4 py-3">
+    <li className="px-3 py-3 sm:px-4">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <span className={`${CHIP} ${TONE[described.tone]}`}>{described.chip}</span>
 
@@ -652,16 +654,16 @@ function TraceStreamRow({
         <time
           dateTime={trace.at}
           title={formatFullDateTime(trace.at, displayTimeZone)}
-          className="ml-auto font-mono text-xs text-ink-400 tabular-nums"
+          className="ml-auto text-xs text-ink-500 tabular-nums dark:text-ink-400"
         >
           {formatTraceTime(trace.at, undefined, displayTimeZone)}
         </time>
       </div>
 
-      <p className="mt-1 text-xs leading-relaxed break-words text-ink-600 dark:text-ink-300">{described.summary}</p>
+      <p className="mt-1.5 text-sm leading-relaxed break-words text-ink-800 dark:text-ink-200">{described.summary}</p>
 
       {(described.facts.length > 0 || trace.source_message_ids.length > 0) && (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-500">
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-ink-600 dark:text-ink-300">
           {described.facts.map((fact) => (
             <span key={fact} className="max-w-full rounded bg-ink-100 px-1.5 py-0.5 font-mono break-words dark:bg-ink-800">
               {fact}

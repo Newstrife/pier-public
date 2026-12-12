@@ -113,10 +113,10 @@ export function useManagedChannels() {
   return useQuery({ queryKey: ["channels", "manage"], queryFn: () => api.channels({ archived: "include" }) });
 }
 // An owner's settings: changed only from that page, which marks them stale itself.
-export function useRunners(enabled = true) {
+export function useRunners({ enabled = true, poll = true } = {}) {
   const { api } = useSession();
   // Whether a computer is online changes without word from the server.
-  return useQuery({ queryKey: ["manage", "runners"], queryFn: () => api.runners(), enabled, refetchInterval: enabled ? 10_000 : false });
+  return useQuery({ queryKey: ["manage", "runners"], queryFn: () => api.runners(), enabled, refetchInterval: enabled && poll ? 10_000 : false });
 }
 export function useManagedAgents() {
   const { api } = useSession();
@@ -474,18 +474,6 @@ export function useLookOnRefresh(active: boolean): void {
     const timer = setInterval(refresh, LOOK_ON_REFRESH_MS);
     return () => clearInterval(timer);
   }, [active, visible, api, queries]);
-}
-
-/** The direct conversations of two others the owner may read (T-235), asked again while the list is in view. */
-export function useAgentDms() {
-  const { api } = useSession();
-  return useQuery({
-    queryKey: ["agent-dms"],
-    queryFn: () => api.agentDms(),
-    refetchInterval: LOOK_ON_REFRESH_MS,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-  });
 }
 
 /** Current epoch milliseconds, refreshed periodically only while `active` and the page is in view. */

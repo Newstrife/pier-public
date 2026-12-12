@@ -19,6 +19,7 @@ import {
   QUOTE_GUTTER,
   taskRef,
   threadOf,
+  waitingQuestionLines,
   type DeliveredMessages,
   type TaskDecisionDto,
   type TaskDto,
@@ -90,6 +91,9 @@ export async function composeTaskBlock(
   if (lastDecision !== undefined) lines.push(...lastDecisionLines(lastDecision));
   if (task.waiting_on !== null) {
     lines.push(`Waits for ${waitsFor(task)}${task.waiting_note === null ? "" : `:\n${quoted(task.waiting_note)}`}`);
+    // Questions asked at once (T-473): written by whoever asked, so quoted like the note.
+    const questions = task.waiting_questions ?? [];
+    if (questions.length > 0) lines.push("Questions asked with it:", quoted(waitingQuestionLines(questions).join("\n")));
     // The agent asked is here to answer, not to take the Task over.
     if (task.waiting_on === "answer" && task.waiting_for_kind === "agent" && task.waiting_for !== null && task.assignee !== task.waiting_for) {
       if ((await handleOfAgent(db, agent.id)) === task.waiting_for) {

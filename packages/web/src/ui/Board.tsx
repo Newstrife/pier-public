@@ -29,7 +29,7 @@ import {
 } from "../tasks/board.ts";
 import { BOOKMARK_SIDE, columnHolding, foldedTaskCount, isBookmarkColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
-import { BackLink, HEADER, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { BackLink, HEADER, PRIMARY_BUTTON, QUIET_BUTTON, FILTER_SELECT } from "./bits.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import type { MessageTraceTarget } from "./MessageTracePane.tsx";
@@ -294,7 +294,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   }, []);
 
   const openCardReply = useCallback(
-    (ref: string, choice: TaskReplyChoice, request: string | null) => {
+    (ref: string, choice: TaskReplyChoice | undefined, request: string | null) => {
       taskDrafts.chooseDecision(ref, choice, request);
       setDebugTarget(undefined);
       navigateHash(hashForBoard(ref), "push");
@@ -438,14 +438,14 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
                 value={assignee}
                 options={assigneeOptions}
                 onChange={(next) => boardView.update({ assignee: next })}
-                className="max-w-full border-ink-200 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 shadow-xs hover:bg-ink-50 hover:text-ink-900 dark:border-ink-700 dark:bg-ink-800/60 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-white"
+                className={FILTER_SELECT}
               />
               <Select
                 label="Filter Tasks by Home channel"
                 value={home}
                 options={homeOptions}
                 onChange={(next) => boardView.update({ home: next })}
-                className="max-w-full border-ink-200 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 shadow-xs hover:bg-ink-50 hover:text-ink-900 dark:border-ink-700 dark:bg-ink-800/60 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-white"
+                className={FILTER_SELECT}
               />
               {effectiveFocus === "all" && !wide && backlog !== undefined && backlog.length > 0 && (
                 <button

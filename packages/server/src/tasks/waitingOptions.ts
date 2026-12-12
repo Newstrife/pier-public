@@ -1,40 +1,63 @@
 /**
- * Ready answers offered with what a Task waits for (T-107). They belong to one question, so they are kept on
- * the workroom event that asked it, under `waiting_options` in its metadata, and not on the Task: asked again
- * with other options, it is another question, and an answer or a decision names the one it answers.
+ * Ready answers offered with what a Task waits for (T-107), and several questions asked at once (T-473). They
+ * belong to one request, so they are kept on the workroom event that asked it, under `waiting_options` or
+ * `waiting_questions` in its metadata, and not on the Task: asked again with other options or questions, it is
+ * another request, and an answer or a decision names the one it answers.
  */
 
 import { eq } from "drizzle-orm";
 
-import { TASK_DECISIONS, type TaskDecision, type TaskWaitingOn, type TaskWaitingOption } from "@pier/shared/protocol";
+import { TASK_DECISIONS, type TaskDecision, type TaskWaitingOn, type TaskWaitingOption, type TaskWaitingQuestion } from "@pier/shared/protocol";
 
 import type { DbTx } from "../db/client.ts";
 import { messages } from "../db/schema.ts";
 import { InvalidRequestError } from "../errors.ts";
 
 export const WAITING_OPTIONS_KEY = "waiting_options";
+/** Several questions asked at once (T-473) are kept the same way, under this key, and never with options of their own. */
+export const WAITING_QUESTIONS_KEY = "waiting_questions";
 
 const isDecision = (value: unknown): value is TaskDecision => (TASK_DECISIONS as readonly unknown[]).includes(value);
 
-/** The options an asking event's metadata holds: none when it holds none, or nothing that reads as such. */
-export function waitingOptionsOf(metadata: Readonly<Record<string, unknown>> | null | undefined): TaskWaitingOption[] {
-  const held = metadata?.[WAITING_OPTIONS_KEY];
+/** Options read from what metadata holds: what does not read as an option is left out. */
+function optionsIn(held: unknown): TaskWaitingOption[] {
   if (!Array.isArray(held)) return [];
   const options: TaskWaitingOption[] = [];
   for (const each of held as unknown[]) {
     if (typeof each !== "object" || each === null) continue;
-    const { text, decision } = each as { text?: unknown; decision?: unknown };
+    const { text, decision, detail } = each as { text?: unknown; decision?: unknown; detail?: unknown };
     if (typeof text !== "string" || text === "") continue;
-    options.push(isDecision(decision) ? { text, decision } : { text });
+    options.push({ text, ...(isDecision(decision) ? { decision } : {}), ...(typeof detail === "string" && detail !== "" ? { detail } : {}) });
   }
   return options;
 }
 
-/** The options offered with what the Task waits for now, read from the event that asked it. */
-export async function currentWaitingOptions(tx: DbTx, waitingEventId: string | null): Promise<TaskWaitingOption[]> {
-  if (waitingEventId === null) return [];
+/** The options an asking event's metadata holds: none when it holds none, or nothing that reads as such. */
+export const waitingOptionsOf = (metadata: Readonly<Record<string, unknown>> | null | undefined): TaskWaitingOption[] =>
+  optionsIn(metadata?.[WAITING_OPTIONS_KEY]);
+
+/** The questions an asking event's metadata holds: none when it holds none, or nothing that reads as such. */
+export function waitingQuestionsOf(metadata: Readonly<Record<string, unknown>> | null | undefined): TaskWaitingQuestion[] {
+  const held = metadata?.[WAITING_QUESTIONS_KEY];
+  if (!Array.isArray(held)) return [];
+  const questions: TaskWaitingQuestion[] = [];
+  for (const each of held as unknown[]) {
+    if (typeof each !== "object" || each === null) continue;
+    const { text, multi, options } = each as { text?: unknown; multi?: unknown; options?: unknown };
+    if (typeof text !== "string" || text === "") continue;
+    questions.push({ text, ...(multi === true ? { multi } : {}), options: optionsIn(options) });
+  }
+  return questions;
+}
+
+/** The options and questions offered with what the Task waits for now, read from the event that asked it. */
+export async function currentWaitingOffer(
+  tx: DbTx,
+  waitingEventId: string | null,
+): Promise<{ readonly options: TaskWaitingOption[]; readonly questions: TaskWaitingQuestion[] }> {
+  if (waitingEventId === null) return { options: [], questions: [] };
   const [event] = await tx.select({ metadata: messages.metadata }).from(messages).where(eq(messages.id, waitingEventId));
-  return waitingOptionsOf(event?.metadata);
+  return { options: waitingOptionsOf(event?.metadata), questions: waitingQuestionsOf(event?.metadata) };
 }
 
 /**
@@ -50,6 +73,9 @@ export function checkWaitingOptions(waitingOn: TaskWaitingOn | null, options: re
     return;
   }
   if (waitingOn === "approval") {
+    if (options.some((option) => option.detail !== undefined)) {
+      throw new InvalidRequestError("An option's detail goes with an answer. An approval's options say it all in their text.");
+    }
     for (const decision of TASK_DECISIONS) {
       if (options.filter((option) => option.decision === decision).length > 1) {
         throw new InvalidRequestError(`An approval offers one option that is ${decision} at most.`);
@@ -63,5 +89,30 @@ export function checkWaitingOptions(waitingOn: TaskWaitingOn | null, options: re
   throw new InvalidRequestError("Options are offered with an answer or an approval, not while waiting for something outside Pier.");
 }
 
+/**
+ * Refuses questions that do not fit what the Task waits for: they are asked with an answer, instead of options of
+ * its own, and none of theirs decides anything.
+ */
+export function checkWaitingQuestions(waitingOn: TaskWaitingOn | null, questions: readonly TaskWaitingQuestion[], options: readonly TaskWaitingOption[]): void {
+  if (questions.length === 0) return;
+  if (waitingOn !== "answer") {
+    throw new InvalidRequestError("Questions are asked with an answer (waiting_on answer). An approval is approved or declined.");
+  }
+  if (options.length > 0) {
+    throw new InvalidRequestError("Ask several questions with waiting_questions, each with its options, or one with waiting_options: not both.");
+  }
+  for (const question of questions) checkWaitingOptions("answer", question.options);
+}
+
+/** Two offers are the same question only when everything shown with them is the same: text, decision and detail. */
 export const sameWaitingOptions = (a: readonly TaskWaitingOption[], b: readonly TaskWaitingOption[]): boolean =>
-  a.length === b.length && a.every((option, index) => option.text === b[index]?.text && option.decision === b[index]?.decision);
+  a.length === b.length &&
+  a.every((option, index) => option.text === b[index]?.text && option.decision === b[index]?.decision && option.detail === b[index]?.detail);
+
+/** Different questions, or other options, details, or which allow several, are a new question. */
+export const sameWaitingQuestions = (a: readonly TaskWaitingQuestion[], b: readonly TaskWaitingQuestion[]): boolean =>
+  a.length === b.length &&
+  a.every((question, index) => {
+    const other = b[index];
+    return other !== undefined && question.text === other.text && question.multi === other.multi && sameWaitingOptions(question.options, other.options);
+  });

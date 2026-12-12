@@ -37,6 +37,7 @@ import {
   LINK,
   TONE,
   Working,
+  PAGE_NOTICE,
 } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
@@ -375,7 +376,7 @@ export function Thread({
         {repliesHeading.kind === "divider" ? (
           <div
             data-thread-replies-divider
-            className="flex items-center gap-3 px-4 pt-3 pb-1 text-xs font-semibold text-ink-500 select-none dark:text-ink-400"
+            className="flex items-center gap-3 px-4 pt-4 pb-2 text-xs font-semibold text-ink-700 select-none dark:text-ink-300"
           >
             <span className="tabular-nums">{repliesHeading.text}</span>
             <span aria-hidden="true" className="h-px flex-1 bg-ink-200/80 dark:bg-ink-800" />
@@ -383,7 +384,7 @@ export function Thread({
         ) : (
           <p
             data-thread-empty-note
-            className="px-4 pt-4 pb-2 text-center text-xs text-ink-400 dark:text-ink-500"
+            className="px-4 py-5 text-center text-[13px] text-ink-600 dark:text-ink-400"
           >
             {repliesHeading.text}
           </p>
@@ -456,13 +457,13 @@ export function Thread({
       onClose={onClose}
     >
       {missing ? (
-        <p className="m-auto p-4 text-sm break-words text-ink-500">{channel} has no message {seq}.</p>
+        <p className={PAGE_NOTICE}>{channel} has no message {seq}.</p>
       ) : failure !== null ? (
         <p role="alert" className="m-auto p-4 text-sm break-words text-red-700 dark:text-red-400">
           {messageOf(failure)}
         </p>
       ) : timeline.data === undefined || head === undefined ? (
-        <p className="m-auto text-sm text-ink-500">Loading…</p>
+        <p className={PAGE_NOTICE}>Loading…</p>
       ) : (
         <>
           <MessageList
@@ -563,8 +564,8 @@ function RootMessage({
   return (
     <div
       data-thread-root-card={message.conv_seq}
-      className={`group flex gap-2.5 border-b border-ink-200/90 px-3 py-4 sm:gap-3 sm:px-4 dark:border-ink-800 ${
-        debugOpen ? "bg-signal-50/85 dark:bg-signal-950/35" : "bg-white/75 dark:bg-ink-950/45"
+      className={`group flex gap-2.5 border-b border-ink-200/80 px-3 py-4 sm:gap-3 sm:px-4 dark:border-ink-800 ${
+        debugOpen ? "bg-signal-50/85 dark:bg-signal-950/35" : "bg-white dark:bg-ink-950/60"
       }`}
     >
       <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} />
@@ -578,17 +579,17 @@ function RootMessage({
               type="button"
               onClick={onLocateRoot}
               title={`Show #${message.conv_seq} in ${channel}`}
-              className="font-mono text-xs text-ink-400 tabular-nums transition-colors hover:text-ink-700 hover:underline dark:text-ink-500 dark:hover:text-ink-300"
+              className="text-xs text-ink-500 tabular-nums transition-colors hover:text-ink-800 hover:underline dark:text-ink-400 dark:hover:text-ink-100"
             >
               #{message.conv_seq} in {channel}
             </button>
           ) : (
-            <span className="font-mono text-xs break-words text-ink-400 tabular-nums">
+            <span className="text-xs break-words text-ink-500 tabular-nums dark:text-ink-400">
               #{message.conv_seq} in {channel}
             </span>
           )}
         </p>
-        <div className="message-prose mt-0.5">
+        <div className="message-prose mt-1">
           <Markdown text={message.content} mentions={markdownMentions} codeFold={ROOT_CODE_FOLD} />
         </div>
         {originTasks !== undefined && originTasks.length > 0 && (

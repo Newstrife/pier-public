@@ -16,7 +16,17 @@ export interface SnapWorld {
   /** The message of `channel` that has a thread under it. */
   readonly threadSeq: number;
   readonly secondAgent: string;
-  readonly tasks: { readonly todo: string; readonly inProgress: string; readonly answer: string; readonly approval: string; readonly done: string };
+  readonly tasks: {
+    readonly todo: string;
+    readonly inProgress: string;
+    readonly answer: string;
+    readonly approval: string;
+    readonly done: string;
+    /** Waits for the owner to answer several questions at once (T-473). */
+    readonly questions: string;
+    /** Several questions the owner answered (T-473). */
+    readonly answeredQuestions: string;
+  };
   readonly doc: string;
 }
 
@@ -155,6 +165,40 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     },
     keel.token,
   );
+  // Several questions at once (T-473): one card waiting, one answered.
+  const cardQuestions = [
+    { text: "Merge PR #312 now?", options: [{ text: "Merge now" }, { text: "After I add screenshots", detail: "About 20 minutes more" }] },
+    { text: "Which docs should change with it?", multi: true, options: [{ text: "pier manual" }, { text: "D-2" }, { text: "README" }] },
+    { text: "Deploy to prod after merging?", options: [{ text: "Deploy now", detail: "v50 deploys right after the merge" }, { text: "Not yet" }] },
+  ];
+  const askCard = async (ref: string) => {
+    await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, keel.token);
+    return (
+      await api<{ task: { waiting_event_id: string } }>(
+        "PATCH",
+        `/api/tasks/${ref}`,
+        {
+          status: "waiting",
+          waiting_on: "answer",
+          waiting_for: owner.handle,
+          waiting_note: "Three questions before I merge PR #312: tap your answers.",
+          waiting_questions: cardQuestions,
+        },
+        keel.token,
+      )
+    ).task.waiting_event_id;
+  };
+  const answeredQuestions = await task("Ship question cards", keel.handle);
+  await api("POST", `/api/tasks/${answeredQuestions}/answer`, {
+    answer: [
+      '1. Merge PR #312 now? → "Merge now"',
+      '2. Which docs should change with it? → "pier manual", "D-2"; other: "the API doc"',
+      '3. Deploy to prod after merging? → "Not yet"',
+    ].join("\n"),
+    waiting_event_id: await askCard(answeredQuestions),
+  });
+  const questions = await task("Ask several questions in one card", keel.handle);
+  await askCard(questions);
   const done = await task("Fix the double tick on read receipts", keel.handle);
   await api("PATCH", `/api/tasks/${done}`, { status: "in_progress" }, keel.token);
   await api("PATCH", `/api/tasks/${done}`, { status: "done", result: "Receipts show one tick until read; merged in PR #79." }, keel.token);
@@ -219,5 +263,5 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     });
   });
 
-  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done }, doc };
+  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions }, doc };
 }

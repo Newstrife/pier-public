@@ -1,0 +1,134 @@
+import { expect } from "vitest";
+
+import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import { describeWeb, webTest as it } from "./web/harness.ts";
+
+describeWeb("a card of several questions (T-473)", () => {
+  it("is answered on a phone with taps and own words, points out what is left, and comes back as one numbered answer", { timeout: 60_000 }, async ({ web }) => {
+    const { api, browser, server, signIn, workspace } = web;
+    const { owner, agent } = workspace;
+    const made = await api<TaskResponse>("POST", "/api/tasks", { title: "Ship question cards", assignee: agent.handle });
+    const ref = made.task.ref;
+    await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+    await api(
+      "PATCH",
+      `/api/tasks/${ref}`,
+      {
+        status: "waiting",
+        waiting_on: "answer",
+        waiting_for: owner.handle,
+        waiting_note: "Three questions before I merge PR #312",
+        waiting_questions: [
+          { text: "Merge PR #312 now?", options: [{ text: "Merge now" }, { text: "After screenshots", detail: "About 20 minutes more" }] },
+          { text: "Which docs change?", multi: true, options: [{ text: "pier manual" }, { text: "D-2" }, { text: "README" }] },
+          { text: "Deploy after merging?", options: [{ text: "Deploy now" }, { text: "Not yet" }] },
+        ],
+      },
+      agent.token,
+    );
+
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
+      const card = page.locator(`[data-question-card="${ref}"]`).first();
+      await card.waitFor();
+      const question = (index: number) => card.locator(`[data-question-index="${index}"]`);
+
+      await question(0).getByRole("radio", { name: /After screenshots/ }).tap();
+      await question(1).getByRole("checkbox", { name: "README" }).tap();
+      await question(1).getByRole("checkbox", { name: "pier manual" }).tap();
+      await question(1).getByRole("checkbox", { name: "Other…" }).tap();
+      await question(1).getByRole("textbox").fill('the "API" doc');
+      expect(await card.innerText()).toContain("2 of 3 answered");
+
+      // Sending with the third left out sends nothing, and says which.
+      await card.getByRole("button", { name: "Send answers" }).tap();
+      await question(2).getByText("Choose an option, or write your own.").waitFor();
+      expect(await question(0).getAttribute("aria-invalid")).toBeNull();
+      expect((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("waiting");
+
+      // What was chosen is kept across a reload.
+      await page.reload({ waitUntil: "networkidle" });
+      await card.waitFor();
+      expect(await question(1).getByRole("checkbox", { name: "README" }).getAttribute("aria-checked")).toBe("true");
+      await question(2).getByRole("radio", { name: "Not yet" }).tap();
+      await card.getByRole("button", { name: "Send answers" }).tap();
+
+      const answer = [
+        '1. Merge PR #312 now? → "After screenshots"',
+        '2. Which docs change? → "pier manual", "README"; other: "the \\"API\\" doc"',
+        '3. Deploy after merging? → "Not yet"',
+      ].join("\n");
+      await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("in_progress");
+      // The answer shows in the workroom, a line per question.
+      const answered = page.locator("li", { hasText: "answered: 1. Merge PR #312 now?" }).last();
+      await answered.waitFor();
+      expect(await answered.innerText()).toContain(answer.split("\n")[1]);
+      expect(await page.locator(`[data-question-card="${ref}"]`).count()).toBe(0);
+      expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("answers one question with one tap, and opens the card from the Board", { timeout: 60_000 }, async ({ web }) => {
+    const { api, browser, server, signIn, workspace } = web;
+    const { owner, agent } = workspace;
+    const ask = async (questions: unknown) => {
+      const ref = (await api<TaskResponse>("POST", "/api/tasks", { title: "Pick one", assignee: agent.handle })).task.ref;
+      await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+      await api(
+        "PATCH",
+        `/api/tasks/${ref}`,
+        { status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Pick one", waiting_questions: questions },
+        agent.token,
+      );
+      return ref;
+    };
+    const one = await ask([{ text: "Which port?", options: [{ text: "8080" }, { text: "3000" }] }]);
+    const two = await ask([
+      { text: "Which port?", options: [{ text: "8080" }, { text: "3000" }] },
+      { text: "Which host?", options: [{ text: "mini" }, { text: "pro16" }] },
+    ]);
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${one}`, { waitUntil: "networkidle" });
+      const card = page.locator(`[data-question-card="${one}"]`).first();
+      expect(await card.getByRole("button", { name: /^Send/ }).count()).toBe(0);
+      await card.getByRole("radio", { name: "3000" }).click();
+      await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${one}`)).task.status).toBe("in_progress");
+
+      // A ready answer to one question shows its detail before it is tapped, on the Task and on the Board.
+      const deploy = (await api<TaskResponse>("POST", "/api/tasks", { title: "Deploy it", assignee: agent.handle })).task.ref;
+      await api("PATCH", `/api/tasks/${deploy}`, { status: "in_progress" }, agent.token);
+      await api(
+        "PATCH",
+        `/api/tasks/${deploy}`,
+        {
+          status: "waiting",
+          waiting_on: "answer",
+          waiting_for: owner.handle,
+          waiting_note: "Deploy now?",
+          waiting_options: [{ text: "Deploy now", detail: "Also restarts production" }, { text: "Not yet" }],
+        },
+        agent.token,
+      );
+      await page.goto(`${server.url}/#/t/${deploy}`, { waitUntil: "networkidle" });
+      const detailed = page.getByRole("button", { name: "Answer: Deploy now (Also restarts production)" }).first();
+      expect(await detailed.innerText()).toContain("Also restarts production");
+
+      // Where there is no room for the card, a button opens the Task to its card, not to an empty answer box.
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Answer 2 questions…" }).click();
+      await page.locator(`[data-question-card="${two}"]`).first().waitFor();
+      expect(await page.getByRole("textbox", { name: "Answer" }).count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  });
+});

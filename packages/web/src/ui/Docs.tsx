@@ -46,6 +46,12 @@ import {
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
+  PAGE_TITLE,
+  SEGMENT_GROUP,
+  segmentClass,
+  FILTER_SELECT,
+  LIST_PANEL,
+  EMPTY_LIST,
 } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import {
@@ -457,7 +463,7 @@ export function Docs({
     <>
       <header className={HEADER}>
         <BackLink />
-        <h1 className="text-[15px] font-semibold">Docs</h1>
+        <h1 className={PAGE_TITLE}>Docs</h1>
         {summary !== "" && <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
         <div className="ml-auto flex items-center gap-1.5">
           {hasUnreadDocs && (
@@ -503,7 +509,7 @@ export function Docs({
             <form
               onSubmit={onCreate}
               aria-label="Create a new Doc"
-              className="rounded-lg border border-ink-200/90 bg-white p-3 shadow-xs dark:border-ink-800 dark:bg-ink-950/60"
+              className="rounded-xl border border-ink-200 bg-white p-4 shadow-2xs dark:border-ink-800 dark:bg-ink-950/60"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -621,7 +627,7 @@ export function Docs({
                         value={effectiveHomeFilter}
                         options={arranged.homeOptions}
                         onChange={(home) => setFilter((current) => ({ ...current, home }))}
-                        className={`${FIELD} max-w-full min-w-36 max-sm:min-w-0 max-sm:px-2 max-sm:text-sm`}
+                        className={`${FILTER_SELECT} sm:min-w-36`}
                       />
                     )}
                     {hasFolders && (
@@ -636,7 +642,7 @@ export function Docs({
                             "push",
                           )
                         }
-                        className={`${FIELD} max-w-full min-w-36 max-sm:min-w-0 max-sm:px-2 max-sm:text-sm ${foldersHidden ? "" : "min-[72rem]:hidden"}`}
+                        className={`${FILTER_SELECT} sm:min-w-36 ${foldersHidden ? "" : "min-[72rem]:hidden"}`}
                       />
                     )}
                     {hasFolders && foldersHidden && (
@@ -651,7 +657,7 @@ export function Docs({
                       value={filter.sort}
                       options={SORT_OPTIONS}
                       onChange={(sort) => setFilter((current) => ({ ...current, sort }))}
-                      className={`${FIELD} max-w-full min-w-40 max-sm:min-w-0 max-sm:px-2 max-sm:text-sm`}
+                      className={`${FILTER_SELECT} sm:min-w-40`}
                     />
                   </div>
                 </div>
@@ -660,7 +666,7 @@ export function Docs({
                   <div
                     role="group"
                     aria-label="Filter Docs by status"
-                    className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md bg-ink-200/65 p-0.5 ring-1 ring-ink-300/50 ring-inset dark:bg-ink-800/80 dark:ring-ink-700/60"
+                    className={SEGMENT_GROUP}
                   >
                     {statusTabs.map((tab) => {
                       const active = filter.status === tab.value;
@@ -670,17 +676,11 @@ export function Docs({
                           type="button"
                           aria-pressed={active}
                           onClick={() => setStatus(tab.value)}
-                          className={`inline-flex h-5 items-center justify-center gap-1 rounded-sm px-2 sm:px-2.5 text-xs font-medium transition-colors ${
-                            active
-                              ? "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200/80 dark:bg-ink-700 dark:text-white dark:ring-ink-600/80"
-                              : "text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-                          }`}
+                          className={segmentClass(active)}
                         >
                           <span>{tab.label}</span>
                           <span
-                            className={`font-mono text-[11px] tabular-nums ${
-                              active ? "text-ink-500 dark:text-ink-300" : "text-ink-400 dark:text-ink-500"
-                            }`}
+                            className="text-[11px] tabular-nums text-ink-500 dark:text-ink-400"
                           >
                             {tab.count}
                           </span>
@@ -703,7 +703,7 @@ export function Docs({
                   {waitingForDocInbox && docInbox.error !== null ? messageOf(docInbox.error) : "Loading…"}
                 </p>
               ) : arranged.totalVisible === 0 ? (
-                <div className="rounded-lg border border-dashed border-ink-200 px-4 py-10 text-center dark:border-ink-800">
+                <div className={EMPTY_LIST}>
                   <p className="text-sm text-ink-500 dark:text-ink-400">{emptyNotice.message}</p>
                   <div className="mt-3 flex justify-center">
                     <button
@@ -733,7 +733,7 @@ export function Docs({
                         <PinIcon pinned className="size-3 text-signal-600 dark:text-signal-400" />
                         <span>Pinned</span>
                       </h2>
-                      <ul className="divide-y divide-ink-200/70 overflow-hidden rounded-lg border border-ink-200/90 bg-white shadow-xs dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/55">
+                      <ul className={LIST_PANEL}>
                         {arranged.pinnedRows.map((row) => (
                           <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}
@@ -754,7 +754,7 @@ export function Docs({
                                 : "Archived"}
                         </h2>
                       )}
-                      <ul className="divide-y divide-ink-200/70 overflow-hidden rounded-lg border border-ink-200/90 bg-white shadow-xs dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/55">
+                      <ul className={LIST_PANEL}>
                         {arranged.mainRows.map((row) => (
                           <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}

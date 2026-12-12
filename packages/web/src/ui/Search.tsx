@@ -7,7 +7,7 @@ import { pageFocusHold } from "../keyboard.ts";
 import { withMessage } from "../routeHash.ts";
 import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort } from "../routes.ts";
 import { searchExcerpt, searchHighlights, searchWords } from "../search.ts";
-import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE } from "./bits.tsx";
+import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST } from "./bits.tsx";
 import { LIST, NOTE } from "./ManageShared.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 
@@ -20,7 +20,7 @@ const SORTS: readonly { readonly value: SearchSort; readonly label: string }[] =
 ];
 
 const ROW_LINK =
-  "block min-w-0 px-3 py-2.5 hover:bg-ink-50 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
+  "block min-w-0 px-3 py-3 transition-colors hover:bg-ink-50 sm:px-4 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
 const SECTION_TITLE = "flex items-baseline gap-2 text-sm font-semibold text-ink-800 dark:text-ink-100";
 
 /** `text` with the words searched for marked. */
@@ -29,7 +29,7 @@ function Highlighted({ text, words }: { readonly text: string; readonly words: r
     <>
       {searchHighlights(text, words).map((piece, at) =>
         piece.hit ? (
-          <mark key={at} className="rounded-xs bg-amber-200/70 px-px text-inherit dark:bg-amber-500/30">
+          <mark key={at} className="rounded bg-amber-200/75 px-px font-medium text-amber-950 dark:bg-amber-400/25 dark:text-amber-100">
             {piece.text}
           </mark>
         ) : (
@@ -58,13 +58,13 @@ function DocRow({ found, words }: { readonly found: SearchDocResult; readonly wo
             <Highlighted text={doc.title} words={words} />
           </span>
           {doc.folder !== undefined && doc.folder !== null && (
-            <span className="ml-auto shrink-0 truncate font-mono text-[11px] text-ink-400 dark:text-ink-500">{doc.folder}</span>
+            <span className="ml-auto max-w-[35%] truncate font-mono text-xs text-ink-500 dark:text-ink-400">{doc.folder}</span>
           )}
         </span>
         {lines.length > 0 && (
-          <span className="mt-1 block space-y-0.5">
+          <span className="mt-1.5 block space-y-0.5">
             {lines.map((line, at) => (
-              <span key={at} className="block truncate text-xs text-ink-600 dark:text-ink-300">
+              <span key={at} className="block truncate text-sm text-ink-700 dark:text-ink-200">
                 <Highlighted text={line} words={words} />
               </span>
             ))}
@@ -85,19 +85,19 @@ function MessageRow({ found, words }: { readonly found: SearchResult; readonly w
         data-search-message={`${conversation.target}:${message.conv_seq}`}
         className={ROW_LINK}
       >
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-          <span className="min-w-0 truncate font-mono text-xs text-ink-700 dark:text-ink-200">{placeOf(conversation)}</span>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[13px]">
+          <span className="min-w-0 truncate text-sm font-semibold text-ink-900 dark:text-ink-100">{placeOf(conversation)}</span>
           {conversation.archived_at !== undefined && conversation.archived_at !== null && (
             <span className={`${CHIP} ${TONE.neutral}`}>archived</span>
           )}
-          <span className="font-medium text-ink-900 dark:text-ink-50">
+          <span className="font-medium text-ink-600 dark:text-ink-300">
             {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
           </span>
-          <time dateTime={message.created_at} className="text-xs text-ink-500 dark:text-ink-400">
+          <time dateTime={message.created_at} className="ml-auto text-xs text-ink-500 tabular-nums dark:text-ink-400">
             {formatTime(message.created_at, undefined, displayTimeZone)}
           </time>
         </span>
-        <span className="mt-0.5 block text-sm break-words text-ink-600 dark:text-ink-300">
+        <span className="mt-1.5 block text-sm leading-relaxed break-words text-ink-800 dark:text-ink-200">
           <Highlighted text={searchExcerpt(message.content, words)} words={words} />
         </span>
       </a>
@@ -149,7 +149,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
     <>
       <header className={HEADER}>
         <BackLink />
-        <h1 className="text-[15px] font-semibold">Search</h1>
+        <h1 className={PAGE_TITLE}>Search</h1>
         {found.isFetching && q !== "" && <span className="text-xs text-ink-400">Searching…</span>}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -162,7 +162,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
               navigateHash(hashForSearch({ q: draft, sort }), "push");
             }}
           >
-            <div className="relative flex min-w-0 flex-1 basis-56 items-center">
+            <div className="relative flex min-w-0 flex-1 basis-64 items-center">
               <Icon name="search" className="pointer-events-none absolute left-2.5 size-3.5 text-ink-400 dark:text-ink-500" />
               <input
                 ref={inputRef}
@@ -200,7 +200,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
             <div
               role="group"
               aria-label="Order results"
-              className="inline-flex items-center gap-0.5 rounded-md bg-ink-200/65 p-0.5 ring-1 ring-ink-300/50 ring-inset dark:bg-ink-800/80 dark:ring-ink-700/60"
+              className={SEGMENT_GROUP}
             >
               {SORTS.map((option) => {
                 const active = sort === option.value;
@@ -210,11 +210,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
                     type="button"
                     aria-pressed={active}
                     onClick={() => navigateHash(hashForSearch({ q: draft, sort: option.value }), "push")}
-                    className={`inline-flex h-6 items-center justify-center rounded-sm px-2.5 text-xs font-medium transition-colors ${
-                      active
-                        ? "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200/80 dark:bg-ink-700 dark:text-white dark:ring-ink-600/80"
-                        : "text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-                    }`}
+                    className={segmentClass(active)}
                   >
                     {option.label}
                   </button>
@@ -224,7 +220,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
           </form>
 
           {q === "" ? (
-            <p className={`mt-3 ${NOTE}`}>
+            <p className={`mt-3 ${EMPTY_LIST}`}>
               Type words to find the messages and Docs that hold every one of them. Searching marks nothing read.
             </p>
           ) : data === undefined ? (
@@ -236,7 +232,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
               </p>
             )
           ) : data.docs.length === 0 && data.results.length === 0 ? (
-            <p className="mt-3 text-sm text-ink-500 dark:text-ink-400" data-search-empty="">
+            <p className={`mt-3 ${EMPTY_LIST}`} data-search-empty="">
               Nothing matches.
             </p>
           ) : (

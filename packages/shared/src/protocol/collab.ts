@@ -36,6 +36,10 @@ export interface CollabEdgeDto {
   readonly ask_waited_ms: number;
   /** How many of them still waited at `until`. */
   readonly ask_open: number;
+  /** The oldest ask on this line still waiting at `until`, if any. Older servers omit both summaries. */
+  readonly oldest_open_ask?: { readonly task: string; readonly at: string };
+  /** Only explicit answers or decisions from the person or agent asked count as replies. */
+  readonly replies?: { readonly count: number; readonly median_ms: number };
 }
 
 /** `GET /api/collab?since=…[&until=…]`. `until` is the time it was read up to: pass it on to `items`. */

@@ -4,7 +4,6 @@ import type { Place } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 
 // Lazy-loaded top-level routes (everything outside the primary Conversation and mobile Activity entry paths).
-const LazyAgentDms = createLazyComponent(async () => (await import("./AgentDms.tsx")).AgentDms);
 const LazyBoard = createLazyComponent(async () => (await import("./Board.tsx")).Board);
 const LazyCollab = createLazyComponent(async () => (await import("./Collab.tsx")).Collab);
 const LazyDebug = createLazyComponent(async () => (await import("./Debug.tsx")).Debug);
@@ -46,8 +45,6 @@ export function LazyPlaceView({
         <LazyRuns />
       ) : place.kind === "debug" ? (
         <LazyDebug filters={place.filters} />
-      ) : place.kind === "agent_dms" ? (
-        <LazyAgentDms />
       ) : place.kind === "today" ? (
         <LazyToday day={place.day} />
       ) : place.kind === "collab" ? (

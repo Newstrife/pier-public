@@ -391,12 +391,85 @@ export function describeWakeTraces(where: string, open: () => Promise<{ readonly
       expect(trace[1]?.detail).toMatchObject({ by: "server", turn_in_flight: true });
     });
 
-    it("is for owners: an agent may not read it", async () => {
+    it("is for the owner and agents: no other person, and nobody signed out", async () => {
       const said = await say(channel, "morning, all");
-      const asAgent = await api.call(workspace.agent.token, "GET", `/api/debug/messages/${said}/trace`);
-      expect(asAgent.status).toBe(403);
+      const person = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
+      for (const path of [`/api/debug/messages/${said}/trace`, "/api/debug/traces"]) {
+        const byPerson = await api.call(person.token, "GET", path);
+        expect([byPerson.status, byPerson.error?.message]).toEqual([403, "Only the owner, or an agent, may read wake records."]);
+        expect((await api.call(undefined, "GET", path)).status).toBe(401);
+      }
+      expect(steps(await traceOf(said, workspace.agent))).toEqual(["broadcast_unread_only"]);
       const unknown = await api.call(workspace.owner.token, "GET", "/api/debug/messages/not-a-message/trace");
       expect(unknown.status).toBe(404);
+    });
+
+    it("shows an agent no Run of a conversation it may not see, and reading moves nothing it has read", async () => {
+      const viewer = await anotherAgent();
+      await say(mention, "in private");
+      const [privateRun] = await runsOf(database.db);
+      const here = await say(channel, `${mention} and here`);
+      const readBefore = await database.db.select().from(readStates).where(eq(readStates.actorId, viewer.id));
+
+      const byOwner = await traceOf(here);
+      const byAgent = await traceOf(here, viewer);
+      expect(steps(byAgent)).toEqual(steps(byOwner));
+      expect(steps(byAgent)).toEqual(["inbox_notice", "waiting busy"]);
+      expect(byOwner.map((trace) => trace.run_id)).toEqual([privateRun?.id, privateRun?.id]);
+      expect(byOwner[0]?.detail).toMatchObject({ run_conversation_id: expect.any(String) });
+      expect(byAgent.map((trace) => [trace.run_id, trace.source_message_ids])).toEqual([
+        [null, [here]],
+        [null, [here]],
+      ]);
+      expect(byAgent.map((trace) => trace.detail)).toEqual([{ urgent: true, needs_agent: true }, {}]);
+
+      // Listed, the agent's records of the direct conversation are not there at all.
+      const listed = await api.call<WakeTracesResponse>(viewer.token, "GET", `/api/debug/traces?agent=${workspace.agent.handle}`);
+      expect(listed.status).toBe(200);
+      expect(listed.body.traces.map((trace) => trace.conversation_target)).toEqual([channel, channel]);
+      expect(await database.db.select().from(readStates).where(eq(readStates.actorId, viewer.id))).toEqual(readBefore);
+    });
+
+    it("shows an agent of a Run stopped for another conversation only the messages it may see", async () => {
+      const viewer = await anotherAgent();
+      await say(channel, `${mention} here first`);
+      const [run] = await runsOf(database.db);
+      await turnStarts(run?.id ?? "", 1);
+      await turnEnds(run?.id ?? "", { turnSeq: 1, deliveredThrough: 1 });
+      const direct = await say(mention, "now in private");
+
+      const ofRun = async (as: { token: string }) =>
+        (await api.call<WakeTracesResponse>(as.token, "GET", `/api/debug/traces?run_id=${run?.id ?? ""}`)).body.traces.find(
+          (trace) => trace.step === "run_stopped",
+        );
+      expect(await ofRun(workspace.owner)).toMatchObject({ reason: "other_conversation", source_message_ids: [direct], detail: { by: "server" } });
+      expect(await ofRun(viewer)).toMatchObject({ reason: "other_conversation", run_id: run?.id, source_message_ids: [], detail: { by: "server" } });
+      expect((await ofRun(viewer))?.detail).not.toHaveProperty("for_conversation_id");
+    });
+
+    it("gives an agent the codes of a failure and a retry, never their words", async () => {
+      const viewer = await anotherAgent();
+      const asked = await say(channel, `${mention} hello`);
+      const [first] = await runsOf(database.db);
+      await turnStarts(first?.id ?? "", 1);
+      await turnEnds(first?.id ?? "", { turnSeq: 1, outcome: "error", errorClass: "runtime_exited" });
+      await orchestrator.reconcile();
+      advance(10 * MINUTE);
+      await orchestrator.reconcile();
+
+      const byOwner = await traceOf(asked);
+      const byAgent = await traceOf(asked, viewer);
+      expect(steps(byAgent)).toEqual(steps(byOwner));
+      expect(byOwner.at(-1)?.detail).toMatchObject({ retry: expect.any(String) });
+      expect(byOwner.find((trace) => trace.step === "failed")?.detail).toHaveProperty("why");
+      for (const trace of byAgent) {
+        expect(trace.detail).not.toHaveProperty("retry");
+        expect(trace.detail).not.toHaveProperty("why");
+        expect(trace.detail).not.toHaveProperty("runner_id");
+      }
+      expect(byAgent.find((trace) => trace.step === "turn_end")?.detail).toEqual({ error_class: "runtime_exited", delivered_through_assumed: true });
+      expect(byAgent.find((trace) => trace.step === "waiting")?.detail).toMatchObject({ until: expect.any(String) });
+      expect(byAgent.at(-1)).toMatchObject({ step: "run_started", run_id: (await runsOf(database.db)).find((run) => run.id !== first?.id)?.id });
     });
 
     it("lists the latest records by agent, page by page", async () => {

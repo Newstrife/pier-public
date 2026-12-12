@@ -34,6 +34,11 @@ import {
   HEADER,
   OUTLINE_BUTTON,
   PRIMARY_BUTTON,
+  PAGE_TITLE,
+  SEGMENT_GROUP,
+  segmentClass,
+  LIST_PANEL,
+  EMPTY_LIST,
 } from "./bits.tsx";
 import { ActivityRow } from "./ActivityRow.tsx";
 import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
@@ -314,7 +319,7 @@ export function Activity({ taskRef }: ActivityProps) {
       >
         <header className={HEADER}>
           <BackLink />
-          <h1 className="font-serif text-lg leading-tight font-[680] tracking-[-0.025em]">Activity</h1>
+          <h1 className={PAGE_TITLE}>Activity</h1>
           {headerSummary !== undefined && (
             <span className="min-w-0 truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">{headerSummary}</span>
           )}
@@ -323,8 +328,8 @@ export function Activity({ taskRef }: ActivityProps) {
 
         <div ref={listRef} className="min-h-0 flex-1 scroll-pt-32 overflow-y-auto px-3 pb-4 sm:px-4">
           <div className="@container mx-auto w-full max-w-4xl">
-            <div className="sticky top-0 z-10 mb-3 bg-ink-50 py-2.5 dark:bg-ink-900">
-              <div role="group" aria-label="Filter live activity" className="mb-2.5 grid grid-cols-4 gap-1 rounded-lg border border-ink-200 bg-white p-1 shadow-2xs dark:border-ink-700 dark:bg-ink-950/60">
+            <div className="sticky top-0 z-10 mb-1 bg-ink-50 py-3 dark:bg-ink-900">
+              <div role="group" aria-label="Filter live activity" className="mb-2.5 grid grid-cols-4 gap-1 rounded-xl border border-ink-200 bg-white p-1 shadow-2xs dark:border-ink-700 dark:bg-ink-950/60">
                 {overview.map(({ id, title, count }) => (
                   <button
                     key={id}
@@ -335,7 +340,7 @@ export function Activity({ taskRef }: ActivityProps) {
                     onClick={() => setFilter((current) => ({ ...current, onlyAttention: false, focus: current.focus === id ? undefined : id }))}
                     className="flex flex-col items-center justify-center gap-1 rounded-md px-0.5 py-1.5 text-[11px] font-medium leading-tight text-ink-600 transition-colors hover:bg-ink-100 aria-pressed:bg-ink-900 aria-pressed:text-white @[30rem]:flex-row-reverse @[30rem]:gap-2 @[30rem]:text-xs dark:text-ink-300 dark:hover:bg-ink-800 dark:aria-pressed:bg-ink-100 dark:aria-pressed:text-ink-900"
                   >
-                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums">
+                    <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold tabular-nums">
                       <span aria-hidden className={`size-2 rounded-full ${count > 0 ? liveDots[id] : "bg-ink-300 dark:bg-ink-700"}`} />
                       {ready ? count : "–"}
                     </span>
@@ -348,7 +353,7 @@ export function Activity({ taskRef }: ActivityProps) {
                 <div
                   role="group"
                   aria-label="Filter activity by type"
-                  className="inline-flex flex-wrap items-center gap-0.5 rounded-md bg-ink-200/65 p-0.5 ring-1 ring-ink-300/50 ring-inset dark:bg-ink-800/80 dark:ring-ink-700/60"
+                  className={SEGMENT_GROUP}
                 >
                   {KIND_FILTER_OPTIONS.map((option) => {
                     const active = filter.kind === option.value;
@@ -358,11 +363,7 @@ export function Activity({ taskRef }: ActivityProps) {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setFilter((current) => ({ ...current, kind: option.value }))}
-                        className={`inline-flex h-6 items-center justify-center rounded-sm px-2 sm:px-2.5 text-xs font-medium transition-colors ${
-                          active
-                            ? "bg-ink-900 text-white shadow-xs dark:bg-ink-100 dark:text-ink-900"
-                            : "text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-                        }`}
+                        className={segmentClass(active)}
                       >
                         {option.label}
                       </button>
@@ -375,7 +376,7 @@ export function Activity({ taskRef }: ActivityProps) {
                   aria-pressed={filter.onlyAttention}
                   title="Show unread items and items waiting on your answer, approval, or review"
                   onClick={() => setFilter((current) => ({ ...current, focus: undefined, onlyAttention: !current.onlyAttention }))}
-                  className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2 sm:px-2.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex h-6 items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-xs font-medium transition-colors ${
                     filter.onlyAttention
                       ? "bg-ink-900 text-white shadow-xs hover:bg-ink-800 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white"
                       : "bg-white text-ink-700 shadow-2xs ring-1 ring-ink-200/90 hover:bg-ink-50 hover:text-ink-900 dark:bg-ink-800/70 dark:text-ink-200 dark:ring-ink-700 dark:hover:bg-ink-800 dark:hover:text-white"
@@ -406,7 +407,7 @@ export function Activity({ taskRef }: ActivityProps) {
               </div>
             )}
             {dayGroups.length === 0 && !activity.isError && (
-              <div className="rounded-lg border border-dashed border-ink-200 px-4 py-10 text-center text-sm text-ink-500 dark:border-ink-800 dark:text-ink-400">
+              <div className={EMPTY_LIST}>
                 {activity.isPending || (!ready && !incomplete) ? "Loading…" : describeEmptyActivityFilter(filter)}
                 {hasActiveFilter && (
                   <div className="mt-3">
@@ -418,7 +419,7 @@ export function Activity({ taskRef }: ActivityProps) {
             <div className="space-y-4">
               {dayGroups.map((group) => (
                 <section key={group.key} aria-label={group.label} data-activity-day={group.label}>
-                  <h2 className="px-1 text-[13px] font-semibold text-ink-700 select-none dark:text-ink-300">
+                  <h2 className="px-1 text-sm font-semibold text-ink-800 select-none dark:text-ink-200">
                     {group.key === "backlog" && !filter.onlyAttention ? (
                       <button
                         type="button"
@@ -431,7 +432,7 @@ export function Activity({ taskRef }: ActivityProps) {
                     ) : group.label}
                   </h2>
                   {(group.key !== "backlog" || showBacklog) && (
-                    <ul className="mt-1.5 divide-y divide-ink-200/70 overflow-hidden rounded-lg border border-ink-200/90 bg-white shadow-xs dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/55">
+                    <ul className={`mt-2 ${LIST_PANEL}`}>
                       {group.rows.map((row) => (
                         <ActivityRow key={row.id} row={row} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
                       ))}

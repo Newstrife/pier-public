@@ -69,7 +69,7 @@ async function insertFinishedRun(values: Partial<typeof runs.$inferInsert> & { s
 }
 
 describe("GET /api/usage permissions and parameters", () => {
-  it("allows only human owners, refusing member humans, human admins, member agents, and admin agents", async () => {
+  it("allows the owner and every agent, refusing member and admin humans (T-408)", async () => {
     const { humanMember, humanAdmin, adminAgent } = await database.db.transaction(async (tx) => ({
       humanMember: await createActor(tx, "human", { role: "member" }),
       humanAdmin: await createActor(tx, "human", { role: "admin" }),
@@ -79,9 +79,10 @@ describe("GET /api/usage permissions and parameters", () => {
     expect((await api.workspaceUsage(workspace.owner)).status).toBe(200);
     expect((await api.workspaceUsage(humanMember)).status).toBe(403);
     expect((await api.workspaceUsage(humanAdmin)).status).toBe(403);
-    expect((await api.workspaceUsage(workspace.agent)).status).toBe(403);
-    expect((await api.workspaceUsage(adminAgent)).status).toBe(403);
-    const caller = { ...adminAgent, kind: "agent", role: "admin" } as const;
+    expect((await api.workspaceUsage(humanMember)).error?.message).toBe("Only the owner, or an agent, may read the workspace's usage.");
+    expect((await api.workspaceUsage(workspace.agent)).status).toBe(200);
+    expect((await api.workspaceUsage(adminAgent)).status).toBe(200);
+    const caller = { ...humanAdmin, kind: "human", role: "admin" } as const;
     await expect(getWorkspaceUsage(database.db, caller, { period: "invalid" })).rejects.toThrow(ForbiddenError);
     expect((await api.call(undefined, "GET", "/api/usage")).status).toBe(401);
   });

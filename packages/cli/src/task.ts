@@ -28,6 +28,7 @@ import {
 import { ApiError, UsageError, type Client } from "./api.ts";
 import { atMost, conversationTarget } from "./arguments.ts";
 import { formatAudience, formatTask, formatTasks, formatTaskWorkspace, withNotWoken } from "./format.ts";
+import { waitingOfferOf } from "./taskQuestions.ts";
 
 export const TASK_HELP = `Usage: pier task <command> [options]
 
@@ -70,9 +71,17 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --option <text>              with an answer, repeatable: a ready answer offered to tap, word for word
                                    what you then get; writing another stays open. Such as
                                    --option "A first" --option "B first" --option "Both at once"
+      --detail <text>              right after an --option: a line under it saying what choosing it means
+      --question <text>            with an answer, repeatable (up to 4): ask several questions in one card,
+                                   each followed by its 2-6 --option; they are answered together, and the
+                                   answer comes back as one numbered line per question. --reason stays the headline
+      --multi                      after a --question: any number of its options may be chosen. Such as
+                                   --question "Merge now?" --option "Yes" --option "After CI"
+                                   --question "Which docs change?" --multi --option "README" --option "manual"
       --approve-option <text>      with --on approval: what tapping approve says, such as "Merge now"
       --decline-option <text>      with --on approval: what tapping decline says, such as "Not yet".
-                                   Either one goes with the decision as its note
+                                   Either one goes with the decision as its note.
+                                   A Task waits for one thing at a time: blocking it again replaces what it waited for
   answer <T-n> <answer...>       When a Task waits for your answer: give it. It is recorded in the workroom,
                                  and the Task goes back to whoever has it. Anything you say there with
                                  pier send is a question back, and the Task keeps waiting
@@ -291,14 +300,18 @@ function repositoryGuide(worktree: string): string | undefined {
 }
 
 function block(context: TaskContext, args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
+  const { values, positionals, tokens } = parseArgs({
     args,
     allowPositionals: true,
+    tokens: true,
     options: {
       reason: { type: "string" },
       on: { type: "string", default: "answer" },
       for: { type: "string" },
       option: { type: "string", multiple: true },
+      question: { type: "string", multiple: true },
+      multi: { type: "boolean", multiple: true },
+      detail: { type: "string", multiple: true },
       "approve-option": { type: "string" },
       "decline-option": { type: "string" },
     },
@@ -306,14 +319,18 @@ function block(context: TaskContext, args: string[]): Promise<number> {
   atMost(1, positionals, 'Name one Task, and say what you ask with --reason: pier task block T-<n> --reason "...".');
   const approving = values["approve-option"];
   const declining = values["decline-option"];
-  if (values.on === "approval" && values.option !== undefined) {
-    throw new UsageError("An approval is approved or declined: offer those with --approve-option and --decline-option. --option is for an answer.");
+  if (values.on === "approval" && (values.option !== undefined || values.question !== undefined)) {
+    throw new UsageError("An approval is approved or declined: offer those with --approve-option and --decline-option. --option and --question are for an answer.");
+  }
+  if (values.on === "external" && (values.option !== undefined || values.question !== undefined)) {
+    throw new UsageError("Nobody in Pier answers something outside it: --option and --question go with --on answer.");
   }
   if (values.on !== "approval" && (approving !== undefined || declining !== undefined)) {
     throw new UsageError("--approve-option and --decline-option go with --on approval. To offer answers, use --option.");
   }
+  const offer = waitingOfferOf(tokens);
   const waitingOptions: TaskWaitingOption[] = [
-    ...(values.option ?? []).map((text) => ({ text })),
+    ...offer.options,
     ...(approving === undefined ? [] : [{ text: approving, decision: "approved" as const }]),
     ...(declining === undefined ? [] : [{ text: declining, decision: "declined" as const }]),
   ];
@@ -330,6 +347,7 @@ function block(context: TaskContext, args: string[]): Promise<number> {
     waiting_note: values.reason,
     ...(values.for === undefined ? {} : { waiting_for: values.for }),
     ...(waitingOptions.length === 0 ? {} : { waiting_options: waitingOptions }),
+    ...(offer.questions.length === 0 ? {} : { waiting_questions: offer.questions }),
   });
 }
 

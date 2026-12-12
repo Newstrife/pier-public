@@ -22,7 +22,7 @@ export const PIER_COMMANDS = {
   runs: ["stop", "logs", "ask"],
   bg: ["list", "stop"],
   wake: ["list", "cancel"],
-  debug: ["report"],
+  debug: ["report", "trace"],
   task: ["create", "list", "show", "claim", "workspace", "block", "answer", "approve", "decline", "done", "reopen", "update"],
   doc: [
     "create",
@@ -43,6 +43,7 @@ export const PIER_COMMANDS = {
   ],
   attach: [],
   download: [],
+  usage: [],
   daemon: ["run", "login", "install", "upgrade", "version", "uninstall", "status", "logs", "doctor"],
 } as const satisfies Record<string, readonly string[]>;
 

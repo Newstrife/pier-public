@@ -32,7 +32,7 @@ import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, observable, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, conversationMembers, conversations, messages } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, tasks } from "../db/schema.ts";
 import { InvalidRequestError } from "../errors.ts";
 import { BY_SERVER, isByServer } from "../messages/byServer.ts";
 import { messageRef } from "../refs/refs.ts";
@@ -51,6 +51,8 @@ export interface Reach<Where> {
   /** For an ask: how long it waited, up to `until` while it still waits. */
   readonly waitedMs: number | null;
   readonly open: boolean;
+  readonly task?: string | undefined;
+  readonly replied?: boolean;
   readonly where: Where;
 }
 
@@ -80,6 +82,7 @@ export function chatReaches<Where>(chat: ChatMessage<Where>): Reach<Where>[] {
 /** A Task workroom's event. `by` is null for what the server said. */
 export interface WorkroomEvent<Where> {
   readonly by: string | null;
+  readonly task?: string;
   readonly at: Date;
   readonly content: string;
   readonly metadata: Record<string, unknown>;
@@ -94,6 +97,7 @@ export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], unt
   const read = events.map((event) => readEvent(event.content, event.metadata));
   const endsWait = read.map((each) => each.effects.some((effect) => effect.kind !== "assignee" && effect.kind !== "merged"));
   const out: Reach<Where>[] = [];
+  let next = 0;
   for (const [index, event] of events.entries()) {
     const by = event.by;
     if (by === null) continue;
@@ -111,13 +115,19 @@ export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], unt
       if (reached === undefined || reached.to === null || reached.to === by) continue;
       let waitedMs: number | null = null;
       let open = false;
+      let replied = false;
       if (reached.kind === "ask") {
-        const end = events.find((later, laterIndex) => laterIndex > index && endsWait[laterIndex] === true);
+        // Both cursors move forward, even in a Task with many rounds of questions.
+        next = Math.max(index + 1, next);
+        while (next < events.length && !endsWait[next]) next++;
+        const end = events[next];
+        replied = end?.by === reached.to &&
+          read[next]?.changes.some(({ kind }) => kind === "answered" || kind === "decided") === true;
         open = end === undefined;
         waitedMs = Math.max(0, (end?.at ?? until).getTime() - event.at.getTime());
       }
       if (reachedNow.get(reached.to)?.kind === "ask") continue;
-      reachedNow.set(reached.to, { from: by, to: reached.to, kind: reached.kind, at: event.at, waitedMs, open, where: event.where });
+      reachedNow.set(reached.to, { from: by, to: reached.to, kind: reached.kind, at: event.at, waitedMs, open, replied, task: event.task, where: event.where });
     }
     out.push(...reachedNow.values());
   }
@@ -128,6 +138,7 @@ const totalOf = (edge: CollabEdgeDto): number => edge.mention + edge.dm + edge.t
 
 /** The edges the reaches make, the busiest first. */
 export function edgesOf(reaches: readonly Reach<unknown>[]): CollabEdgeDto[] {
+  const replies = new Map<string, number[]>();
   const edges = new Map<string, { -readonly [K in keyof CollabEdgeDto]: CollabEdgeDto[K] }>();
   for (const reach of reaches) {
     const key = `${reach.from} ${reach.to}`;
@@ -139,8 +150,24 @@ export function edgesOf(reaches: readonly Reach<unknown>[]): CollabEdgeDto[] {
     edge[reach.kind] += 1;
     if (reach.kind === "ask") {
       edge.ask_waited_ms += reach.waitedMs ?? 0;
-      if (reach.open) edge.ask_open += 1;
+      if (reach.open) {
+        edge.ask_open += 1;
+        const at = reach.at.toISOString();
+        if (reach.task && (!edge.oldest_open_ask || at < edge.oldest_open_ask.at)) {
+          edge.oldest_open_ask = { task: reach.task, at };
+        }
+      } else if (reach.replied && reach.waitedMs !== null) {
+        const times = replies.get(key) ?? [];
+        times.push(reach.waitedMs);
+        replies.set(key, times);
+      }
     }
+  }
+  for (const [key, times] of replies) {
+    times.sort((a, b) => a - b);
+    const count = times.length;
+    const middle = (times[Math.floor((count - 1) / 2)]! + times[Math.floor(count / 2)]!) / 2;
+    edges.get(key)!.replies = { count, median_ms: middle };
   }
   return [...edges.values()].toSorted(
     (a, b) => totalOf(b) - totalOf(a) || a.from.localeCompare(b.from) || a.to.localeCompare(b.to),
@@ -248,6 +275,7 @@ async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, fr
     .select({
       messageId: messages.id,
       conversationId: conversations.id,
+      taskNumber: tasks.taskNumber,
       seq: messages.convSeq,
       at: messages.createdAt,
       senderId: messages.senderId,
@@ -257,6 +285,7 @@ async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, fr
     .from(messages)
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .innerJoin(root, isRootOfConversation)
+    .innerJoin(tasks, eq(tasks.workroomConversationId, conversations.id))
     .where(and(eq(messages.kind, "event"), eq(conversations.kind, "task"), inSpan, visibleTo(reader.id)))
     .orderBy(asc(conversations.id), asc(messages.convSeq));
   const workrooms = new Map<string, WorkroomEvent<Place>[]>();
@@ -265,6 +294,7 @@ async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, fr
     list.push({
       by: isByServer(event.metadata) ? null : (byId.get(event.senderId) ?? null),
       at: event.at,
+      task: `T-${event.taskNumber}`,
       content: event.content,
       metadata: event.metadata,
       where: { messageId: event.messageId, conversationKind: "task", seq: event.seq, observed: null },

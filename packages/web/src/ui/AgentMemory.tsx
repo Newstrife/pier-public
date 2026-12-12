@@ -24,7 +24,7 @@ import {
 } from "../agents/agentMemory.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { Segmented } from "./Segmented.tsx";
-import { formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, EMPTY_LIST } from "./bits.tsx";
 import { messageOf, useAgentMemory, useAgentMemoryCommit, useAgentMemoryFile, useAgentMemoryLog } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
@@ -77,7 +77,7 @@ export function AgentMemory({ handle }: { readonly handle: string }) {
       {tree.data === undefined ? (
         <p className={`mt-3 text-sm text-ink-500`}>{tree.error === null ? "Loading…" : messageOf(tree.error)}</p>
       ) : tree.data.rev === null || tree.data.commit === null ? (
-        <p className={`mt-3 rounded-lg border border-dashed border-ink-200 px-3.5 py-5 text-center text-sm text-ink-500 dark:border-ink-800 dark:text-ink-400`}>
+        <p className={`mt-3 ${EMPTY_LIST}`}>
           It has recorded nothing in its memory repository yet.
         </p>
       ) : (
@@ -126,7 +126,7 @@ function Contents({
 
       {view === "index" ? (
         index === undefined ? (
-          <div className="mt-3 rounded-lg border border-dashed border-ink-200 px-3.5 py-5 text-center dark:border-ink-800">
+          <div className={`mt-3 ${EMPTY_LIST}`}>
             <p className="text-sm text-ink-500 dark:text-ink-400">There is no {MEMORY_INDEX_FILE} yet.</p>
             {others.length > 0 && (
               <button type="button" onClick={() => setView("files")} className={`${OUTLINE_BUTTON} mt-2.5 px-2.5 py-1 text-xs`}>
@@ -232,7 +232,7 @@ function MemoryFilesList({
 }) {
   if (files.length === 0) {
     return (
-      <p className="mt-3 rounded-lg border border-dashed border-ink-200 px-3.5 py-5 text-center text-sm text-ink-500 dark:border-ink-800 dark:text-ink-400">
+      <p className={`mt-3 ${EMPTY_LIST}`}>
         Nothing under <code className="font-mono text-xs">notes/</code> or <code className="font-mono text-xs">skills/</code>.
       </p>
     );

@@ -5,6 +5,7 @@ import {
   HELD_TASK_STATUSES,
   TASK_TRANSITIONS,
   taskRef,
+  waitingQuestionLines,
   type MessageDto,
   type TaskDto,
   type TaskStatus,
@@ -31,7 +32,15 @@ import { sayInWorkroom } from "./sayInWorkroom.ts";
 import { actorByHandle, handleOf, kindOf, ownerWhoSees, tasksNamed } from "./taskActors.ts";
 import { describeMerged, describePr, withMerged, workspaceKey, type PrCheck } from "./taskPrs.ts";
 import { dependenciesOf, getTask, namedBy, visibleTaskIds } from "./taskView.ts";
-import { checkWaitingOptions, currentWaitingOptions, sameWaitingOptions, WAITING_OPTIONS_KEY } from "./waitingOptions.ts";
+import {
+  checkWaitingOptions,
+  checkWaitingQuestions,
+  currentWaitingOffer,
+  sameWaitingOptions,
+  sameWaitingQuestions,
+  WAITING_OPTIONS_KEY,
+  WAITING_QUESTIONS_KEY,
+} from "./waitingOptions.ts";
 import { heldActionOfEvent, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
 import { reopenWorkspaces } from "./workspaces.ts";
 import { refuseArchivedAgents } from "../actors/agentArchive.ts";
@@ -236,7 +245,11 @@ export async function updateTask(
   // --- What it waits for ---
   if (
     status !== "waiting" &&
-    (body.waiting_on !== undefined || body.waiting_note !== undefined || body.waiting_options !== undefined || body.waiting_action !== undefined)
+    (body.waiting_on !== undefined ||
+      body.waiting_note !== undefined ||
+      body.waiting_options !== undefined ||
+      body.waiting_questions !== undefined ||
+      body.waiting_action !== undefined)
   ) {
     throw new InvalidRequestError("What a Task waits for is said together with status waiting.");
   }
@@ -249,7 +262,9 @@ export async function updateTask(
   if (body.waiting_action !== undefined) {
     if (body.waiting_on !== "approval") throw new InvalidRequestError("What the server is to do is asked with waiting_on approval.");
     requireAdminAgent(actor);
-    if (body.waiting_options !== undefined) throw new InvalidRequestError("A request for the server to do something comes with its own options; leave waiting_options out.");
+    if (body.waiting_options !== undefined || body.waiting_questions !== undefined) {
+      throw new InvalidRequestError("A request for the server to do something comes with its own options; leave waiting_options and waiting_questions out.");
+    }
     action = await prepareAction(tx, actor, body.waiting_action);
   }
   const waitingNote =
@@ -306,17 +321,20 @@ export async function updateTask(
       waitingForKind = "human";
     }
   }
-  // The options belong to the question: kept while it is still asked, none unless given when it is said anew.
-  const earlierOptions = task.status === "waiting" ? await currentWaitingOptions(tx, task.waitingEventId) : [];
+  // The options and questions belong to the request: kept while it is still asked, none unless given when it is said anew.
+  const earlier = task.status === "waiting" ? await currentWaitingOffer(tx, task.waitingEventId) : { options: [], questions: [] };
+  const keepsEarlier = body.waiting_on === undefined && body.waiting_note === undefined && body.waiting_options === undefined && body.waiting_questions === undefined;
   const waitingOptions =
     status !== "waiting"
       ? []
       : action !== undefined
         ? [...action.options]
-        : (body.waiting_options ?? (body.waiting_on === undefined && body.waiting_note === undefined ? earlierOptions : []));
+        : (body.waiting_options ?? (keepsEarlier ? earlier.options : []));
+  const waitingQuestions = status !== "waiting" || action !== undefined ? [] : (body.waiting_questions ?? (keepsEarlier ? earlier.questions : []));
   // Kept while the same request is still asked; asked anew without one, approving it does nothing but record it.
   const earlierAction = task.status === "waiting" ? (await heldActionOfEvent(tx, task.waitingEventId))?.held : undefined;
   checkWaitingOptions(waitingOn, waitingOptions);
+  checkWaitingQuestions(waitingOn, waitingQuestions, waitingOptions);
   const waitsForAgent = waitingForKind === "agent";
   // What it waits for is asked anew, and an answer to what was asked before answers nothing: when it starts
   // to wait, waits for something or someone else, or is handed on while it waits. The record says what is asked.
@@ -327,13 +345,16 @@ export async function updateTask(
       waitingNote !== task.waitingNote ||
       waitingForId !== task.waitingForId ||
       assigneeId !== task.assigneeId ||
-      !sameWaitingOptions(waitingOptions, earlierOptions) ||
+      !sameWaitingOptions(waitingOptions, earlier.options) ||
+      !sameWaitingQuestions(waitingQuestions, earlier.questions) ||
       (action !== undefined && !sameHeldAction(action.held, earlierAction)));
   if (asksAnew) {
     waitingForHandle ??= waitingForId === null ? undefined : (await handleOf(tx, waitingForId));
     const from = waitingForHandle === undefined ? "" : ` from @${waitingForHandle}`;
     const what = waitingOn === "external" ? "something outside Pier" : waitsForAgent ? `an answer${from}` : `a person's ${waitingOn}${from}`;
-    changes.push(`waits for ${what}${waitingNote === null ? "" : `: ${waitingNote}`}`);
+    // The questions are said with it, for whoever reads the workroom later rather than the Task (T-473).
+    const asked = waitingQuestions.length === 0 ? "" : `\n\nQuestions:\n${waitingQuestionLines(waitingQuestions).join("\n")}`;
+    changes.push(`waits for ${what}${waitingNote === null ? "" : `: ${waitingNote}`}${asked}`);
   }
 
   // --- Its conclusion ---
@@ -425,6 +446,7 @@ export async function updateTask(
       ...(fromItsOwnRun || changes.every((change) => change === LABELS_CHANGED) ? {} : WAKES_ASSIGNEE),
       // What was offered with the question, with the event that asks it.
       ...(asksAnew && waitingOptions.length > 0 ? { [WAITING_OPTIONS_KEY]: waitingOptions } : {}),
+      ...(asksAnew && waitingQuestions.length > 0 ? { [WAITING_QUESTIONS_KEY]: waitingQuestions } : {}),
       // What the server is to do once an owner approves, with the event that asks it (waitingAction.ts).
       ...(asksAnew && action !== undefined ? { [WAITING_ACTION_KEY]: action.held } : {}),
     },

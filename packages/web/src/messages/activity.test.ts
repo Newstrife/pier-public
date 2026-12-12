@@ -524,6 +524,21 @@ describe("buildTimelineItems", () => {
     ).toEqual(["todo → in progress", "is live at 2", "is live at 3", "group of 2"]);
   });
 
+  it("keeps an answer to what a Task asked standalone, such as what was chosen on a card of questions (T-473)", () => {
+    const answer = 'answered: 1. Merge now? → "Yes"\n2. Which docs? → "README"; waiting → in progress';
+    const messages = [
+      makeMessage(1, "event", "in progress → waiting; waits for a person's answer from @ada: Two questions"),
+      makeMessage(2, "event", answer),
+      makeMessage(3, "event", "Changed D-2 to version 5"),
+    ];
+    const items = buildTimelineItems(messages, { newFrom: undefined, myHandle: "ada", tasksByRef: new Map() });
+    expect(
+      items.map((item) =>
+        item.kind === "activity_group" ? `group of ${item.entries.length}` : item.kind === "activity" ? item.entry.message.content : "chat",
+      ),
+    ).toEqual(["in progress → waiting; waits for a person's answer from @ada: Two questions", answer, "Changed D-2 to version 5"]);
+  });
+
   it("inserts cross-day dividers (Today / Yesterday / date), breaks continued chat and activity groups across midnight, and formats HH:mm", () => {
     const now = new Date(2026, 11, 7, 14, 30, 0);
     const prevYear = new Date(2025, 11, 20, 10, 5, 0).toISOString();

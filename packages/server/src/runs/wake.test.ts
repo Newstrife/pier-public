@@ -24,10 +24,10 @@ import { appendMessage } from "../messages/appendMessage.ts";
 import {
   DEFAULT_WAKE_DEPTH_LIMIT,
   findNeeds,
-  handledSeq,
   needsAgent,
   readStateOf,
   SELF_WAKE,
+  unhandledBy,
   WAKES_ASSIGNEE,
   type Need,
   type NeedCause,
@@ -58,13 +58,21 @@ interface ReferenceNeedRow {
 /**
  * Frozen verbatim pre-optimization `findUnreadNeeds` SQL (actors CROSS JOIN conversations +
  * correlated subqueries), independent of `wake.ts`'s `needsAgent` implementation so differential
- * tests catch any semantic drift in either `findUnreadNeeds` or `needsAgent`.
+ * tests catch any semantic drift in either `findUnreadNeeds` or `needsAgent`. Changed on purpose once
+ * since (T-467): the question a Task asks an agent counts as handled only once it was delivered.
  */
 async function referenceFindUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need[]> {
   const taskLimit = wakeDepthLimit * 4;
   const needed = `
     "messages"."conversation_id" = "conversations"."id"
-    AND "messages"."conv_seq" > GREATEST(coalesce("read_states"."last_read_seq", 0), coalesce("read_states"."last_delivered_seq", 0))
+    AND ("messages"."conv_seq" > GREATEST(coalesce("read_states"."last_read_seq", 0), coalesce("read_states"."last_delivered_seq", 0))
+      OR ("messages"."conv_seq" > coalesce("read_states"."last_delivered_seq", 0)
+        AND "conversations"."kind" = 'task'
+        AND EXISTS (SELECT 1 FROM "tasks"
+          WHERE "tasks"."workroom_conversation_id" = "conversations"."id"
+            AND "tasks"."status" = 'waiting'
+            AND "tasks"."waiting_for_id" = "actors"."id"
+            AND "tasks"."waiting_event_id" = "messages"."id")))
     AND (
       ("messages"."wake_depth" < ${wakeDepthLimit} AND (
         ("messages"."kind" = 'chat'
@@ -157,7 +165,7 @@ async function referenceFindUnreadNeeds(db: DbPool, wakeDepthLimit: number): Pro
         AND "actors"."archived_at" IS NULL
         AND "conversations"."archived_at" IS NULL
         AND ("conversations"."kind" <> 'thread' OR "root"."archived_at" IS NULL)
-        AND "conversations"."last_seq" > GREATEST(coalesce("read_states"."last_read_seq", 0), coalesce("read_states"."last_delivered_seq", 0))
+        AND "conversations"."last_seq" > coalesce("read_states"."last_delivered_seq", 0)
         AND ("root"."kind" = 'channel'
           OR ("root"."kind" IN ('task', 'doc') AND "root"."parent_conversation_id" IS NULL)
           OR ("root"."kind" IN ('private', 'dm') AND EXISTS (
@@ -192,7 +200,7 @@ async function expectMatchesReferenceAndNeedsAgent(wakeDepthLimit = DEFAULT_WAKE
       .leftJoin(readStates, readStateOf(need.agentId))
       .where(
         sql`${messages.conversationId} = ${need.conversationId}
-          AND ${messages.convSeq} > ${handledSeq}
+          AND ${unhandledBy(need.agentId)}
           AND ${needsAgent(need.agentId, wakeDepthLimit)}`,
       )
       .orderBy(messages.convSeq);
@@ -927,5 +935,129 @@ describe("findNeeds optimization equivalence and edge cases", () => {
     const selfWakeNeed = needs.find((n) => n.agentId === activeAgentId && n.conversationId === noCursorSelfWakeConvId);
     expect(selfWakeNeed?.causes.map((c) => c.convSeq)).toEqual([1, 2]);
     expect(needs.some((n) => n.agentId === activeAgentId && n.conversationId === noCursorTaskWorkroomId)).toBe(true);
+  });
+});
+
+/**
+ * A Task the owner has, waiting for the agent's answer: a person's background message, then the question at hop 2,
+ * then a person's remark. The agent is not the assignee, so its non-Task Run is the one to be woken.
+ */
+async function askAgent(): Promise<{
+  readonly workspace: Awaited<ReturnType<typeof seedWorkspace>>;
+  readonly workroomId: string;
+  readonly questionSeq: number;
+  readonly questionId: string;
+}> {
+  const workspace = await database.db.transaction((tx) => seedWorkspace(tx));
+  return database.db.transaction(async (tx) => {
+    const assignee = await createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude" });
+    const task = await insertTask(tx, workspace.ownerId, {
+      homeId: workspace.channelId,
+      assigneeId: assignee.id,
+      status: "waiting",
+      waitingOn: "answer",
+      waitingForId: workspace.agentId,
+    });
+    await appendMessage(tx, {
+      conversationId: task.workroomId,
+      senderId: workspace.ownerId,
+      kind: "chat",
+      content: "the background to the question",
+      countsUnread: true,
+      breaksFreshness: true,
+    });
+    const question = await appendMessage(tx, {
+      conversationId: task.workroomId,
+      senderId: assignee.id,
+      kind: "event",
+      content: "waiting for an answer from the agent: agreed?",
+      wakeDepth: 2,
+      countsUnread: false,
+      breaksFreshness: false,
+    });
+    await tx.update(tasks).set({ waitingEventId: question.id }).where(eq(tasks.id, task.id));
+    await appendMessage(tx, {
+      conversationId: task.workroomId,
+      senderId: workspace.ownerId,
+      kind: "chat",
+      content: "a remark after the question",
+      countsUnread: true,
+      breaksFreshness: true,
+    });
+    return { workspace, workroomId: task.workroomId, questionSeq: question.convSeq, questionId: question.id };
+  });
+}
+
+/** What needs the asked agent: the Task's assignee is woken by the owner's chat in its workroom, by its own rule. */
+async function needsOfAsked(agentId: string): Promise<Need[]> {
+  return (await expectMatchesReferenceAndNeedsAgent()).filter((need) => need.agentId === agentId);
+}
+
+async function setPosition(agentId: string, conversationId: string, position: { lastReadSeq?: number; lastDeliveredSeq?: number }): Promise<void> {
+  await database.db
+    .insert(readStates)
+    .values({ actorId: agentId, targetKind: "conv", targetId: conversationId, ...position })
+    .onConflictDoUpdate({ target: [readStates.actorId, readStates.targetKind, readStates.targetId], set: position });
+}
+
+describe("the question a Task asks an agent (T-467)", () => {
+  it("still wakes the agent in the Task when it read the question in another session, for the question alone", async () => {
+    const { workspace, workroomId, questionSeq, questionId } = await askAgent();
+    // Read everything elsewhere, as `pier read T-n` from a session of its own Task does; never given any of it here.
+    await setPosition(workspace.agentId, workroomId, { lastReadSeq: questionSeq + 1, lastDeliveredSeq: 0 });
+
+    const needs = await needsOfAsked(workspace.agentId);
+    expect(needs).toHaveLength(1);
+    expect(needs[0]).toMatchObject({ agentId: workspace.agentId, conversationId: workroomId, taskId: null });
+    // The remark and the background were read, so they no longer need the agent: the question does.
+    expect(needs[0]?.causes).toEqual([{ id: questionId, convSeq: questionSeq }]);
+  });
+
+  it("does not wake the agent again once a turn of its in the Task was given the question, answered or not", async () => {
+    const { workspace, workroomId, questionSeq } = await askAgent();
+    await setPosition(workspace.agentId, workroomId, { lastReadSeq: 0, lastDeliveredSeq: questionSeq + 1 });
+    expect(await needsOfAsked(workspace.agentId)).toEqual([]);
+
+    // Given the question, but not what was said after it: that is what wakes it, by the rule for chat.
+    await setPosition(workspace.agentId, workroomId, { lastReadSeq: 0, lastDeliveredSeq: questionSeq });
+    const needs = await needsOfAsked(workspace.agentId);
+    expect(needs[0]?.causes.map((cause) => cause.convSeq)).toEqual([questionSeq + 1]);
+  });
+
+  it("goes on with the hops of the question and wakes nobody once the Task no longer waits for it", async () => {
+    const { workspace, workroomId, questionSeq } = await askAgent();
+    await setPosition(workspace.agentId, workroomId, { lastReadSeq: questionSeq + 1 });
+    await database.db.update(tasks).set({ status: "in_progress", waitingOn: null, waitingForId: null, waitingEventId: null });
+    expect(await needsOfAsked(workspace.agentId)).toEqual([]);
+  });
+
+  it("leaves a direct message, a mention and chat in the waiting Task's workroom to what the agent read elsewhere", async () => {
+    const { workspace, workroomId, questionSeq } = await askAgent();
+    const { dmId, channelId } = await database.db.transaction(async (tx) => {
+      const dmKey = [workspace.ownerId, workspace.agentId].toSorted().join(":");
+      const dm = await createConversation(tx, { kind: "dm", dmKey }, [workspace.ownerId, workspace.agentId]);
+      await appendMessage(tx, { conversationId: dm.id, senderId: workspace.ownerId, kind: "chat", content: "a direct message", countsUnread: true, breaksFreshness: true });
+      const channel = await createConversation(tx, { kind: "channel", name: "mentions" }, [workspace.ownerId, workspace.agentId]);
+      await appendMessage(tx, {
+        conversationId: channel.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "a mention",
+        mentions: [workspace.agentId],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      return { dmId: dm.id, channelId: channel.id };
+    });
+    // The question itself was given to a turn in the Task; what came after it, and the others, only read elsewhere.
+    await setPosition(workspace.agentId, workroomId, { lastReadSeq: questionSeq + 1, lastDeliveredSeq: questionSeq });
+    await setPosition(workspace.agentId, dmId, { lastReadSeq: 1 });
+    await setPosition(workspace.agentId, channelId, { lastReadSeq: 1 });
+    expect(await needsOfAsked(workspace.agentId)).toEqual([]);
+
+    // Unread, the same messages wake it as before.
+    await database.db.update(readStates).set({ lastReadSeq: 0 });
+    const woken = await needsOfAsked(workspace.agentId);
+    expect(woken.map((need) => need.conversationId).toSorted()).toEqual([channelId, dmId, workroomId].toSorted());
   });
 });

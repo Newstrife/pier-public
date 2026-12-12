@@ -146,7 +146,7 @@ export function MessageTracePane({ target, maximized, onToggleMaximize, onClose 
           )
         ) : groups.length === 0 ? (
           <div className="px-4 py-6">
-            <p className="rounded-lg border border-dashed border-ink-200 px-3.5 py-4 text-sm text-ink-500 dark:border-ink-800">
+            <p className="rounded-xl bg-ink-100/75 px-4 py-5 text-center text-sm text-ink-600 dark:bg-ink-800/60 dark:text-ink-300">
               No wake trace recorded for this event (or it is older than 7 days).
             </p>
           </div>
@@ -195,7 +195,7 @@ function EventSummary({
             <time dateTime={preview.created_at}>{formatTime(preview.created_at)}</time>
             <span className="font-mono text-ink-400">[{preview.conv_seq}]</span>
           </p>
-          <p className="mt-1 line-clamp-3 text-xs break-words whitespace-pre-wrap text-ink-700 dark:text-ink-300">{preview.content}</p>
+          <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed break-words whitespace-pre-wrap text-ink-900 dark:text-ink-100">{preview.content}</p>
         </>
       ) : (
         <p className="flex flex-wrap items-center gap-2 text-xs text-ink-500">
@@ -203,7 +203,7 @@ function EventSummary({
           <code className="font-mono text-[11px] text-ink-400">{messageId.slice(0, 8)}</code>
         </p>
       )}
-      <p className="mt-1.5 text-xs text-ink-500">
+      <p className="mt-2 text-xs leading-relaxed text-ink-500 dark:text-ink-400">
         Wake timeline for this event only. Separate Task or scheduled wake events have their own timelines.
       </p>
     </div>

@@ -20,6 +20,7 @@ import { diagramSource } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
 import { everyoneMentionTitle, pierRefs, pierRefTag, type EveryoneMention, type MentionedActor } from "./pierRefs.ts";
+import { highlightTldr } from "./tldrFold.ts";
 
 /** Inline badge for a `T-n`, `D-n`, `#channel:seq`, `#channel`, or `dm:<a>+<b>:<seq>` reference in prose and compact rows. */
 export const INLINE_REF_TAG =
@@ -477,6 +478,7 @@ const DEFERRED_DOC_COMPONENTS = createComponents(true, true);
 export const Markdown = memo(function Markdown({
   text,
   breaks = true,
+  tldr = false,
   deferMedia = false,
   knownChannels,
   myHandle,
@@ -486,6 +488,8 @@ export const Markdown = memo(function Markdown({
 }: {
   readonly text: string;
   readonly breaks?: boolean;
+  /** Highlight the summary of a message that starts with a TL;DR line. */
+  readonly tldr?: boolean;
   /** Renders attachment images as click-to-preview links and skips diagram iframes so dense card lists do not fan out media fetches. */
   readonly deferMedia?: boolean;
   readonly knownChannels?: ReadonlySet<string> | undefined;
@@ -516,8 +520,8 @@ export const Markdown = memo(function Markdown({
       activeChannels === undefined && activeMyHandle === undefined && mentionedHandles === undefined
         ? pierRefs
         : ([pierRefs, { knownChannels: activeChannels, myHandle: activeMyHandle, mentionedHandles }] as const);
-    return breaks ? [remarkGfm, autolinkEnd, refsPlugin, remarkBreaks] : [remarkGfm, autolinkEnd, refsPlugin];
-  }, [breaks, activeChannels, activeMyHandle, mentionedHandles]);
+    return [remarkGfm, autolinkEnd, refsPlugin, ...(breaks ? [remarkBreaks] : []), ...(tldr ? [highlightTldr] : [])];
+  }, [breaks, tldr, activeChannels, activeMyHandle, mentionedHandles]);
   const scope = useMemo(() => createAttachmentScope(), [text, breaks]);
   const docPlugin = docReading?.scope.plugin;
   const rehypePlugins = useMemo(

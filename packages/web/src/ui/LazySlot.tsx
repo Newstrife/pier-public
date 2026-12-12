@@ -11,7 +11,7 @@ import {
 
 import type { EscapeLayerTier } from "../keyboard.ts";
 import { createRetryableLoader, describeLazyLoadFailure } from "../pwa/lazyChunk.ts";
-import { OUTLINE_BUTTON, PRIMARY_BUTTON } from "./bits.tsx";
+import { OUTLINE_BUTTON, PRIMARY_BUTTON, PAGE_NOTICE } from "./bits.tsx";
 import { SidePane } from "./SidePane.tsx";
 
 /** DOM id of the Agent Details panel body, referenced by the DM header `Details` toggle. */
@@ -190,7 +190,7 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
     const loadingNode = compact ? (
       <p className="border-b border-ink-200 px-4 py-2 text-xs text-ink-500 dark:border-ink-800">{loadingLabel}</p>
     ) : (
-      <p className="m-auto p-4 text-sm text-ink-500">{loadingLabel}</p>
+      <p className={PAGE_NOTICE}>{loadingLabel}</p>
     );
 
     return (

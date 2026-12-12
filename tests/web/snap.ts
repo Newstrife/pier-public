@@ -140,7 +140,7 @@ function describeWorld(world: SnapWorld): string {
   return [
     `Signed in as @${SNAP_NAMES.owner}; agents @${SNAP_NAMES.agent} and @${world.secondAgent}.`,
     `${world.channel} has a thread under message ${world.threadSeq}.`,
-    `Tasks: ${world.tasks.todo} todo, ${world.tasks.inProgress} in progress, ${world.tasks.answer} waits for an answer, ${world.tasks.approval} for an approval, ${world.tasks.done} done.`,
+    `Tasks: ${world.tasks.todo} todo, ${world.tasks.inProgress} in progress, ${world.tasks.answer} waits for an answer, ${world.tasks.approval} for an approval, ${world.tasks.questions} for a card of questions (${world.tasks.answeredQuestions} answered one), ${world.tasks.done} done.`,
     `Doc ${world.doc}.`,
   ].join("\n");
 }
@@ -151,8 +151,9 @@ Screenshots of the first screen of each route against an in-memory Pier with exa
 (1280×800) and phone (375×812 at 2×), light and dark. It builds the page from this checkout first.
 
 A route is a fragment (#/board), a path (/runs), @handle, or a reference (T-3, #general:3, D-1).
-The example data: #general with a thread under message 3, a DM with @keel, Tasks T-1 to T-5
-(todo, in progress, waiting for an answer, waiting for an approval, done), Doc D-1, Runs.
+The example data: #general with a thread under message 3, a DM with @keel, Tasks T-1 to T-7
+(todo, in progress, waiting for an answer, waiting for an approval, a card of questions answered,
+a card of questions waiting, done), Doc D-1, Runs.
 
   --out <dir>   Where the pictures go (default: .snap in the repository), as <dir>/<route>/<size>-<theme>.png.
 `;

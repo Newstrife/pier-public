@@ -12,7 +12,7 @@ import {
   resolveNewTaskChoice,
   resolveNewTaskHome,
 } from "../tasks/board.ts";
-import { ALERT, FIELD, PRIMARY_BUTTON } from "./bits.tsx";
+import { ALERT, FIELD, PRIMARY_BUTTON, FIELD_LABEL } from "./bits.tsx";
 import { ModalDialog, Select } from "./kit.tsx";
 import { messageOf, useActors, useChannels, useSession } from "./session.ts";
 
@@ -95,9 +95,9 @@ export function NewTaskDialog({
       finalFocus={finalFocus}
       title="New Task"
     >
-      <form onSubmit={(event) => void add(event)} className="space-y-3.5 px-4 py-4">
+      <form onSubmit={(event) => void add(event)} className="space-y-4 p-4">
         <div className="space-y-1.5">
-          <label htmlFor="new-task-title" className="block text-xs font-medium text-ink-600 dark:text-ink-400">
+          <label htmlFor="new-task-title" className={FIELD_LABEL}>
             Title
           </label>
           <input
@@ -119,7 +119,7 @@ export function NewTaskDialog({
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="min-w-0 space-y-1.5">
-            <span className="block text-xs font-medium text-ink-600 dark:text-ink-400">Assignee</span>
+            <span className={FIELD_LABEL}>Assignee</span>
             <Select
               label="Who the new Task is for"
               value={effectiveAssignee}
@@ -130,7 +130,7 @@ export function NewTaskDialog({
             />
           </div>
           <div className="min-w-0 space-y-1.5">
-            <span className="block text-xs font-medium text-ink-600 dark:text-ink-400">Home channel</span>
+            <span className={FIELD_LABEL}>Home channel</span>
             <Select
               label="Home channel of the new Task"
               value={effectiveHome.value}
@@ -151,7 +151,7 @@ export function NewTaskDialog({
             {problem}
           </p>
         )}
-        <div className="flex justify-end pt-0.5">
+        <div className="flex justify-end border-t border-ink-200 pt-3 dark:border-ink-700">
           <button type="submit" className={PRIMARY_BUTTON} disabled={requestBody === undefined || adding}>
             {adding ? "Adding…" : effectiveHome.unavailable === "loading" ? "Loading channels…" : "Add Task"}
           </button>

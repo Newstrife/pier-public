@@ -5,7 +5,7 @@ import { parseRef, type TaskFlowHolder } from "@pier/shared/protocol";
 import { ApiError } from "../api/client.ts";
 import { hashForRef, hashForTarget, withMessage } from "../routeHash.ts";
 import { describeNode, describeNow, formatSpan, groupFlow, spanOf, stretchLabel, timeByHolder, type NowTone } from "../tasks/flow.ts";
-import { CHIP, formatTime, LINK, TONE } from "./bits.tsx";
+import { CHIP, formatTime, LINK, TONE, PAGE_NOTICE } from "./bits.tsx";
 import { messageOf, useDisplayTimeZone, useSession, useTaskFlow } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 
@@ -20,7 +20,7 @@ function useNow(): number {
 }
 
 const NOW_TONE: Record<NowTone, string> = {
-  waiting: "bg-amber-50 ring-amber-600/25 dark:bg-amber-950/40 dark:ring-amber-400/30",
+  waiting: "bg-ink-50 ring-ink-200 dark:bg-ink-800/50 dark:ring-ink-700",
   working: "bg-sky-50 ring-sky-700/20 dark:bg-sky-950/40 dark:ring-sky-400/30",
   idle: "bg-ink-50 ring-ink-300/60 dark:bg-ink-800/40 dark:ring-ink-700/60",
   closed: "bg-ink-50 ring-ink-300/60 dark:bg-ink-800/40 dark:ring-ink-700/60",
@@ -52,7 +52,7 @@ export function TaskFlow({ taskRef }: { readonly taskRef: string }) {
 
   if (flow.data === undefined) {
     return flow.error === null ? (
-      <p className="m-auto p-4 text-sm text-ink-500">Loading…</p>
+      <p className={PAGE_NOTICE}>Loading…</p>
     ) : (
       <p role="alert" className="m-auto p-4 text-center text-sm text-red-700 dark:text-red-400">
         {flow.error instanceof ApiError && flow.error.code === "TASK_NOT_FOUND"
@@ -71,15 +71,15 @@ export function TaskFlow({ taskRef }: { readonly taskRef: string }) {
   const eventHash = (seq: number): string => withMessage(hashForTarget(data.ref), seq);
 
   return (
-    <section aria-label={`Flow of ${data.ref}`} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
-      <div className={`rounded-lg px-3 py-2.5 ring-1 ring-inset ${NOW_TONE[summary.tone]}`}>
+    <section aria-label={`Flow of ${data.ref}`} className="min-h-0 flex-1 overflow-y-auto px-[max(1rem,50%_-_31rem)] py-3 text-sm">
+      <div className={`rounded-xl px-3 py-3 ring-1 ring-inset ${NOW_TONE[summary.tone]}`}>
         <p className="font-semibold text-ink-900 dark:text-ink-50">
           <span className="sr-only">Now: </span>
           {summary.headline}
           {summary.detail !== null && <span className="font-normal text-ink-600 dark:text-ink-300"> · {summary.detail}</span>}
         </p>
         {data.current.waiting_note !== null && (
-          <p className="mt-1 line-clamp-3 text-xs break-words whitespace-pre-line text-ink-700 dark:text-ink-300">{data.current.waiting_note}</p>
+          <p className="mt-1.5 line-clamp-3 text-[13px] leading-5 break-words whitespace-pre-line text-ink-700 dark:text-ink-300">{data.current.waiting_note}</p>
         )}
         {data.current.needs.length > 0 && (
           <p className="mt-1 text-xs text-ink-600 dark:text-ink-300">
@@ -119,7 +119,7 @@ export function TaskFlow({ taskRef }: { readonly taskRef: string }) {
         )}
       </p>
 
-      <ol aria-label="Stretches" className="mt-3 space-y-3">
+      <ol aria-label="Stretches" className="mt-4 space-y-4">
         {groups.map(({ stretch, nodes }) => {
           const open = stretch.to === null;
           const current = open && stretch.holder.kind !== "done" && stretch.holder.kind !== "canceled";

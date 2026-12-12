@@ -1,186 +1,163 @@
-import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { CollabEdgeDto, CollabResponse } from "@pier/shared/protocol";
+import type { CollabActorDto, CollabResponse } from "@pier/shared/protocol";
 
-import { compactCount, exactCount } from "../agents/agentDetails.ts";
-import { dealingsOf, describeCounts, LABEL_SIZE, labelSize, layout, lineOpacity, MAP_HEIGHT, MAP_SIZE, MAP_WIDTH, ringLabels, totalOf } from "../collab/graph.ts";
-import { Icon } from "./bits.tsx";
+import { compactCount, exactCount, runtimeName } from "../agents/agentDetails.ts";
+import { describeCounts, totalOf } from "../collab/graph.ts";
+import { layout } from "../collab/layout.ts";
+import { ageOf, direction, duration, sameEdge, visibleNetwork, type Network, type Selected } from "../collab/network.ts";
+import { Avatar, Icon } from "./bits.tsx";
 import { Select } from "./kit.tsx";
 
-export type Selected = { readonly kind: "edge"; readonly from: string; readonly to: string } | { readonly kind: "actor"; readonly handle: string };
+const VIOLET = "text-working dark:text-purple-300";
+export const TEAL = "text-teal-700 dark:text-teal-300";
+export const RED = "text-signal-700 dark:text-signal-300";
+const PAPER = "bg-white dark:bg-ink-950";
+const MUTED = "text-xs text-ink-500 dark:text-ink-300";
 
-export const sameEdge = (selected: Selected | undefined, edge: Pick<CollabEdgeDto, "from" | "to">): boolean =>
-  selected?.kind === "edge" && selected.from === edge.from && selected.to === edge.to;
+const count = (n: number, all: number) => n === all ? exactCount(n) : `${n} of ${exactCount(all)}`;
 
-const BLUE = "text-sky-700 dark:text-sky-400";
-const TEAL = "text-teal-600 dark:text-teal-400";
-const SIGNAL = "text-signal-600 dark:text-signal-400";
-
-/** The names' size for the map as it is drawn now: larger in the SVG's units when the map is drawn small, as on a phone. */
-function useLabelSize(svgRef: RefObject<SVGSVGElement | null>): number {
-  const [size, setSize] = useState(LABEL_SIZE);
-  useLayoutEffect(() => {
-    const svg = svgRef.current;
-    if (svg === null) return;
-    const measure = (): void => {
-      const { width, height } = svg.getBoundingClientRect();
-      setSize(labelSize(width, height));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(svg);
-    return () => observer.disconnect();
-  }, [svgRef]);
-  return size;
+export interface Participant extends CollabActorDto {
+  readonly seed?: string | null | undefined;
+  readonly runtime?: string | null | undefined;
 }
 
 export function CollabMap({
-  data,
-  selected,
-  hovered,
-  onSelect,
-  onHover,
+  data, net, people, selected, hovered, onSelect, onHover,
 }: {
   readonly data: CollabResponse;
+  readonly net: Network;
+  readonly people: ReadonlyMap<string, Participant>;
   readonly selected: Selected | undefined;
   readonly hovered: Selected | undefined;
   onSelect(selected: Selected | undefined): void;
   onHover(hovered: Selected | undefined): void;
 }) {
-  const { nodes, paths } = useMemo(() => layout(data.actors, data.edges), [data]);
-  // Keep a chosen direction visible when the pointer crosses other paths on its way to the details.
-  const focus = selected?.kind === "edge" ? selected : hovered ?? selected;
-  const actor = focus?.kind === "actor" ? focus.handle : undefined;
-  const line = focus === undefined ? paths[0] : paths.find(({ edge }) => sameEdge(focus, edge));
-  const priority = actor !== undefined ? [actor] : line ? [line.edge.from, line.edge.to] : [];
-  const svgRef = useRef<SVGSVGElement>(null);
-  const size = useLabelSize(svgRef);
-  const labels = ringLabels(nodes, priority, size);
-  const center = MAP_SIZE / 2;
-  const person = nodes.find((node) => node.actor.handle === actor);
-  const sent = person && exactCount(totalOf(dealingsOf(person.actor.handle, data.edges).out));
+  const drawing = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(350);
+  useLayoutEffect(() => {
+    const chart = drawing.current;
+    if (!chart) return;
+    const measure = () => setWidth(chart.clientWidth || 350);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(chart);
+    return () => observer.disconnect();
+  }, []);
+  const compact = width < 580;
+  const view = useMemo(() => visibleNetwork(data, net, selected, compact), [data, net, selected, compact]);
+  const { nodes, paths, height, center } = useMemo(() => layout(view, net, width, compact), [view, net, width, compact]);
+  const { main, back } = view;
   const options = useMemo(() => [
     { value: null, label: "Everyone" },
     ...data.actors.map(({ handle }) => ({ value: handle, label: `@${handle}` })),
   ], [data]);
+  const focus = hovered?.kind === "edge" && !paths.some(({ edge }) => sameEdge(hovered, edge)) ? undefined : hovered;
+  const response = main?.replies ? main : back;
   return (
-    <figure className="min-w-0 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-xs lg:sticky lg:top-3 dark:border-ink-800 dark:bg-ink-950">
-      <div className="flex items-center justify-between gap-2 px-3 pt-3 sm:px-4">
-        <h2 className="flex items-baseline gap-2 text-sm font-semibold">
-          Network <span className="text-xs font-normal text-ink-500 dark:text-ink-400">{nodes.length} participants</span>
+    <figure className="min-w-0 p-2 pt-3 @min-[880px]:sticky @min-[880px]:top-0">
+      <div className="mb-4 flex items-center justify-between gap-2 px-1 sm:px-2">
+        <h2 className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold sm:text-sm">
+          {count(nodes.length, data.actors.length)} participants
+          <span className={`font-normal ${MUTED}`}>{count(paths.length, data.edges.length)} {data.edges.length === 1 ? "connection" : "connections"} shown</span>
         </h2>
         <Select<string | null>
           label="Focus on a participant"
           value={selected?.kind === "actor" ? selected.handle : null}
           options={options}
           onChange={(handle) => onSelect(handle === null ? undefined : { kind: "actor", handle })}
-          className="max-w-[45%] border-ink-200 px-2 py-1 text-xs font-medium dark:border-ink-700"
+          className="max-w-[45%] shrink-0 border-ink-200 px-2 py-1 text-xs font-medium dark:border-ink-700"
         />
       </div>
-      <svg
-        ref={svgRef}
-        viewBox={`${center - MAP_WIDTH / 2} -12 ${MAP_WIDTH} ${MAP_HEIGHT}`}
-        role="img"
-        aria-label={`Who reached whom. ${paths.length} connections between ${nodes.length} participants. Use the list or participant picker to inspect them.`}
-        className="mx-auto block max-h-[60dvh] w-full max-w-[680px] touch-manipulation select-none"
-      >
-        <g fill="none" className="stroke-ink-100 dark:stroke-ink-800">
-          {[60, 120, 180].map((radius) => (
-            <circle key={radius} cx={center} cy={center} r={radius} strokeDasharray={radius === 180 ? "4 6" : "2 6"} strokeWidth={1.5} />
-          ))}
-        </g>
-        {paths.toReversed().map(({ edge, total, d, width, head }) => {
-          const highlight = line?.edge === edge;
-          const outgoing = actor === edge.from;
-          const related = outgoing || actor === edge.to;
-          const base = lineOpacity(total, paths[0]?.total ?? 1, paths.length);
-          const tone = highlight ? SIGNAL : related && !outgoing ? TEAL : BLUE;
-          const opacity = highlight || related ? 1 : focus ? Math.min(0.07, base / 4) : base;
-          const target: Selected = { kind: "edge", from: edge.from, to: edge.to };
-          return (
-            <g
-              key={`${edge.from} ${edge.to}`}
-              data-collab-edge={`${edge.from}>${edge.to}`}
-              className={`cursor-pointer ${tone}`}
-              opacity={opacity}
-              onClick={() => onSelect(target)}
-              onPointerEnter={(event) => { if (event.pointerType !== "touch") onHover(target); }}
-              onPointerLeave={() => onHover(undefined)}
-            >
-              <title>{`@${edge.from} → @${edge.to} · ${describeCounts(edge)}`}</title>
-              <path d={d} fill="none" stroke="transparent" strokeWidth={Math.max(10, width + 5)} />
-              <path d={d} fill="none" stroke="currentColor" strokeWidth={highlight || related ? Math.max(2.5, width) : width} />
-              <polygon points={head} fill="currentColor" />
-            </g>
-          );
-        })}
-        {/* Paint the focused arrow above crossings without moving its pointer target. */}
-        {line && (
-          <g pointerEvents="none" className={SIGNAL}>
-            <path d={line.d} fill="none" stroke="currentColor" strokeWidth={Math.max(2.5, line.width)} />
-            <polygon points={line.head} fill="currentColor" />
-            {focus && line.fitsCount && (
-              <text x={line.labelX} y={line.labelY} textAnchor="middle" dominantBaseline="central" className="fill-current stroke-white text-[18px] font-semibold dark:stroke-ink-950" paintOrder="stroke" strokeWidth={5}>
-                {line.total}
-              </text>
-            )}
-          </g>
+      <div ref={drawing} className="relative mx-auto w-full max-w-[750px] touch-manipulation select-none" style={{ height }}>
+        <svg width="100%" height={height} role="img" aria-label="Thicker arrows show more interactions. Select a participant or use the list to inspect any direction.">
+          {paths.toReversed().map(({ edge, width: weight, d, tip, central }) => {
+            const target = direction(edge);
+            const lit = focus?.kind === "actor" ? edge.from === focus.handle || edge.to === focus.handle : sameEdge(focus, edge);
+            const color = edge.ask_open ? "text-signal-500 dark:text-signal-400"
+              : central || lit ? VIOLET : "text-[#cebbdc] dark:text-purple-400/55";
+            const size = Math.min(compact ? 9 : 13, 6 + weight);
+            return (
+              <g key={`${edge.from} ${edge.to}`} data-collab-edge={`${edge.from}>${edge.to}`}
+                className={`cursor-pointer ${color}`} opacity={focus && !lit ? 0.22 : 1}
+                onClick={() => onSelect(target)}
+                onPointerEnter={(e) => { if (e.pointerType !== "touch") onHover(target); }}
+                onPointerLeave={() => onHover(undefined)}>
+                <title>{`@${edge.from} → @${edge.to} · ${describeCounts(edge)}`}</title>
+                <path d={d} stroke="transparent" strokeWidth={16} fill="none" />
+                <path d={d} stroke="currentColor" strokeWidth={lit ? Math.max(3, weight) : weight} fill="none" />
+                <path transform={tip} d={`M2 0 L${-size} ${-size * 0.56} L${-size} ${size * 0.56}Z`} fill="currentColor" />
+              </g>
+            );
+          })}
+        </svg>
+        {paths.map(({ edge, central, middle }) => central && (
+          <button key={edge.from} type="button" onClick={() => onSelect(direction(edge))}
+            aria-label={`@${edge.from} → @${edge.to} · ${exactCount(totalOf(edge))}`}
+            className={`absolute -translate-x-1/2 -translate-y-1/2 rounded px-1 font-bold tabular-nums ${PAPER} ${edge.ask_open ? RED : VIOLET} ${compact ? "text-base" : "text-xl"}`}
+            style={{ left: width / 2, top: middle.y + (edge === main ? -1 : 1) * (compact ? 14 : 20) }}>
+            {compactCount(totalOf(edge))}
+          </button>
+        ))}
+        {response?.replies && (
+          <button type="button" onClick={() => onSelect(direction(response))}
+            title={`@${response.to} replied to @${response.from}.`}
+            aria-label={`@${response.to} replied to @${response.from} ${exactCount(response.replies.count)} ${response.replies.count === 1 ? "time" : "times"}. The median response time was ${duration(response.replies.median_ms)}. Open this direction.`}
+            className={`absolute left-1/2 -translate-1/2 whitespace-nowrap rounded text-xs font-semibold ${PAPER} ${TEAL}`}
+            style={{ top: center }}>
+            <span className="flex items-center justify-center gap-1">
+              <Icon name="backlink" className={`size-3.5 ${response === back ? "-scale-x-100" : ""}`} />
+              {compactCount(response.replies.count)} {response.replies.count === 1 ? "reply" : "replies"}
+            </span>
+            {duration(response.replies.median_ms)} median
+          </button>
         )}
-        {nodes.map(({ actor: { handle, kind }, x, y, r, received }) => {
-          const label = labels.get(handle);
-          const lit = priority.includes(handle);
+        {nodes.map(({ handle, x, y, radius, labelWidth }, index) => {
+          const actor = people.get(handle)!;
           const target: Selected = { kind: "actor", handle };
-          const count = compactCount(received);
+          const wait = net.waits.get(handle);
+          const age = wait && ageOf(wait, data.until);
+          const runtime = actor.runtime === "claude" ? "Claude" : actor.runtime === "antigravity" ? "Gemini"
+            : actor.runtime ? runtimeName(actor.runtime) : actor.kind === "human" ? "Human" : "Agent";
+          const active = selected?.kind === "actor" && selected.handle === handle;
           return (
-            <g
-              key={handle}
-              data-collab-actor={handle}
-              className="cursor-pointer"
+            <button type="button" key={handle} data-collab-actor={handle} aria-label={`Focus on @${handle}`} aria-pressed={active}
+              title={`@${handle} · ${runtime}${wait ? ` · ${wait.count} waiting` : ""}${age ? ` · oldest ${age}` : ""}`}
+              className="group absolute flex -translate-x-1/2 flex-col items-center rounded-md"
+              style={{ left: x, top: y - radius, width: labelWidth }}
               onClick={() => onSelect(target)}
-              onPointerEnter={(event) => { if (event.pointerType !== "touch") onHover(target); }}
-              onPointerLeave={() => onHover(undefined)}
-              textAnchor="middle"
-            >
-              <title>{`@${handle} was reached ${exactCount(received)} ${received === 1 ? "time" : "times"}.`}</title>
-              {lit && <circle cx={x} cy={y} r={r + 4} fill="none" strokeWidth={2.5} className="stroke-signal-500 dark:stroke-signal-400" />}
-              <circle
-                cx={x} cy={y} r={r}
-                className={kind === "human"
-                  ? "fill-amber-100 stroke-amber-600 dark:fill-amber-950 dark:stroke-amber-400"
-                  : "fill-sky-50 stroke-sky-700 dark:fill-sky-950 dark:stroke-sky-400"}
-                strokeWidth={2}
-              />
-              {r >= 12 && (
-                <text x={x} y={y} dominantBaseline="central" pointerEvents="none" fontSize={Math.min(18, 3 * r / count.length)} className="fill-ink-900 font-semibold tabular-nums dark:fill-ink-50">
-                  {count}
-                </text>
+              onPointerEnter={(e) => { if (e.pointerType !== "touch") onHover(target); }}
+              onPointerLeave={() => onHover(undefined)}>
+              <span className={`${actor.kind === "human" ? "rounded-full" : "rounded-xl"} ${PAPER} ${wait ? "outline-2 outline-offset-2 outline-signal-500 dark:outline-signal-400" : ""}`}>
+                <Avatar handle={handle} agent={actor.kind === "agent"} seed={actor.seed} size={radius === 24 ? "medium" : radius === 18 ? "normal" : "small"} />
+              </span>
+              <span className={`mt-1 block max-w-full truncate px-0.5 font-semibold group-hover:underline ${PAPER} ${active ? VIOLET : ""} ${index < 2 ? "text-sm" : "text-xs"}`}>@{handle}</span>
+              <span className={`max-w-full truncate px-0.5 ${PAPER} ${MUTED}`}>{runtime}</span>
+              {wait && (
+                <span className={`flex max-w-full items-center gap-0.5 rounded text-xs font-semibold ${PAPER} ${RED}`}>
+                  <Icon name="clock" className="size-3" />
+                  <span className="truncate">{wait.count}{age && ` · ${age}`}</span>
+                </span>
               )}
-              {label && (
-                <text x={label.x} y={label.y} dominantBaseline="central" fontSize={size} className={`font-mono ${lit ? "fill-signal-700 font-semibold dark:fill-signal-300" : "fill-ink-700 dark:fill-ink-200"}`}>
-                  {label.text}
-                </text>
-              )}
-            </g>
+            </button>
           );
         })}
-      </svg>
-      <figcaption className="border-t border-ink-100 px-3 py-3 text-xs text-ink-600 sm:px-4 dark:border-ink-800 dark:text-ink-300">
-        {line ? (
-          <button type="button" onClick={() => onSelect({ kind: "edge", from: line.edge.from, to: line.edge.to })}
-            className="flex w-full items-center gap-2 text-left">
-            <span className={`shrink-0 font-medium ${SIGNAL}`}>{focus ? "Connection" : "Busiest"}</span>
-            <span className="min-w-0 flex-1 wrap-anywhere text-sm font-semibold text-ink-900 dark:text-ink-100">@{line.edge.from} → @{line.edge.to}</span>
-            <span className="text-sm font-semibold tabular-nums">{exactCount(totalOf(line.edge))}</span>
+      </div>
+      <figcaption>
+        <div className={`flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pb-3 sm:gap-x-6 ${MUTED}`}>
+          <span className="flex items-center gap-1"><Icon name="send" className={`size-4 rotate-90 ${VIOLET}`} />Interactions</span>
+          <span className="flex items-center gap-1"><Icon name="clock" className={`size-4 ${RED}`} />Waiting · oldest</span>
+          <span className="flex items-center gap-1"><Icon name="backlink" className={`size-4 ${TEAL}`} />Replies</span>
+        </div>
+        {main && (
+          <button type="button" onClick={() => onSelect(direction(main))}
+            className="flex w-full items-center gap-2 border-t border-ink-100 px-1 pt-3 pb-1 text-left text-xs sm:px-2 sm:text-sm dark:border-ink-800">
+            <span className={`shrink-0 text-xs font-semibold ${VIOLET}`}>{selected ? "Connection" : "Busiest pair"}</span>
+            <b className="min-w-0 wrap-anywhere">@{main.from} {back ? "&" : "→"} @{main.to}</b>
+            <span className="ml-auto text-right font-semibold">{exactCount(net.pairTotal(main))} {net.pairTotal(main) === 1 ? "interaction" : "interactions"}</span>
             <Icon name="next" />
           </button>
-        ) : person && (
-          <div className="flex flex-wrap items-center gap-x-3">
-            <span className="min-w-0 truncate text-sm font-semibold">@{actor}</span>
-            <span className={BLUE}>Outgoing · {sent}</span>
-            <span className={TEAL}>Incoming · {exactCount(person.received)}</span>
-          </div>
         )}
-        <p className="mt-1">Larger circles received more. Thicker arrows show more interactions.</p>
       </figcaption>
     </figure>
   );

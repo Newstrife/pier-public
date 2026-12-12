@@ -8,6 +8,8 @@
 
 import {
   WORKSPACE_USAGE_DIMENSIONS,
+  type ManagedAgentDto,
+  type RunnerDto,
   type UsageSummaryDto,
   type UsageTokens,
   type UsageValue,
@@ -503,6 +505,35 @@ export interface RankedBreakdownRow {
   readonly value: UsageValue;
   /** `0`..`100` share of the active scope's metric tokens. */
   readonly sharePercent: number;
+}
+
+interface AgentUsageRow {
+  readonly handle: string;
+  readonly settings: ManagedAgentDto | undefined;
+  readonly model: string;
+  readonly usage: RankedBreakdownRow | undefined;
+}
+
+/** Keep the chart's ranking and shares intact. An agent without Runs has settings but no series to filter by. */
+export function agentUsageRows(
+  ranked: readonly RankedBreakdownRow[],
+  agents: readonly ManagedAgentDto[],
+  runners: readonly Pick<RunnerDto, "id" | "runtimes">[],
+): AgentUsageRow[] {
+  const usageByHandle = new Map(ranked.map((row) => [row.series.agent_handle ?? row.series.key, row]));
+  const settingsByHandle = new Map(agents.map((agent) => [agent.handle, agent]));
+  const catalogs = new Map(runners.map((runner) => [runner.id, runner.runtimes]));
+  const handles = new Set([...usageByHandle.keys(), ...settingsByHandle.keys()]);
+  return Array.from(handles, (handle) => {
+    const settings = settingsByHandle.get(handle);
+    let model = settings?.model ?? "—";
+    if (settings?.model === null && settings.runtime !== null) {
+      const catalog = settings.runner_id === null ? undefined : catalogs.get(settings.runner_id)?.[settings.runtime];
+      const usual = catalog?.status === "ok" ? catalog.models.find((entry) => entry.default) : undefined;
+      model = usual ? `${usual.id} (default)` : "Default model";
+    }
+    return { handle, settings, model, usage: usageByHandle.get(handle) };
+  });
 }
 
 /**

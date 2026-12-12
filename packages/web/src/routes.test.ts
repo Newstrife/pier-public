@@ -80,8 +80,8 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/activity?task=T-0")).toEqual({ kind: "activity" });
     expect(placeFromHash(BOARD_HASH)).toEqual({ kind: "board" });
     expect(placeFromHash(RUNS_HASH)).toEqual({ kind: "runs" });
-    expect(placeFromHash("#/agent-dms")).toEqual({ kind: "agent_dms" });
-    expect(placeFromHash("#/agent-dms?x=1")).toBeUndefined();
+    // A link to the retired Agent DMs page opens the collaboration map.
+    expect(placeFromHash("#/agent-dms")).toEqual({ kind: "collab", period: "7d" });
     expect(placeFromHash("#/c/runs")).toEqual({ kind: "conversation", target: "#runs" });
     expect(targetFromHash(BOARD_HASH)).toBeUndefined();
     expect(placeFromHash(hashForTarget("T-42"))).toEqual({ kind: "conversation", target: "T-42" });

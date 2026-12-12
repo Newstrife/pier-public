@@ -54,6 +54,7 @@ import { DOC_HELP, docCommand } from "./doc.ts";
 import { HELP } from "./help.ts";
 import { agentsCommand, runnersCommand } from "./manage.ts";
 import { TASK_HELP, taskCommand } from "./task.ts";
+import { USAGE_HELP, usageCommand } from "./usage.ts";
 import { formatVersionReport, versionReport } from "./version.ts";
 import { wakeCommand } from "./wake.ts";
 
@@ -523,6 +524,7 @@ const COMMANDS: Record<Exclude<PierCommand, "daemon">, (context: Context, args: 
   debug: (context, args) => debugCommand({ ...context, print }, args),
   attach: (context, args) => attach(context, args, targetFrom(args[0])),
   download,
+  usage: usageCommand,
 };
 
 interface DaemonModule {
@@ -560,7 +562,7 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
   const [name, ...args] = [...own.filter((argument) => argument !== "--json"), ...(split === -1 ? [] : argv.slice(split))];
 
   if (name === undefined || name === "help" || own.includes("--help") || own.includes("-h")) {
-    print(name === "task" ? TASK_HELP : name === "doc" ? DOC_HELP : name === "debug" ? DEBUG_HELP : HELP);
+    print(name === "task" ? TASK_HELP : name === "doc" ? DOC_HELP : name === "debug" ? DEBUG_HELP : name === "usage" ? USAGE_HELP : HELP);
     return EXIT.done;
   }
   // Needs no token: what cannot be asked is said to be unknown.

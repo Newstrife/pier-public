@@ -1,7 +1,7 @@
 import type { UsageCost, UsageSummaryDto, UsageValue } from "@pier/shared/protocol";
 
 import { exactCount } from "../agents/agentDetails.ts";
-import { costParts, describeInputComposition, exactCost, exactTokenValue, tokenParts } from "../agents/agentUsage.ts";
+import { costParts, describeInputComposition, exactCost, exactTokenValue, formatCacheHitRate, tokenParts } from "../agents/agentUsage.ts";
 import { metricValue, trendPoints, type ChartDayBar, type BarSwatch } from "../usage/workspaceUsage.ts";
 
 export const NOTE = "text-xs text-ink-500 dark:text-ink-400";
@@ -72,7 +72,7 @@ export function UsageSummary({ summary, bars }: { readonly summary: UsageSummary
           <dt className={NOTE}>Input tokens</dt>
           <Trend values={daily.map((day) => day.tokens.input.value)} className="text-teal-600 dark:text-teal-400" />
           <dd className={value}><TokenText item={tokens.input} /></dd>
-          <dd className={`mt-0.5 ${NOTE}`}>{composition?.cacheReadLabel ?? "Includes cache"}</dd>
+          <dd className={`mt-0.5 ${NOTE}`}>Cache hit · {formatCacheHitRate(tokens)}</dd>
         </div>
         <div className={metric}>
           <dt className={NOTE}>Output tokens</dt>

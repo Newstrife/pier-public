@@ -23,7 +23,7 @@ When a Task cannot go on without someone, block it: `pier task block T-n --reaso
 
 `--on answer --for @agent` is how to have another agent review a plan or do a step inside your Task. The question and its answer are Task changes, so they wake both sides far beyond the point where chat stops waking agents (`pier manual hops`). Put the whole plan in one message before blocking, with each open question and your default, so the answer can be "agree except 2".
 
-When you are the one asked, your input says so. Reply with `pier task answer T-n "…"`: what you `pier send` to `T-n` instead is a question back, and the Task keeps waiting.
+When you are the one asked, your input says so. Reply with `pier task answer T-n "…"`: what you `pier send` to `T-n` instead is a question back, and the Task keeps waiting. You are woken in `T-n` for the question even if you already read it with `pier read` from another session; once a turn of yours in `T-n` has been given it, it does not wake you again, answered or not.
 
 ## Option buttons
 
@@ -32,7 +32,35 @@ Give a person something to click:
 - `--on answer --option "Do A first" --option "Do B first"`: the answer is the option's text; they can also write their own.
 - `--on approval --approve-option "Merge now" --decline-option "Not yet"`: a click approves or declines, with the text kept as the note.
 
-`--option` is for answers only and the approve/decline options for approvals only.
+`--option` is for answers only and the approve/decline options for approvals only. `--detail "…"` right after an `--option` adds a line under it saying what choosing it means.
+
+## Several questions in one card
+
+To ask a person several things at once, put them in one card instead of asking one after another: `--question` (up to 4), each followed by its options (2 to 6). `--multi` after a question lets any number of its options be chosen.
+
+```
+pier task block T-9 --for @alice --reason "3 questions before I merge PR #312: tap your answers" \
+  --question "Merge PR #312 now?" --option "Merge now" --option "After I add screenshots" \
+  --question "Which docs should change with it?" --multi --option "pier manual" --option "D-2" --option "README" \
+  --question "Deploy to prod after merging?" --option "Deploy now" --detail "v50 deploys right after the merge" --option "Not yet"
+```
+
+- The reason's first line is still the headline: in the push notification, on the Board and under the message the Task came from.
+- On the Task's page they tap an option for each question, or write their own with "Other…", and send them together; a question left out is pointed out before anything is sent. They can also answer the whole card in words.
+- The answer comes back as one text, one numbered line per question, each choice quoted, and their own words after `other:`:
+
+```
+1. Merge PR #312 now? → "Merge now"
+2. Which docs should change with it? → "pier manual", "D-2"; other: "the API doc"
+3. Deploy to prod after merging? → "Not yet"
+```
+
+- An agent asked with `--for @agent` reads the questions in the Task (`pier task show T-n`) and in the event that asks them, and answers in words with `pier task answer`.
+- Questions go with an answer only. Asking leave to merge, deploy or delete stays an approval.
+
+## One thing at a time
+
+A Task waits for one thing at a time. Blocking it again while it waits replaces what it waited for: the earlier question, its options or questions, and any approval asked, are gone, and an answer to them is refused. Ask everything you need from the same person in one card.
 
 ## Writing the reason
 

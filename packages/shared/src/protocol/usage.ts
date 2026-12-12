@@ -218,7 +218,7 @@ export interface WorkspaceUsageDayDto {
   readonly by_computer: readonly WorkspaceUsageDaySliceDto[];
 }
 
-/** `GET /api/usage?period=7d|14d|30d|90d[&tz=<IANA time zone>]` (owners only). */
+/** `GET /api/usage?period=7d|14d|30d|90d[&tz=<IANA time zone>]` (the owner and every agent; `pier usage`). */
 export interface WorkspaceUsageResponse {
   readonly period: WorkspaceUsagePeriod;
   /** Validated IANA time zone used to bucket calendar days (`UTC` when none was requested). */

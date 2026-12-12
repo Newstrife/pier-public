@@ -116,6 +116,21 @@ export interface TaskWaitingOption {
    * Without it, choosing it answers with its text.
    */
   readonly decision?: TaskDecision | undefined;
+  /** Only with an answer: a line under the option saying what choosing it means. */
+  readonly detail?: string | undefined;
+}
+
+/**
+ * One of the questions a card asks at once with an answer (T-473): whoever is asked taps an option of each, or
+ * writes their own, and sends them together. Kept on the workroom event that asked, like the options of one question.
+ */
+export interface TaskWaitingQuestion {
+  /** The question, as the one answering reads it. */
+  readonly text: string;
+  /** Any number of its options may be chosen; otherwise one. */
+  readonly multi?: true | undefined;
+  /** In the order given; none decides anything. */
+  readonly options: readonly TaskWaitingOption[];
 }
 
 /**
@@ -164,6 +179,11 @@ export interface TaskWaitingActionDto {
 /** At most this many options with an answer; an approval has one to approve and one to decline at most. */
 export const MAX_TASK_WAITING_OPTIONS = 6;
 export const MAX_TASK_WAITING_OPTION_LENGTH = 80;
+export const MAX_TASK_WAITING_OPTION_DETAIL_LENGTH = 200;
+/** A card asks this many questions at most, each with at least two options and at most `MAX_TASK_WAITING_OPTIONS`. */
+export const MAX_TASK_WAITING_QUESTIONS = 4;
+export const MIN_TASK_WAITING_QUESTION_OPTIONS = 2;
+export const MAX_TASK_WAITING_QUESTION_LENGTH = 200;
 
 /** A person's approval, or refusal, of what a Task waited for. */
 export interface TaskDecisionDto {
@@ -229,6 +249,11 @@ export interface TaskDto {
    * and absent from older servers.
    */
   readonly waiting_options?: readonly TaskWaitingOption[] | undefined;
+  /**
+   * The questions asked at once with the answer it waits for now, in the order given: empty when it asks none (one
+   * question, maybe with `waiting_options`), and absent from older servers.
+   */
+  readonly waiting_questions?: readonly TaskWaitingQuestion[] | undefined;
   /**
    * What approving the request it waits for has the server do (an admin agent's request; only an owner approves it,
    * and only on what it saw: `waiting_event_id`). Null when approving does nothing but record the decision; absent
@@ -316,6 +341,12 @@ export interface UpdateTaskBody {
    * Pier. Left out when what it waits for is said anew, it offers none. Different options are a new question.
    */
   readonly waiting_options?: readonly TaskWaitingOption[] | undefined;
+  /**
+   * Several questions to ask at once, with status `waiting` and `waiting_on: answer`: one to four, each with two to
+   * six options, instead of `waiting_options`. Like the options, they belong to what is asked now: left out when it
+   * is said anew, it asks none, and different questions (or options, details, or which allow several) are a new question.
+   */
+  readonly waiting_questions?: readonly TaskWaitingQuestion[] | undefined;
   /**
    * With `waiting_on: approval`, by an admin agent: what the server is to do once an owner approves. The server writes
    * the request's note from it (`waiting_note`, when given, is added as why) and the options to tap; like any approval,

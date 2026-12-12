@@ -279,16 +279,50 @@ export function TaskOverview({
     (!inSidebar || asking) &&
     (task.waiting_note !== null || (!inSidebar && (mayDecide || answerable)));
 
+  // Keep status changes separate from the answers. A narrow pane leaves the title row to the request.
+  const moves = closing === undefined && deciding === undefined && (
+    <div className={`flex flex-wrap items-center gap-1.5 ${inSidebar ? "mt-2" : ""}`}>
+      {movesFrom(task.status)
+        .filter((to) => !to.secondary)
+        .map((to) => (
+          <button
+            key={to.status}
+            ref={(node) => {
+              if (node === null) moveButtonRefs.current.delete(to.status);
+              else moveButtonRefs.current.set(to.status, node);
+            }}
+            type="button"
+            className={OUTLINE_BUTTON}
+            disabled={busy}
+            onClick={() => move(to)}
+          >
+            {to.label}
+          </button>
+        ))}
+      <MoreMenu
+        label={`More for ${task.ref}`}
+        disabled={busy}
+        triggerRef={moreMovesButtonRef}
+        actions={movesFrom(task.status)
+          .filter((to) => to.secondary)
+          .map((to) => ({ label: to.label, danger: to.status === "canceled", onSelect: () => move(to) }))}
+      />
+    </div>
+  );
+
   const Wrapper = inSidebar ? "div" : "section";
 
   return (
-    <Wrapper aria-label={inSidebar ? undefined : `Task ${task.ref}`} className={`border-b border-ink-200 px-4 py-3 text-sm dark:border-ink-800 ${inSidebar ? "" : "max-h-[calc(var(--app-height,100dvh)*0.55)] overflow-y-auto"}`}>
+    <Wrapper aria-label={inSidebar ? undefined : `Task ${task.ref}`} className={`border-b border-ink-200 bg-ink-50 px-[max(1rem,50%_-_31rem)] text-sm dark:border-ink-800 dark:bg-ink-950/50 ${inSidebar ? "py-2" : "max-h-[calc(var(--app-height,100dvh)*0.55)] overflow-y-auto py-3"}`}>
       {(!inSidebar || !(mayDecide || answerable)) && (
-        <p ref={titleRef} className="text-base leading-snug font-semibold break-words">
-          {task.title}
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <p ref={titleRef} className={`min-w-0 leading-snug font-bold break-words ${inSidebar ? "text-base" : "text-xl tracking-[-0.015em]"}`}>
+            {task.title}
+          </p>
+          {!inSidebar && moves}
+        </div>
       )}
-      <p className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${META}`}>
+      <p className={`not-first:mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${META}`}>
         {!inSidebar && <span className={`${CHIP} ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>{statusLabel(task)}</span>}
         {liveActivity !== null && (
           <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-ink-700 dark:text-ink-300">
@@ -397,7 +431,7 @@ export function TaskOverview({
         />
       )}
       {task.result !== null && (
-        <div className={`${writtenClass} mt-3 rounded-lg bg-ink-50 px-3 py-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-800/40 dark:ring-ink-700/60`}>
+        <div className={`${writtenClass} mt-3 rounded-xl bg-white px-3 py-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-800/70 dark:ring-ink-700/60`}>
           <Markdown text={task.result.summary} />
         </div>
       )}
@@ -452,38 +486,8 @@ export function TaskOverview({
         </p>
       ))}
 
-      {closing === undefined ? (
-        // Approving and declining are above, with what the Task waits for; a decision being written hides the moves.
-        deciding === undefined && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            {movesFrom(task.status)
-              .filter((to) => !to.secondary)
-              .map((to) => (
-                <button
-                  key={to.status}
-                  ref={(node) => {
-                    if (node === null) moveButtonRefs.current.delete(to.status);
-                    else moveButtonRefs.current.set(to.status, node);
-                  }}
-                  type="button"
-                  className={OUTLINE_BUTTON}
-                  disabled={busy}
-                  onClick={() => move(to)}
-                >
-                  {to.label}
-                </button>
-              ))}
-            <MoreMenu
-              label={`More for ${task.ref}`}
-              disabled={busy}
-              triggerRef={moreMovesButtonRef}
-              actions={movesFrom(task.status)
-                .filter((to) => to.secondary)
-                .map((to) => ({ label: to.label, danger: to.status === "canceled", onSelect: () => move(to) }))}
-            />
-          </div>
-        )
-      ) : (
+      {inSidebar && moves}
+      {closing !== undefined && (
         <div className="mt-3">
           <textarea
             rows={2}

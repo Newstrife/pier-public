@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import type { LoginBody, MeResponse } from "@pier/shared/protocol";
 
 import { ApiError, signIn } from "../api/client.ts";
-import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark } from "./bits.tsx";
+import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark, FIELD_LABEL } from "./bits.tsx";
 import { messageOf } from "./session.ts";
 
 export interface LoginProps {
@@ -13,7 +13,6 @@ export interface LoginProps {
 }
 
 const INPUT = `${FIELD} mt-1.5 w-full py-2`;
-const LABEL = "block text-[13px] font-medium text-ink-700 dark:text-ink-300";
 
 /** Signs in with a handle and password, or with an API token. Either way the server keeps the page signed in with a cookie. */
 export function Login({ notice, onSignedIn }: LoginProps) {
@@ -54,14 +53,14 @@ export function Login({ notice, onSignedIn }: LoginProps) {
   return (
     <div className="flex h-full flex-col items-center overflow-y-auto bg-ink-100 px-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] dark:bg-ink-950">
       <div className="my-auto flex w-full max-w-sm flex-col items-center">
-        <p aria-hidden="true" className="mb-7">
+        <p aria-hidden="true" className="mb-6">
           <Wordmark large />
         </p>
         <form
           onSubmit={(event) => void submit(event)}
-          className="w-full rounded-xl bg-white p-7 shadow-sm ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-800"
+          className="w-full rounded-2xl bg-white p-5 shadow-sm ring-1 ring-ink-200 sm:p-7 dark:bg-ink-900 dark:ring-ink-800"
         >
-        <h1 className="text-lg font-semibold tracking-tight">Sign in</h1>
+        <h1 className="font-serif text-xl leading-tight font-[680] tracking-tight">Sign in</h1>
         {notice !== undefined && (
           <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm break-words text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             {notice}
@@ -69,7 +68,7 @@ export function Login({ notice, onSignedIn }: LoginProps) {
         )}
         {withToken ? (
           <>
-            <label htmlFor="token" className={`${LABEL} mt-5`}>
+            <label htmlFor="token" className={`${FIELD_LABEL} mt-5`}>
               API token
             </label>
             <input
@@ -86,7 +85,7 @@ export function Login({ notice, onSignedIn }: LoginProps) {
           </>
         ) : (
           <>
-            <label htmlFor="handle" className={`${LABEL} mt-5`}>
+            <label htmlFor="handle" className={`${FIELD_LABEL} mt-5`}>
               Handle
             </label>
             <input
@@ -99,7 +98,7 @@ export function Login({ notice, onSignedIn }: LoginProps) {
               placeholder="owner"
               className={INPUT}
             />
-            <label htmlFor="password" className={`${LABEL} mt-4`}>
+            <label htmlFor="password" className={`${FIELD_LABEL} mt-4`}>
               Password
             </label>
             <input
@@ -130,7 +129,7 @@ export function Login({ notice, onSignedIn }: LoginProps) {
         >
           {withToken ? "Sign in with a password instead" : "Sign in with an API token instead"}
         </button>
-        <p className="mt-5 border-t border-ink-100 pt-4 text-xs leading-relaxed text-ink-400 dark:border-ink-800">
+        <p className="mt-5 border-t border-ink-100 pt-4 text-xs leading-relaxed text-ink-500 dark:border-ink-800 dark:text-ink-400">
           Set a password with <code className="font-mono">pier-server password &lt;handle&gt;</code>. The page keeps you signed in with a
           cookie for 30 days; it never stores your token.
         </p>

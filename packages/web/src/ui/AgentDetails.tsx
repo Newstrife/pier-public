@@ -243,7 +243,7 @@ function DetailsBody({
       <div
         role="tablist"
         aria-label="Agent details sections"
-        className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-ink-200 bg-white/60 px-3 dark:border-ink-800 dark:bg-ink-950/40"
+        className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-ink-200 bg-white px-3 dark:border-ink-800 dark:bg-ink-950/60"
       >
         {AGENT_DETAIL_TABS.map((item) => {
           const selected = item === tab;
@@ -266,7 +266,7 @@ function DetailsBody({
               onKeyDown={onTabKeyDown}
               className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset ${
                 selected
-                  ? "text-ink-950 after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-signal-500 dark:text-white"
+                  ? "font-semibold text-ink-950 after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-signal-500 dark:text-white"
                   : "text-ink-500 hover:text-ink-800 dark:text-ink-400 dark:hover:text-ink-200"
               }`}
             >
@@ -372,7 +372,7 @@ function DetailsBody({
                   </div>
                 </div>
 
-                <dl className="mt-2.5 divide-y divide-ink-100 overflow-hidden rounded-lg border border-ink-200 bg-white text-sm dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/60">
+                <dl className="mt-3 divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-200 bg-white text-sm dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/60">
                   <ConfigRow name="Runtime">
                     {agent.runtime === null ? (
                       <span className={UNSET}>None set</span>
@@ -489,7 +489,7 @@ function AgentCurrentWork({
       </div>
 
       {snapshot?.pool != null && (
-        <div className="mt-1.5 rounded-lg border border-ink-200/80 bg-white px-3 py-2 dark:border-ink-800 dark:bg-ink-950/50">
+        <div className="mt-2 rounded-lg bg-ink-100/80 px-3 py-2.5 dark:bg-ink-800/60">
           <p className="text-xs break-words text-ink-600 dark:text-ink-400">
             Shares{" "}
             <span className="inline-flex items-center gap-1 align-text-bottom font-medium text-ink-700 dark:text-ink-300">
@@ -552,7 +552,7 @@ function AgentCurrentWork({
           {snapshot.queued.map((entry) => (
             <li
               key={`queued-${entry.wake.conversation?.id ?? entry.wake.since}`}
-              className="rounded-lg border border-amber-300/80 bg-amber-50/40 px-3 py-2.5 dark:border-amber-500/40 dark:bg-amber-950/20"
+              className="rounded-xl border border-amber-300/50 bg-amber-50/25 px-3 py-3 dark:border-amber-500/30 dark:bg-amber-950/15"
             >
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm break-words">
                 <span className={`${CHIP} ${TONE.amber}`}>{entry.label}</span>
@@ -604,7 +604,7 @@ function LiveWorkRunCard({
   const ask = askEntry(entry.run.side_question);
 
   return (
-    <li className="rounded-lg border border-ink-200 bg-white px-3 py-2.5 dark:border-ink-800 dark:bg-ink-950/60">
+    <li className="rounded-xl border border-ink-200 bg-white px-3 py-3 dark:border-ink-800 dark:bg-ink-950/60">
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm break-words">
         {entry.status === "running" && <Working label={`@${handle} is working`} />}
         <span className={`${CHIP} ${entry.status === "running" ? TONE.sea : TONE.amber}`}>
@@ -787,7 +787,7 @@ function AgentActivityGlance({
         </span>
       </div>
 
-      <div className="mt-2.5 rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-xs tabular-nums dark:border-ink-800 dark:bg-ink-950/60">
+      <div className="mt-2.5 rounded-xl border border-ink-200 bg-white px-3 py-3 text-xs tabular-nums dark:border-ink-800 dark:bg-ink-950/60">
         {allTime.runs === 0 ? (
           <p className="text-sm text-ink-500 dark:text-ink-400">This agent has not run yet.</p>
         ) : (

@@ -13,7 +13,7 @@ import {
 import { BOARD_HASH, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { summarizeUndeployedPrs } from "../tasks/mergedPrs.ts";
 import { BOARD_VIEW_FOR_NOT_IN_BUILD } from "../tasks/taskFormDrafts.ts";
-import { AgentTag, ALERT, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, REF } from "./bits.tsx";
+import { AgentTag, ALERT, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, REF, GROUP_LABEL } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import {
   messageOf,
@@ -184,7 +184,7 @@ export function ReleaseDialog({
       ) : (
         <section aria-label="Recent changes">
           <div className="flex items-center justify-between border-b border-ink-100 px-4 py-2 dark:border-ink-700/60">
-            <h3 className="font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
+            <h3 className={GROUP_LABEL}>
               Recent changes
             </h3>
             {entries.length >= 50 && (

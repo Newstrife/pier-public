@@ -20,7 +20,7 @@ import {
   type WorkspaceUsageSeriesDto,
 } from "@pier/shared/protocol";
 
-import { requireOwner } from "../auth/permissions.ts";
+import { requireOwnerOrAgent } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, runners, runs, type ModelTokens } from "../db/schema.ts";
@@ -342,7 +342,8 @@ export async function getWorkspaceUsage(
   options: { readonly period?: string | undefined; readonly tz?: string | undefined } = {},
   now = new Date(),
 ): Promise<WorkspaceUsageResponse> {
-  requireOwner(caller);
+  // Totals by day, model, agent, runtime and machine: no conversation in it, so every agent reads it (T-408).
+  requireOwnerOrAgent(caller, "Only the owner, or an agent, may read the workspace's usage.");
   return await db.transaction(async (tx) => await readWorkspaceUsage(tx, options, now), {
     isolationLevel: "repeatable read",
     accessMode: "read only",

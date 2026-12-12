@@ -111,8 +111,8 @@ export interface InboxUpdatedEvent {
 }
 
 /**
- * Something new was recorded of what messages led to (`GET /api/debug/traces`). Sent to owners only, who
- * alone may read those records; it says nothing of what.
+ * Something new was recorded of what messages led to (`GET /api/debug/traces`). Sent to owners only, on the
+ * web page; it says nothing of what.
  */
 export interface TraceRecordedEvent {
   readonly type: "trace:new";

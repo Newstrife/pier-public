@@ -17,7 +17,7 @@ function rowSurfaceClass(row: ActivityRowView): string {
     return "bg-ink-100 dark:bg-ink-800";
   }
   if (row.waitsOnMe || row.needsMyAction) {
-    return "bg-signal-50/70 hover:bg-signal-50 dark:bg-signal-950/30 dark:hover:bg-signal-950/45";
+    return "bg-white hover:bg-signal-50/60 dark:bg-ink-950/60 dark:hover:bg-signal-950/30";
   }
   if (row.highlighted) {
     return "bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
@@ -30,7 +30,7 @@ function kindBadgeClass(row: ActivityRowView): string {
     return "bg-signal-700 text-white shadow-2xs dark:bg-signal-300 dark:text-ink-950";
   }
   if (row.waitsOnMe || row.needsMyAction) {
-    return "bg-signal-100/90 text-signal-800 ring-1 ring-signal-500/30 ring-inset dark:bg-signal-500/20 dark:text-signal-300 dark:ring-signal-400/30";
+    return "bg-signal-100 text-signal-800 dark:bg-signal-500/20 dark:text-signal-300";
   }
   if (row.highlighted) {
     return "bg-ink-100 text-ink-700 dark:bg-ink-800 dark:text-ink-200";
@@ -132,7 +132,7 @@ export function ActivityRow({
         data-activity-kind={row.kind}
         aria-current={row.selected ? "true" : undefined}
         onClick={handleClick}
-        className={`flex min-h-11 gap-2.5 px-3 py-2.5 transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset focus-visible:outline-none ${
+        className={`flex min-h-11 gap-2.5 px-3 py-3 sm:gap-3 sm:px-4 transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset focus-visible:outline-none ${
           hasSecondLine ? "items-start" : "items-center"
         } ${rowSurfaceClass(row)}`}
       >
@@ -146,7 +146,7 @@ export function ActivityRow({
               className={`min-w-0 flex-1 text-[15px] leading-snug ${row.needsMyAction ? "line-clamp-3 break-words" : "truncate"} ${
                 row.highlighted || row.selected
                   ? "font-semibold text-ink-950 dark:text-white"
-                  : "font-normal text-ink-700 dark:text-ink-300"
+                  : "font-medium text-ink-800 dark:text-ink-200"
               }`}
             >
               {row.title}
@@ -157,7 +157,7 @@ export function ActivityRow({
               <time
                 dateTime={row.timestamp}
                 title={formatTime(row.timestamp)}
-                className="shrink-0 font-mono text-[11px] leading-5 text-ink-500 tabular-nums dark:text-ink-400"
+                className="shrink-0 text-xs leading-5 text-ink-500 tabular-nums dark:text-ink-400"
               >
                 {row.group ? formatCompactSidebarTime(row.timestamp) : row.timeLabel ?? formatTime(row.timestamp)}
               </time>

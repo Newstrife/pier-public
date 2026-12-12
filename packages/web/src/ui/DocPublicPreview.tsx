@@ -24,7 +24,7 @@ import {
   splitDocSections,
   type DraftFormValues,
 } from "../docs/publicPreview.ts";
-import { ALERT, CHIP, DANGER_BUTTON, FIELD, formatTime, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
+import { ALERT, CHIP, DANGER_BUTTON, FIELD, formatTime, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, PAGE_NOTICE } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { messageOf, useDocPublication, useSession } from "./session.ts";
 
@@ -191,9 +191,9 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
 
   if (publication.data === undefined) {
     return (
-      <div className="m-auto p-6 text-center">
+      <div className={PAGE_NOTICE}>
         {publication.error === null ? (
-          <p className="text-sm text-ink-500">Loading public preview state…</p>
+          <p>Loading public preview state…</p>
         ) : (
           <p role="alert" className={ALERT}>
             {messageOf(publication.error)}
@@ -510,10 +510,10 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
         </p>
       )}
 
-      <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2 lg:gap-6">
         {/* Left column: Step 1 — Section picker & draft editor */}
         <section aria-label="Step 1: Select sections and edit draft" className="flex min-w-0 flex-col gap-4">
-          <div className="rounded-lg border border-ink-200 bg-white p-3.5 dark:border-ink-800 dark:bg-ink-950/40">
+          <div className="rounded-xl border border-ink-200 bg-white p-4 dark:border-ink-800 dark:bg-ink-950/60">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">1. Select sections from {doc.ref} v{doc.version}</h3>
               <button type="button" className={QUIET_BUTTON} onClick={() => setShowSectionPicker((shown) => !shown)}>
@@ -526,7 +526,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
                   <p className="text-xs text-ink-500">Source Doc has no text yet. Write the public draft directly below.</p>
                 ) : (
                   <>
-                    <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-ink-200 p-2 dark:border-ink-800">
+                    <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg bg-ink-50 p-2 dark:bg-ink-900">
                       {sections.map((section) => (
                         <label
                           key={section.id}
@@ -539,7 +539,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
                             onChange={() => toggleSection(section.id)}
                           />
                           <span className="min-w-0 flex-1 truncate font-medium">{section.heading}</span>
-                          <span className="shrink-0 text-ink-400 tabular-nums">{section.lineCount} lines</span>
+                          <span className="shrink-0 text-ink-500 tabular-nums dark:text-ink-400">{section.lineCount} lines</span>
                         </label>
                       ))}
                     </div>
@@ -564,7 +564,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
             )}
           </div>
 
-          <form onSubmit={onSaveDraft} className="flex flex-col gap-3 rounded-lg border border-ink-200 bg-white p-3.5 dark:border-ink-800 dark:bg-ink-950/40">
+          <form onSubmit={onSaveDraft} className="flex flex-col gap-3 rounded-xl border border-ink-200 bg-white p-4 dark:border-ink-800 dark:bg-ink-950/60">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Edit external draft</h3>
               {draft !== null && (
@@ -693,7 +693,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
 
         {/* Right column: Step 2 (Preflight & Visitor Preview) + Step 3 (Owner Approval) */}
         <section aria-label="Step 2 and 3: Preflight, preview, and owner approval" className="flex min-w-0 flex-col gap-4">
-          <div className="rounded-lg border border-ink-200 bg-white p-3.5 dark:border-ink-800 dark:bg-ink-950/40">
+          <div className="rounded-xl border border-ink-200 bg-white p-4 dark:border-ink-800 dark:bg-ink-950/60">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">2. Server preflight</h3>
               {draft !== null && (
@@ -770,7 +770,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
             )}
           </div>
 
-          <div className="rounded-lg border border-ink-200 bg-white p-3.5 dark:border-ink-800 dark:bg-ink-950/40">
+          <div className="rounded-xl border border-ink-200 bg-white p-4 dark:border-ink-800 dark:bg-ink-950/60">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Visitor preview</h3>
               <span className="text-[11px] text-ink-500">Exact static HTML + .txt twin · noindex · no scripts or remote assets</span>
@@ -787,7 +787,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
             )}
           </div>
 
-          <div className="rounded-lg border border-ink-200 bg-white p-3.5 dark:border-ink-800 dark:bg-ink-950/40">
+          <div className="rounded-xl border border-ink-200 bg-white p-4 dark:border-ink-800 dark:bg-ink-950/60">
             <h3 className="text-sm font-semibold">3. Owner approval & publish</h3>
             <p className="mt-1.5 text-xs text-ink-600 dark:text-ink-300">
               Anyone with the public link can read this approved version without signing in or giving an email (responses send{" "}

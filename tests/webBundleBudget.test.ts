@@ -51,7 +51,6 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/Debug-",
   "/assets/Collab-",
   "/assets/Search-",
-  "/assets/AgentDms-",
   "/assets/AgentDetails-",
   "/assets/ChannelDetailsPane-",
   "/assets/MessageTracePane-",

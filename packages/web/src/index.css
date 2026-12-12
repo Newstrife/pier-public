@@ -21,17 +21,17 @@
   --font-weight-bold: 800;
 
   /* Plum ink on warm paper. */
-  --color-ink-50: #fff9f6;
-  --color-ink-100: #f8eceb;
-  --color-ink-200: #eadadc;
-  --color-ink-300: #d2bfc5;
+  --color-ink-50: #fbf9fa;
+  --color-ink-100: #f5eef1;
+  --color-ink-200: #e8dfe4;
+  --color-ink-300: #cfc1ca;
   --color-ink-400: #806676;
   --color-ink-500: #735d6b;
   --color-ink-600: #5e4859;
   --color-ink-700: #4f394a;
-  --color-ink-800: #422839;
-  --color-ink-900: #2c1a2a;
-  --color-ink-950: #1e111e;
+  --color-ink-800: #3d303d;
+  --color-ink-900: #271f2a;
+  --color-ink-950: #1b151f;
 
   --color-signal-50: #ffe4e4;
   --color-signal-100: #ffd2d7;
@@ -126,6 +126,10 @@
 .message-prose {
   font-family: var(--font-reading);
   font-size: 0.9375rem;
+}
+/* The summary wraps with the prose. Markdown's own bold text uses strong. */
+.message-prose .markdown b {
+  @apply box-decoration-clone rounded-sm bg-signal-100/60 px-1 py-px font-semibold text-ink-950 dark:bg-signal-500/20 dark:text-ink-50;
 }
 .message-prose .markdown blockquote {
   @apply w-fit max-w-full py-0.5 text-sm dark:text-ink-300;
@@ -505,6 +509,13 @@ th[data-doc-highlighted="true"] {
     font-size: max(16px, 1rem);
   }
 }
+.doc-editor .cm-gutters {
+  @apply border-ink-200 bg-ink-50 text-ink-500;
+}
+.doc-editor .cm-activeLine,
+.doc-editor .cm-activeLineGutter {
+  @apply bg-ink-100/70;
+}
 .doc-editor .cm-editor.cm-focused {
   outline: none;
 }
@@ -513,11 +524,19 @@ th[data-doc-highlighted="true"] {
     @apply bg-ink-900 text-ink-100;
   }
   .doc-editor .cm-gutters {
-    @apply border-ink-800 bg-ink-950 text-ink-500;
+    @apply border-ink-800 bg-ink-950 text-ink-400;
   }
   .doc-editor .cm-activeLine,
   .doc-editor .cm-activeLineGutter {
     @apply bg-ink-800/50;
+  }
+  /* The default Markdown highlighter uses dark colors for list markers and code fences. */
+  .doc-editor .cm-line span {
+    @apply text-sky-200;
+  }
+  .doc-editor .cm-editor .cm-selectionLayer .cm-selectionBackground,
+  .doc-editor .cm-editor.cm-focused .cm-scroller .cm-selectionLayer .cm-selectionBackground {
+    @apply bg-sky-900;
   }
   .doc-editor .cm-cursor {
     @apply border-ink-100;

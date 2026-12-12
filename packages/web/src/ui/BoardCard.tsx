@@ -17,6 +17,7 @@ import {
 import { prLabel, returnLabel, waitAge, waitLabel } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
+import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import {
@@ -68,7 +69,8 @@ export function Card({
   readonly selected: boolean;
   onRegisterCard(ref: string, element: HTMLAnchorElement | null): void;
   onSelectCard(ref: string): void;
-  onOpenReply(ref: string, choice: TaskReplyChoice, request: string | null): void;
+  /** Opens the Task, with the reply box for `choice` open; none opens it as it is. */
+  onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
 }) {
   const { task, inbox, working, queued, scheduledWakes, unattended, heldUpBy, waitsOnMe } = card;
   const merged = mergedPrsChip(task.merged_prs, task.status);
@@ -91,6 +93,8 @@ export function Card({
   const answerable = mayAnswer(task, me.handle);
   const mayDecide = mayDecideApproval(task);
   const options = isWaiting ? offeredOptions(task, { answerable, mayDecide }) : [];
+  // Several questions asked at once are answered on the Task's own card (T-473).
+  const asked = isWaiting ? questionsAsked(task) : 0;
   const request = requestKeyForTask(task);
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
   const expanded = expandedFor !== null && expandedFor === request;
@@ -124,7 +128,7 @@ export function Card({
   const borderTone = selected
     ? "border-signal-500 bg-signal-50/40 ring-2 ring-signal-500/25 dark:border-signal-400 dark:bg-signal-950/25 dark:ring-signal-400/25"
     : waitsOnMe
-      ? "border-signal-400 bg-signal-50/35 ring-1 ring-signal-400/35 hover:border-signal-500 hover:shadow-sm dark:border-signal-500/70 dark:bg-signal-950/20 dark:ring-signal-500/30 dark:hover:border-signal-400"
+      ? "border-ink-200 bg-white hover:border-signal-400 hover:shadow-sm dark:border-ink-700 dark:bg-ink-900 dark:hover:border-signal-400"
       : "border-ink-200 bg-white hover:border-ink-300 hover:shadow-sm dark:border-ink-800 dark:bg-ink-900 dark:hover:border-ink-700";
 
   const nonBusyTitle =
@@ -147,10 +151,10 @@ export function Card({
       <div
         title={cardTitle}
         data-task-unattended={unattended ? "true" : undefined}
-        className={`relative rounded-lg border px-3 py-2.5 shadow-xs transition ${compact ? "lg:px-2.5 lg:py-2" : ""} has-[[data-task-card]:focus-visible]:border-signal-500 has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500/35 ${borderTone}`}
+        className={`relative rounded-xl border px-3 py-3 shadow-2xs transition-colors ${compact ? "lg:px-2.5 lg:py-2" : ""} has-[[data-task-card]:focus-visible]:border-signal-500 has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500/35 ${borderTone}`}
       >
         <p
-          className={`flex items-start gap-2 text-sm leading-snug font-medium break-words ${compact ? "lg:text-[13px]" : ""} ${
+          className={`flex items-start gap-2 text-sm leading-snug font-semibold break-words ${compact ? "lg:text-[13px]" : ""} ${
             task.status === "canceled" ? "text-ink-500 line-through decoration-ink-300 dark:decoration-ink-600" : closed ? "text-ink-600 dark:text-ink-300" : ""
           }`}
         >
@@ -164,7 +168,7 @@ export function Card({
               event.preventDefault();
               onSelectCard(task.ref);
             }}
-            className={`min-w-0 flex-1 outline-none after:absolute after:inset-0 after:rounded-lg ${compact && !whole ? "lg:line-clamp-2" : ""}`}
+            className={`min-w-0 flex-1 outline-none after:absolute after:inset-0 after:rounded-xl ${compact && !whole ? "lg:line-clamp-2" : ""}`}
           >
             {task.title}
           </a>
@@ -175,20 +179,20 @@ export function Card({
         </p>
         {showWaitingBox && (
           <div
-            className={`mt-2 rounded-md px-2.5 py-2 ring-1 ring-inset ${
+            className={`mt-2 rounded-lg px-2.5 py-2 ${
               asking
-                ? "bg-ink-50 ring-ink-200 dark:bg-ink-800/50 dark:ring-ink-700/60"
-                : "bg-signal-50/90 ring-signal-500/25 dark:bg-signal-950/45 dark:ring-signal-400/25"
+                ? "bg-ink-50 dark:bg-ink-800/60"
+                : "bg-signal-50/75 dark:bg-signal-950/45"
             }`}
           >
-            <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-950 dark:text-signal-100"}`}>
+            <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-800 dark:text-signal-300"}`}>
               {heading}{age && <span className="font-normal opacity-75"> · {age}</span>}
             </p>
             {shownPrompt !== null && (
               <div
                 ref={promptRef}
-                className={`mt-0.5 min-w-0 break-words text-xs [&_a]:relative [&_a]:z-10 ${clamp ? "line-clamp-2" : ""} ${
-                  asking ? "text-ink-700 dark:text-ink-200" : "text-signal-950 dark:text-signal-50"
+                className={`mt-1 min-w-0 break-words text-[13px] leading-5 [&_a]:relative [&_a]:z-10 ${clamp ? "line-clamp-2" : ""} ${
+                  asking ? "text-ink-700 dark:text-ink-200" : "text-ink-800 dark:text-ink-100"
                 }`}
               >
                 <Markdown text={shortenPullRequestLinks(shownPrompt)} deferMedia />
@@ -212,9 +216,9 @@ export function Card({
                   <button
                     type="button"
                     className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`}
-                    onClick={() => onOpenReply(task.ref, "answer", request)}
+                    onClick={() => onOpenReply(task.ref, asked === 0 ? "answer" : undefined, request)}
                   >
-                    Answer…
+                    {answerButtonLabel(asked)}
                   </button>
                 )}
                 {mayDecide && options.length === 0 && (

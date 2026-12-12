@@ -37,6 +37,7 @@ import { composeDocBlock } from "./docBlock.ts";
 import { answeredInPassing, composeTaskBlock } from "./taskBlock.ts";
 import {
   isOwnWake,
+  isQuestionFor,
   isWorkroomOfTaskAsking,
   isWorkroomOfTaskOf,
   needsAgent,
@@ -154,7 +155,7 @@ function prefixThatFits(rows: readonly Row[], spent = 0): Row[] {
   return fitting;
 }
 
-/** Messages with what a delivery needs to know of them; `needs` says whether each one would wake the agent. */
+/** Messages with what a delivery needs to know of them; `needs` says whether each one brings the delivery: it wakes the agent and is not handled. */
 function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
   return db
     .select({
@@ -200,6 +201,9 @@ export async function composeDelivery(
       following: sql<boolean>`coalesce(${readStates.following}, false)`,
       ownTask: sql<boolean>`${isWorkroomOfTaskOf(agent.id)}`,
       asked: sql<boolean>`${isWorkroomOfTaskAsking(agent.id)}`,
+      // The question the Task whose workroom this is asks the agent, while it waits for the answer.
+      questionSeq: sql<string | number | null>`(SELECT ${messages.convSeq} FROM ${messages}
+        WHERE ${messages.conversationId} = ${conversations.id} AND ${isQuestionFor(agent.id)})`,
       watches: sql<boolean>`EXISTS (SELECT 1 FROM ${conversationMembers} WHERE ${conversationMembers.conversationId} = ${conversations.id}
         AND ${conversationMembers.actorId} = ${agent.id} AND ${conversationMembers.watchFromSeq} IS NOT NULL)`,
     })
@@ -213,12 +217,15 @@ export async function composeDelivery(
     options.retry !== undefined && options.retry.through > Math.max(conversation.lastDeliveredSeq, options.alreadyPending ?? 0)
       ? options.retry
       : undefined;
+  const given = Math.max(conversation.lastDeliveredSeq, options.alreadyPending ?? 0);
   // A turn done again starts where the failed one began: what the agent read during it, it read in a turn that never finished.
-  const after = Math.max(
-    retry === undefined ? conversation.lastReadSeq : retry.from,
-    conversation.lastDeliveredSeq,
-    options.alreadyPending ?? 0,
-  );
+  const handled = Math.max(retry === undefined ? conversation.lastReadSeq : retry.from, given);
+  // The question the Task asks the agent, when no turn here was given it yet. Read in another session or not, it is
+  // what this delivery is for (wake.ts, `unhandledBy`), and comes with what was said before it since a turn here
+  // last left off, read elsewhere or not: this session has not seen any of it.
+  const questionSeq = conversation.questionSeq === null ? undefined : Number(conversation.questionSeq);
+  const question = questionSeq !== undefined && questionSeq > given ? questionSeq : undefined;
+  const after = question === undefined ? handled : Math.max(retry === undefined ? 0 : Math.min(retry.from, question - 1), given);
   // In a direct conversation, a thread it takes part in, the workroom of a Task it has or of one that waits for
   // its answer, the agent gets everything. Elsewhere it gets the messages that name it, and is told how many others there are.
   const everything =
@@ -227,8 +234,12 @@ export async function composeDelivery(
     conversation.ownTask ||
     conversation.asked;
   const needs = needsAgent(agent.id, options.wakeDepthLimit);
+  // What brings this delivery: what needs the agent and it is not done with. What is shown from before `handled` for
+  // the question's sake was handled already, and changes neither who it is from nor at which hop it comes.
+  const unhandled = question === undefined ? gt(messages.convSeq, handled) : or(gt(messages.convSeq, handled), eq(messages.convSeq, question));
+  const causing = and(needs, unhandled) ?? needs;
 
-  const selectRows = (): ReturnType<typeof selectRowsFor> => selectRowsFor(db, agent.id, needs);
+  const selectRows = (): ReturnType<typeof selectRowsFor> => selectRowsFor(db, agent.id, causing);
   const ownReport = ownTaskReport(agent.id, conversation);
   // Its own words it knows, except what another session of its said or did here: what it did to a Task from
   // elsewhere, of which that Task's session has to hear, and what a Task of its reported where the Task came from.
@@ -247,7 +258,7 @@ export async function composeDelivery(
     // Nothing that was scanned needs the agent. Something later may: without it the agent would never be woken
     // here, since every pass would scan the same messages. The delivery starts at that message instead.
     const [firstCause] = await selectRows()
-      .where(and(carried, gt(messages.convSeq, scannedTo.convSeq), needs))
+      .where(and(carried, gt(messages.convSeq, scannedTo.convSeq), causing))
       .orderBy(asc(messages.convSeq))
       .limit(1);
     if (firstCause === undefined && retry === undefined) return undefined;
@@ -429,13 +440,12 @@ function wokenBy(
   const rules = [...all].join(", ");
   const sent = wakeDepth + 1;
   const taskLimit = taskWakeDepthLimit(wakeDepthLimit);
-  // A wake of its own it may still set at the limit's last hop: its event is the next hop, and wakes whatever its depth.
-  const ownWake = wakeDepth >= wakeDepthLimit ? ", and pier wake is refused" : "";
   const hops = `Woken by: ${rules}. Hops since a person's message: ${wakeDepth} of ${wakeDepthLimit}`;
   if (sent < wakeDepthLimit) return `${hops}.`;
-  if (sent >= taskLimit) return `${hops}, and of ${taskLimit} for changes to Tasks. What you send or do now wakes no agent${ownWake}.`;
+  // A wake of its own goes by the limit for changes to Tasks (wakes/wakes.ts): refused where they wake nobody either.
+  if (sent >= taskLimit) return `${hops}, and of ${taskLimit} for changes to Tasks. What you send or do now wakes no agent, and pier wake is refused.`;
   return (
-    `${hops}. What you say now wakes no agent${ownWake}; changes to Tasks (giving one, asking with --for, answering, reopening) ` +
+    `${hops}. What you say now wakes no agent; changes to Tasks (giving one, asking with --for, answering, reopening) and pier wake ` +
     `still wake whoever they are for until hop ${taskLimit}: yours now are hop ${sent}.`
   );
 }

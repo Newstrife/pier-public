@@ -31,8 +31,8 @@ const USAGE = `Usage: pier-server <command>
                PIER_SLOW_OPERATION_MS (default 200): log HTTP requests and background ticks taking longer than this many milliseconds;
                a request_counts line each minute counts all of them, and the slow ones, per route.
                PIER_RUN_LEASE_SECONDS (default 600): a Run whose daemon reports nothing for this long is ended.
-               PIER_WAKE_DEPTH_LIMIT (default 4): how many hops agents may wake each other, and themselves with
-               pier wake, before a person has to speak. Changes to Tasks wake up to four times as many.
+               PIER_WAKE_DEPTH_LIMIT (default 4): how many hops agents may wake each other by what they say before
+               a person has to speak. Changes to Tasks, and an agent's own pier wake, go up to four times as many.
                PIER_WAKE_MAX_DELAY_HOURS (default 24): the furthest ahead an agent may set a wake with pier wake.
                PIER_WAKE_MAX_PENDING (default 5): how many wakes one agent may have still to come.
                PIER_FRESH_SESSION_AFTER_MINUTES (default 60) and PIER_FRESH_SESSION_MIN_CONTEXT_TOKENS (default 128000):

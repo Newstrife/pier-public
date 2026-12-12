@@ -46,6 +46,9 @@ import {
   RuntimeIcon,
   TONE,
   Working,
+  SEGMENT_GROUP,
+  segmentClass,
+  FILTER_SELECT,
 } from "./bits.tsx";
 import { reportFailure, Select } from "./kit.tsx";
 import { ArchiveAgent, ArchivedAgents } from "./ManageAgentArchive.tsx";
@@ -282,7 +285,7 @@ export function Agents({
       ) : (
         <>
           {canFilter && filterOpen && (
-            <div className="mt-2.5 space-y-2 rounded-lg border border-ink-200/80 bg-ink-50/70 p-2.5 dark:border-ink-800 dark:bg-ink-900/50">
+            <div className="mt-3 space-y-2.5 rounded-xl bg-ink-100/60 p-3 dark:bg-ink-950/50">
               <div className="flex flex-wrap items-center gap-2">
                 <FilterSearchInput
                   label="Filter agents"
@@ -296,7 +299,7 @@ export function Agents({
                     value={effectiveComputer}
                     options={filtered.computerOptions}
                     onChange={(computer) => onFilterChange({ ...filter, computer })}
-                    className={`${FIELD} max-w-full min-w-36`}
+                    className={`${FILTER_SELECT} sm:min-w-36`}
                   />
                 )}
                 {filtered.runtimeOptions.length > 2 && (
@@ -309,7 +312,7 @@ export function Agents({
                         : { ...opt, icon: <RuntimeIcon runtime={opt.runtime} className="size-4" /> },
                     )}
                     onChange={(runtime) => onFilterChange({ ...filter, runtime })}
-                    className={`${FIELD} max-w-full min-w-44`}
+                    className={`${FILTER_SELECT} sm:min-w-44`}
                   />
                 )}
               </div>
@@ -320,7 +323,7 @@ export function Agents({
                     <div
                       role="group"
                       aria-label="Filter agents by status"
-                      className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md bg-ink-200/65 p-0.5 ring-1 ring-ink-300/50 ring-inset dark:bg-ink-800/80 dark:ring-ink-700/60"
+                      className={SEGMENT_GROUP}
                     >
                       {activityTabs.map((tab) => {
                         const active = filter.activity === tab.value;
@@ -333,11 +336,7 @@ export function Agents({
                               tab.shortLabel !== undefined ? `${tab.label} (${tab.count})` : undefined
                             }
                             onClick={() => onFilterChange({ ...filter, activity: tab.value })}
-                            className={`inline-flex h-5 items-center justify-center gap-1 rounded-sm px-2 sm:px-2.5 text-xs font-medium transition-colors ${
-                              active
-                                ? "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200/80 dark:bg-ink-700 dark:text-white dark:ring-ink-600/80"
-                                : "text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-                            }`}
+                            className={segmentClass(active)}
                           >
                             {tab.shortLabel !== undefined ? (
                               <>
@@ -348,9 +347,7 @@ export function Agents({
                               <span>{tab.label}</span>
                             )}
                             <span
-                              className={`font-mono text-[11px] tabular-nums ${
-                                active ? "text-ink-500 dark:text-ink-300" : "text-ink-400 dark:text-ink-500"
-                              }`}
+                              className="text-[11px] tabular-nums text-ink-500 dark:text-ink-400"
                             >
                               {tab.count}
                             </span>
@@ -651,7 +648,7 @@ function AgentRow({
 
       {editing && (
         <form
-          className="mt-2.5 space-y-3 rounded-lg bg-ink-50/90 p-3 ring-1 ring-ink-200 ring-inset sm:ml-9.5 dark:bg-ink-900/60 dark:ring-ink-800"
+          className="mt-3 space-y-4 rounded-xl bg-ink-50 p-4 sm:ml-9.5 dark:bg-ink-900/70"
           onSubmit={save}
           onKeyDown={(event) => {
             if (event.key === "Escape" && !busy) {

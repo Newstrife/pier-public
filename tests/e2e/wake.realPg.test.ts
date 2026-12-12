@@ -390,8 +390,64 @@ describe("two agents that keep asking and answering each other in a Task", () =>
   }, 90_000);
 });
 
+describe("an agent asked in a Task it read from another session (T-467)", () => {
+  it("is woken in the Task once it is free, and given the question once though it does not answer", async () => {
+    let atWorkElsewhere = false;
+    let readElsewhere = false;
+    // Where each turn of the asked agent that was given the question took place: turns, not Runs, since an idle
+    // Run may be given more turns.
+    const givenTheQuestion: string[] = [];
+    stack = await startStack({
+      agent: async (agent) => {
+        const ref = /<pier-(?:task ref|messages conversation)="(T-\d+)"/.exec(agent.turn.input)?.[1];
+        if (agent.handle === stack.workspace.agent.handle) {
+          if (ref === undefined) return;
+          // Whoever has the Task asks the other agent once that one is at work elsewhere.
+          await agent.pier("task", "claim", ref);
+          await eventually(async () => (atWorkElsewhere ? true : undefined), "the asked agent to be at work elsewhere", 30_000);
+          await agent.pier("task", "block", ref, "--on", "answer", "--for", `@${asked.handle}`, "--reason", "Agreed?");
+          return;
+        }
+        if (agent.turn.input.includes("Agreed?")) givenTheQuestion.push(agent.conversation ?? "");
+        // Woken in the Task: it reads what it is given, and answers nothing.
+        if (ref !== undefined) return;
+        // In its direct conversation: it waits for the Task to ask it, and looks at the Task from here.
+        atWorkElsewhere = true;
+        const taskRef = /T-\d+/.exec(agent.turn.input)?.[0] ?? "";
+        await eventually(async () => {
+          const shown = await agent.pier("task", "show", taskRef, "--json");
+          return (JSON.parse(shown.stdout) as { task: TaskDto }).task.status === "waiting" ? true : undefined;
+        }, "the Task to ask", 30_000);
+        const read = await agent.pier("read", taskRef);
+        if (read.code === 0 && read.stdout.includes("Agreed?")) readElsewhere = true;
+      },
+    });
+    const { workspace, database } = stack;
+    const asked = await database.db.transaction((tx) => createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude" }));
+
+    const created = await stack.asOwner("task", "create", "Agree on the plan", "--assign", `@${workspace.agent.handle}`);
+    const ref = /^Created (T-\d+)/m.exec(created.stdout)?.[1] ?? "";
+    const workroom = (JSON.parse((await stack.asOwner("task", "show", ref, "--json")).stdout) as { task: TaskDto }).task.workroom_conversation_id;
+    expect((await stack.asOwner("send", `@${asked.handle}`, `Look at ${ref} once it waits for you.`)).code).toBe(0);
+
+    await eventually(async () => (givenTheQuestion.length > 0 ? true : undefined), "the asked agent to be given the question", 60_000);
+    await untilQuiet();
+    for (let pass = 0; pass < 5; pass += 1) await stack.server.orchestrator.reconcile();
+    await untilQuiet();
+
+    // It read the question in its direct conversation first, and was given it in the Task once, no more.
+    expect(readElsewhere).toBe(true);
+    expect(givenTheQuestion).toEqual([ref]);
+    const shown = JSON.parse((await stack.asOwner("task", "show", ref, "--json")).stdout) as { task: TaskDto };
+    expect(shown.task.status).toBe("waiting");
+    const question = (await channelMessages(workroom)).find((message) => message.kind === "event" && message.content.includes("Agreed?"));
+    const position = (await readStatesOf(database.db, asked.id)).find((state) => state.targetId === workroom);
+    expect(position?.lastDeliveredSeq).toBeGreaterThanOrEqual(question?.seq ?? Number.POSITIVE_INFINITY);
+  }, 120_000);
+});
+
 describe("a Run's transcript", () => {
-  it("shows its owner what the agent was given and did, kept by the daemon past a restart, and not to the agent", async () => {
+  it("shows its owner what the agent was given and did, kept by the daemon past a restart, and not to the agent, a member", async () => {
     let refused: Awaited<ReturnType<AgentTurn["pier"]>> | undefined;
     stack = await startStack({
       agent: async (agent) => {
@@ -428,7 +484,7 @@ describe("a Run's transcript", () => {
     );
     expect(lines.indexOf("TIME thought")).toBeLessThan(lines.indexOf("TIME ran bash  ok"));
     expect(refused?.code).toBe(1);
-    expect(refused?.stderr).toMatch(/Only a person/);
+    expect(refused?.stderr).toMatch(/Only the owner, or an agent the owner made an admin, can read a Run's transcript/);
 
     // The daemon keeps it on its machine, past its own restart, which ended the runtime; from entry 1 on leaves out the input.
     await stack.restartDaemon();

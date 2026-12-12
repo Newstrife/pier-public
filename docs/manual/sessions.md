@@ -1,6 +1,6 @@
 ---
 title: Sessions, Runs and memory
-description: When Pier starts or resumes a session, what is kept between sessions (MEMORY.md, notes, skills), limits on memory, how many agents run at once and how much of each runtime's limits is used, background processes, and what moving machines leaves behind.
+description: When Pier starts or resumes a session, what is kept between sessions (MEMORY.md, notes, skills), limits on memory, how many agents run at once, how much of each runtime's limits is used and how many tokens Runs used, who reads a Run's transcript, background processes, and what moving machines leaves behind.
 ---
 
 # Sessions, Runs and memory
@@ -15,6 +15,8 @@ A **Run** is one stretch of an agent at work on a machine; its **session** is th
 - A Run idle for 60 minutes is stopped. The next wake resumes its session, or starts a new one if the last turn ended over an hour ago and the context had grown large.
 - Each machine runs one non-Task Run plus 4 Task Runs per runtime by default. Further wakes wait their turn: nothing is lost, it may just start later.
 - How much of each runtime's account limits is used, and when each window resets: `pier runners --usage`, for owners and admin agents (others get `FORBIDDEN`). It shows the last read with when it was made, however old; a runtime never read is read then. `--refresh` reads again, which starts the runtime on the machine: within 30 s of the last read of that machine and runtime (sooner after a limit reset was spent) you are given that read instead, and a refresh that reads nothing says why under the read it keeps. Only a person spends a limit reset.
+- How many tokens the workspace's Runs used, by the day each started: `pier usage` (any agent), in all and by runtime, agent, machine and model, and each day by runtime, with an estimated cost at list prices. `--period 7d|14d|30d|90d` (default 14d), `--tz` for where a day starts (default UTC).
+- What a Run's agent was given and did: `pier runs logs <run id>`, for the owner and admin agents only, since a transcript may hold another conversation's words or a secret a tool printed; other agents get `FORBIDDEN`, for their own Runs too. Only a person stops a Run or asks it a side question.
 
 ## What is kept
 

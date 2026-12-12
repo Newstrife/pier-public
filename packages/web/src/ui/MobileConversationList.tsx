@@ -37,7 +37,7 @@ type RowItem = MobileRowDetails & (
 
 const ROW_ICON = "size-6 p-0.5 text-ink-500 dark:text-ink-400";
 const ROW_LINK =
-  "rounded-md transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-800/70 dark:active:bg-ink-800";
+  "rounded-lg transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-800/70 dark:active:bg-ink-800";
 
 function RowIcon({ item }: { readonly item: RowItem }) {
   if (item.kind === "channel") {
@@ -71,7 +71,7 @@ function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activ
         title={item.kind === "doc" ? `${item.doc.ref} · ${item.doc.title}` : undefined}
         data-mobile-active-item={activeKey}
         data-mobile-row={item.kind}
-        className={`${ROW_LINK} flex items-center px-1 py-1 ${preview || showWorker ? "min-h-[52px]" : "min-h-[34px]"}`}
+        className={`${ROW_LINK} flex items-center px-1 ${preview || showWorker ? "min-h-[52px] py-1.5" : "min-h-[34px] py-1"}`}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2.5">
           <RowIcon item={item} />
@@ -100,7 +100,7 @@ function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activ
               <MobileUnreadBadge unread={unread} />
             </span>
             {preview !== undefined && (
-              <span className="block truncate text-[13px] leading-4.5 text-ink-500 dark:text-ink-400">
+              <span className="mt-0.5 block truncate text-[13px] leading-4.5 text-ink-500 dark:text-ink-400">
                 {preview.sender !== undefined && (
                   <span className="font-medium text-ink-600 dark:text-ink-300">{preview.sender} </span>
                 )}
@@ -108,7 +108,7 @@ function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activ
               </span>
             )}
             {showWorker && (
-              <span className="block truncate text-[13px] leading-4.5 font-medium text-working">{working}</span>
+              <span className="mt-0.5 block truncate text-[13px] leading-4.5 font-medium text-working">{working}</span>
             )}
           </span>
         </span>
@@ -343,7 +343,7 @@ export function MobileConversationList({
 
       <div
         key={reordering ? "reorder" : model.filtering ? "filter" : "browse"}
-        className="flex-1 space-y-1 overflow-y-auto bg-ink-50 px-3 pt-1 pb-2 dark:bg-ink-950"
+        className="flex-1 space-y-2 overflow-y-auto bg-white px-3 pt-2 pb-3 dark:bg-ink-950"
       >
         {reordering ? (
           <MobileSidebarReorder sections={sections} />

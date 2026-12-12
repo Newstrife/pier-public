@@ -262,8 +262,8 @@ describe("what happens to a Task, which goes further than chat", () => {
     expect(startsFor(workspace.agent).map((start) => start.task_ref)).toEqual([created.body.task.ref]);
     expect(deliveryTo(workspace.agent)).toContain("Start with the logs.");
     expect(deliveryTo(workspace.agent)).toContain(
-      "Woken by: your Task. Hops since a person's message: 5 of 4. What you say now wakes no agent, and pier wake is refused; " +
-        "changes to Tasks (giving one, asking with --for, answering, reopening) still wake whoever they are for until hop 16: yours now are hop 6.\n",
+      "Woken by: your Task. Hops since a person's message: 5 of 4. What you say now wakes no agent; " +
+        "changes to Tasks (giving one, asking with --for, answering, reopening) and pier wake still wake whoever they are for until hop 16: yours now are hop 6.\n",
     );
   });
 

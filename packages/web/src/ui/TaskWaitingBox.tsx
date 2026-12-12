@@ -9,12 +9,13 @@ import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import { DANGER_BUTTON, FIELD, formatTime, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
+import { QuestionCardForm } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { useCoarsePointer, useKeyboardViewport } from "./session.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 
 const QUESTION_BOX = {
-  person: "bg-signal-50 ring-signal-600/20 dark:bg-signal-950/40 dark:ring-signal-400/20",
+  person: "bg-signal-50/45 ring-signal-600/20 dark:bg-signal-950/30 dark:ring-signal-400/25",
   agent: "bg-ink-50 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700/60",
 } as const;
 
@@ -151,6 +152,9 @@ export function TaskWaitingBox({
   const toggled = toggledFor !== null && toggledFor === request;
   const expanded = hasDecisionControls ? !toggled : toggled;
   const options = offeredOptions(task, { answerable, mayDecide });
+  // Several questions asked at once (T-473): the one asked answers them on the card; anyone else may look at them.
+  const questions = task.waiting_on === "answer" ? (task.waiting_questions ?? []) : [];
+  const asksQuestions = questions.length > 0;
   const whole = task.waiting_action != null || options.length > 0;
   const prompt = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole }), [task.waiting_note, whole]);
   const heading = waitingHeading(task);
@@ -179,21 +183,22 @@ export function TaskWaitingBox({
       data-task-waiting={task.ref}
       className={
         isBanner
-          ? "max-h-[calc(var(--app-height,100dvh)*0.46)] shrink-0 overflow-y-auto border-b border-signal-200/80 bg-signal-50/60 px-4 py-3 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100"
-          : `mt-3 rounded-lg px-3 py-2.5 ring-1 ring-inset ${asking ? QUESTION_BOX.agent : QUESTION_BOX.person}`
+          ? `${asksQuestions ? "max-h-[calc(var(--app-height,100dvh)*0.72)]" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} shrink-0 overflow-y-auto border-b border-signal-200/70 bg-signal-50/45 px-4 py-2.5 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100`
+          : `mt-3 rounded-lg px-3.5 py-3 ring-1 ring-inset ${asking ? QUESTION_BOX.agent : QUESTION_BOX.person}`
       }
     >
       {isBanner && hasDecisionControls && (
         <div className="mb-1.5 flex items-start gap-2">
-          <h2 className="min-w-0 flex-1 text-base leading-snug font-semibold break-words">{task.title}</h2>
+          <h2 className="min-w-0 flex-1 text-[17px] leading-snug font-bold break-words">{task.title}</h2>
           {variant === "phone" && <ReferencesChip refText={task.ref} compact />}
         </div>
       )}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-        <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-900 dark:text-signal-200"}`}>
+        <p className={`min-w-0 text-[13px] break-words font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-900 dark:text-signal-200"}`}>
+          <Icon name="thread" className="mr-1 inline size-3.5 align-[-2px]" />
           {heading}
           {task.waiting_since !== null && (
-            <span className="font-normal text-ink-500 dark:text-ink-400">
+            <span className="text-xs font-normal text-ink-500 dark:text-ink-400">
               {" · "}
               <time dateTime={task.waiting_since}>{formatTime(task.waiting_since)}</time>
             </span>
@@ -215,6 +220,9 @@ export function TaskWaitingBox({
           <Markdown text={shownText} />
         </div>
       )}
+      {asksQuestions && deciding === undefined && (
+        <QuestionCardForm task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} />
+      )}
       {deciding !== undefined ? (
         <div className="mt-2.5">
           <TaskDecisionForm
@@ -228,8 +236,8 @@ export function TaskWaitingBox({
           />
         </div>
       ) : (
-        (answerable || mayDecide || prompt.hasMore) && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        (mayDecide || prompt.hasMore || (answerable && !asksQuestions)) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
             {options.length > 0 && (
               <>
                 <WaitingOptionButtons task={task} options={options} compact={isBanner} disabled={busy} />
@@ -246,7 +254,7 @@ export function TaskWaitingBox({
                 </button>
               </>
             )}
-            {answerable && options.length === 0 && (
+            {answerable && options.length === 0 && !asksQuestions && (
               <button
                 ref={(node) => {
                   decisionButtonRefs.current.answer = node;

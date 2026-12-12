@@ -1,0 +1,40 @@
+/** Validation of what a Task waiting for an answer or an approval offers: options, and questions asked at once (T-473). */
+
+import { z } from "zod";
+
+import {
+  MAX_TASK_WAITING_OPTION_DETAIL_LENGTH,
+  MAX_TASK_WAITING_OPTION_LENGTH,
+  MAX_TASK_WAITING_OPTIONS,
+  MAX_TASK_WAITING_QUESTION_LENGTH,
+  MAX_TASK_WAITING_QUESTIONS,
+  MIN_TASK_WAITING_QUESTION_OPTIONS,
+  TASK_DECISIONS,
+} from "../protocol/index.ts";
+
+const waitingOption = z.strictObject({
+  text: z.string().trim().min(1).max(MAX_TASK_WAITING_OPTION_LENGTH),
+  decision: z.enum(TASK_DECISIONS).optional(),
+  detail: z.string().trim().min(1).max(MAX_TASK_WAITING_OPTION_DETAIL_LENGTH).optional(),
+});
+const differentOptions = {
+  check: (options: readonly { readonly text: string }[]) => new Set(options.map((option) => option.text)).size === options.length,
+  message: "Each option says something different",
+};
+
+export const waitingOptions = z.array(waitingOption).max(MAX_TASK_WAITING_OPTIONS).refine(differentOptions.check, { message: differentOptions.message });
+
+export const waitingQuestions = z
+  .array(
+    z.strictObject({
+      text: z.string().trim().min(1).max(MAX_TASK_WAITING_QUESTION_LENGTH),
+      multi: z.literal(true).optional(),
+      options: z
+        .array(waitingOption)
+        .min(MIN_TASK_WAITING_QUESTION_OPTIONS, `A question offers at least ${MIN_TASK_WAITING_QUESTION_OPTIONS} options to choose from`)
+        .max(MAX_TASK_WAITING_OPTIONS)
+        .refine(differentOptions.check, { message: differentOptions.message }),
+    }),
+  )
+  .min(1)
+  .max(MAX_TASK_WAITING_QUESTIONS);

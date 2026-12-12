@@ -99,6 +99,7 @@ import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
 import { ActivitySummary, TaskUpdate, useActivityFold } from "./TaskUpdates.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
+import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 
@@ -367,9 +368,9 @@ function ThreadLink({
         data-thread-tone={presentation.tone}
         onClick={handleClick}
         aria-current={open ? "true" : undefined}
-        className={`${QUIET_LINK} text-ink-800 dark:text-ink-100`}
+        className={`${THREAD_CHIP} bg-signal-50/60 text-signal-800 ring-signal-500/20 hover:bg-signal-100 dark:bg-signal-950/40 dark:text-signal-200 dark:ring-signal-400/25 dark:hover:bg-signal-900/60`}
       >
-        <Icon name="thread" className="size-3 text-ink-500 dark:text-ink-300" />
+        <Icon name="thread" className="size-3" />
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-signal-500" />
         <span className="truncate font-semibold tabular-nums">{presentation.label}</span>
       </a>
@@ -477,7 +478,7 @@ function EventRow({
           <span className="mt-1.5 size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
         )}
       </span>
-      <p className="min-w-0 flex-1 break-words">
+      <p className="min-w-0 flex-1 break-words whitespace-pre-line">
         {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
         <span className="font-medium text-ink-500 dark:text-ink-400">
           {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
@@ -553,7 +554,8 @@ function ProjectionRow({
     const heading = waitingHeading(liveTask, message.sender_handle);
     const shownPrompt = expanded ? activePrompt.full : activePrompt.headline;
 
-    const openReply = (choice: TaskReplyChoice): void => {
+    const asked = questionsAsked(liveTask);
+    const openReply = (choice: TaskReplyChoice | undefined): void => {
       taskDrafts.chooseDecision(liveTask.ref, choice, request);
       if (openTaskSidebar !== undefined) openTaskSidebar(liveTask.ref);
       else navigateHash(hashForTarget(liveTask.ref), "push");
@@ -630,9 +632,9 @@ function ProjectionRow({
                 <button
                   type="button"
                   className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`}
-                  onClick={() => openReply("answer")}
+                  onClick={() => openReply(asked === 0 ? "answer" : undefined)}
                 >
-                  Answer…
+                  {answerButtonLabel(asked)}
                 </button>
               )}
               {mayDecide && options.length === 0 && (
@@ -928,7 +930,7 @@ function ChatRow({
       data-message-located={located ? "true" : undefined}
       onClick={onRowClick}
       className={`group relative flex gap-2.5 px-3 transition-colors sm:gap-3 sm:px-4 ${
-        continued ? (hasPersistentFooter ? "pt-0.5 pb-2" : "py-0.5") : "pt-2.5 pb-1.5"
+        continued ? (hasPersistentFooter ? "pt-0.5 pb-2" : "py-0.5") : "pt-2.5 pb-1.5 sm:py-2.5"
       } ${highlight}`}
     >
       {continued ? (
@@ -972,7 +974,7 @@ function ChatRow({
                 "data-finger-trigger": message.sender_handle,
                 title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
                 className:
-                  "min-w-0 cursor-pointer rounded text-left text-[15px] leading-5 font-semibold break-words text-ink-950 decoration-ink-300 underline-offset-2 outline-signal-500 transition-colors hover:underline focus-visible:outline-offset-2 dark:text-ink-50 dark:decoration-ink-600",
+                  "min-w-0 cursor-pointer rounded text-left text-[15px] leading-5 font-bold break-words text-ink-950 decoration-ink-300 underline-offset-2 outline-signal-500 transition-colors hover:underline focus-visible:outline-offset-2 dark:text-ink-50 dark:decoration-ink-600",
               }}
             >
               {sender?.display_name ?? message.sender_handle}
@@ -1119,7 +1121,7 @@ function InlineReceipts({
       data-message-receipts="inline"
       aria-label="Receipts"
       title={title}
-      className="min-w-0 text-[11px] leading-4 break-words text-ink-400 dark:text-ink-500"
+      className="min-w-0 text-[11px] leading-4 break-words text-ink-500 dark:text-ink-400"
     >
       {summary.text}
     </span>
@@ -1742,16 +1744,16 @@ export function MessageList({
               </button>
             </div>
           ) : head === undefined && welcome !== undefined ? (
-            <div ref={preambleRef}>{welcome}</div>
+            <div ref={preambleRef} className="mx-auto max-w-5xl">{welcome}</div>
           ) : head === undefined && (top === undefined || timeline.messages.length === 0) ? (
             <div
               ref={preambleRef}
-              className={`px-4 pb-3 text-center text-xs break-words text-ink-400 ${top === undefined ? "pt-6" : "pt-4"}`}
+              className={`mx-auto max-w-md px-4 pb-3 text-center text-[13px] leading-relaxed break-words text-ink-500 dark:text-ink-400 ${top === undefined ? "pt-6" : "pt-4"}`}
             >
               {timeline.messages.length === 0 ? `Nothing has been said in ${title} yet.` : `This is the start of ${title}.`}
             </div>
           ) : null}
-          <ol ref={list} aria-label={`Messages in ${title}`}>
+          <ol ref={list} className="mx-auto max-w-5xl" aria-label={`Messages in ${title}`}>
             {items.flatMap((item, index) => {
               const itemSeq =
                 item.kind === "chat"
@@ -1825,10 +1827,10 @@ export function MessageList({
               }
               if (item.startsNew) {
                 out.push(
-                  <li key="new" ref={newLine} className="flex items-center gap-2 px-4 pt-2 text-[11px] font-semibold text-ink-600 dark:text-ink-300">
-                    <span className="h-px flex-1 bg-ink-300 dark:bg-ink-700" />
+                  <li key="new" ref={newLine} className="flex items-center gap-2 px-4 pt-2 text-[11px] font-semibold text-signal-700 dark:text-signal-300">
+                    <span className="h-px flex-1 bg-signal-200/70 dark:bg-signal-900" />
                     New
-                    <span className="h-px flex-1 bg-ink-300 dark:bg-ink-700" />
+                    <span className="h-px flex-1 bg-signal-200/70 dark:bg-signal-900" />
                   </li>,
                 );
               }

@@ -112,7 +112,6 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { setChannelGuide } from "../conversations/guides.ts";
 import { setWatching } from "../conversations/attention.ts";
 import { pauseAsOwner, resumeAsOwner } from "../runs/runnerPause.ts";
-import { listAgentDms } from "../conversations/agentDms.ts";
 import { listChannels } from "../conversations/listChannels.ts";
 import { setConversationPinned } from "../conversations/pins.ts";
 import { listThreads } from "../conversations/listThreads.ts";
@@ -144,7 +143,7 @@ import { getAgentMemory, getAgentMemoryCommit, getAgentMemoryFile, getAgentMemor
 import { serveMemoryRepositories } from "../memory/memoryRepositories.ts";
 import { listLiveRuns } from "../runs/listLiveRuns.ts";
 import { sayWhoIsArchived, sayWhoWasNotWoken } from "../runs/notWoken.ts";
-import { listTraces, parseTraceCursor, traceOfMessage } from "../runs/wakeTraces.ts";
+import { listTraces, parseTraceCursor, requireTraceReader, traceOfMessage } from "../runs/wakeTraces.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
 import { stopRunAsked } from "../runs/stopRun.ts";
 import { createTask } from "../tasks/createTask.ts";
@@ -563,7 +562,6 @@ export function createApp({
     }
     return c.json({ channel } satisfies UnarchiveChannelResponse);
   });
-  app.get("/api/agent-dms", async (c) => c.json(await listAgentDms(db, c.var.actor)));
   app.get("/api/channels", async (c) => {
     const query = valid(parseWith(channelsQuerySchema, c.req.query()));
     return c.json(await listChannels(db, c.var.actor, { archived: query.archived }));
@@ -619,7 +617,7 @@ export function createApp({
     return c.json({ stopped: true, run_id: ended.id });
   });
 
-  // What messages led to: whom they woke, what waits and why, what Runs did (runs/wakeTraces.ts). For owners.
+  // What messages led to: whom they woke, what waits and why, what Runs did (runs/wakeTraces.ts). Owner and agents.
   app.get("/api/debug/messages/:id/trace", async (c) => {
     const id = c.req.param("id");
     const trace = await traceOfMessage(db, c.var.actor, id);
@@ -628,7 +626,7 @@ export function createApp({
     return c.json(response);
   });
 
-  app.get("/api/debug/traces", beforeParsing(requireOwner), async (c) => {
+  app.get("/api/debug/traces", beforeParsing(requireTraceReader), async (c) => {
     const query = valid(parseWith(wakeTracesQuerySchema, c.req.query()));
     const before = query.before === undefined ? undefined : parseTraceCursor(query.before);
     if (query.before !== undefined && before === undefined) throw new InvalidRequestError("`before` is not a cursor this server gave.");

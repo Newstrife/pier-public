@@ -1,5 +1,6 @@
 /**
- * The record of what messages led to, for an owner to look at (T-18): who they would wake, why nobody was woken
+ * The record of what messages led to, for the owner to look at (T-18), and for agents as far as they may see
+ * (T-408, wakeTracesForAgents.ts): who they would wake, why nobody was woken
  * yet, which Run they were handed to, and what that Run did with them. `@pier/shared/protocol`'s traces.ts says
  * what each step means.
  *
@@ -12,12 +13,13 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql, type SQL } from "
 
 import type { WakeTraceDto, WakeTraceStep } from "@pier/shared/protocol";
 
-import { requireOwner } from "../auth/permissions.ts";
+import { isOwner, requireOwnerOrAgent } from "../auth/permissions.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { AgentNotFoundError } from "../errors.ts";
 import type { Actor } from "../auth/tokens.ts";
 import { actors, conversations, messages, wakeTraces, wakeTraceSources } from "../db/schema.ts";
+import { agentSight, forAgent } from "./wakeTracesForAgents.ts";
 
 /** How many ids one statement takes: however many messages wait, each keeps its record, in statements of this size. */
 const CHUNK = 500;
@@ -250,6 +252,10 @@ const toEntry = (wait: Wait, sources: readonly string[]): TraceEntry => ({
 
 // --- Reading ---
 
+/** Who may read the records: the owner, and every agent as far as it may see (wakeTracesForAgents.ts). */
+const READERS = "Only the owner, or an agent, may read wake records.";
+export const requireTraceReader = (actor: Pick<Actor, "kind" | "role">): void => requireOwnerOrAgent(actor, READERS);
+
 const MAX_TRACES = 500;
 
 /** The trace columns as the API shows them, for a query with `conversations` left-joined on the trace's. */
@@ -275,15 +281,24 @@ function traceColumns(viewerId: string) {
 
 type TraceRow = Awaited<ReturnType<ReturnType<typeof selectTraces>["execute"]>>[number];
 
-/** Records the viewer may see: of no conversation, or of one the viewer may see. */
-function selectTraces(db: DbPool, viewerId: string, where: SQL | undefined) {
+/** Records the viewer may see: of a conversation the viewer may see, or, for the owner, of none. */
+function selectTraces(db: DbPool, viewer: Actor, where: SQL | undefined) {
+  const owner = isOwner(viewer);
   return db
-    .select(traceColumns(viewerId))
+    .select(traceColumns(viewer.id))
     .from(wakeTraces)
     .leftJoin(actors, eq(actors.id, wakeTraces.agentId))
     .leftJoin(conversations, eq(conversations.id, wakeTraces.conversationId))
     .leftJoin(root, isRootOfConversation)
-    .where(and(where, or(isNull(wakeTraces.conversationId), visibleTo(viewerId))));
+    .where(and(where, owner ? or(isNull(wakeTraces.conversationId), visibleTo(viewer.id)) : visibleTo(viewer.id)));
+}
+
+/** The records as the viewer is shown them: as written to the owner, what it may see of them to an agent. */
+async function shownTo(db: DbPool, viewer: Actor, rows: readonly TraceRow[], givenTo?: Map<string, string | null>): Promise<WakeTraceDto[]> {
+  const records = rows.map((row) => toDto(row, givenTo));
+  if (isOwner(viewer)) return records;
+  const sight = await agentSight(db, viewer.id, rows);
+  return records.map((record) => forAgent(record, sight));
 }
 
 function toDto(row: TraceRow, givenTo?: Map<string, string | null>): WakeTraceDto {
@@ -328,7 +343,7 @@ function turnsGiven(rows: readonly TraceRow[]): Map<string, string | null> {
  * the first of those on, until each ended. Undefined when the viewer may not see the message.
  */
 export async function traceOfMessage(db: DbPool, viewer: Actor, messageId: string) {
-  requireOwner(viewer);
+  requireTraceReader(viewer);
   const viewerId = viewer.id;
   if (!UUID.test(messageId)) return undefined;
   const [message] = await db
@@ -341,7 +356,7 @@ export async function traceOfMessage(db: DbPool, viewer: Actor, messageId: strin
 
   const linked = await selectTraces(
     db,
-    viewerId,
+    viewer,
     sql`EXISTS (SELECT 1 FROM ${wakeTraceSources} WHERE ${wakeTraceSources.traceId} = ${wakeTraces.id} AND ${wakeTraceSources.messageId} = ${messageId})`,
   )
     .orderBy(asc(wakeTraces.at), asc(wakeTraces.seq))
@@ -357,7 +372,7 @@ export async function traceOfMessage(db: DbPool, viewer: Actor, messageId: strin
       ? []
       : await selectTraces(
           db,
-          viewerId,
+          viewer,
           and(
             or(...[...reached].map(([runId, from]) => and(eq(wakeTraces.runId, runId), gt(wakeTraces.seq, from)))),
             inArray(wakeTraces.step, ["turn_start", "turn_end", "failed", "run_stopped"]),
@@ -381,7 +396,7 @@ export async function traceOfMessage(db: DbPool, viewer: Actor, messageId: strin
   const rows = all.filter((row) => linkedIds.has(row.id) || row.runId === null || row.seq <= (until.get(row.runId) ?? Number.POSITIVE_INFINITY));
   return {
     message: { id: message.id, conversation_id: message.conversationId, conv_seq: message.convSeq },
-    traces: rows.map((row) => toDto(row, givenTo)),
+    traces: await shownTo(db, viewer, rows, givenTo),
   };
 }
 
@@ -399,8 +414,7 @@ export interface TraceFilter {
 
 /** The latest records, newest first. */
 export async function listTraces(db: DbPool, viewer: Actor, filter: TraceFilter) {
-  requireOwner(viewer);
-  const viewerId = viewer.id;
+  requireTraceReader(viewer);
   const limit = Math.max(1, Math.min(filter.limit, MAX_TRACES));
   let agentId: string | undefined;
   if (filter.agentHandle !== undefined) {
@@ -411,7 +425,7 @@ export async function listTraces(db: DbPool, viewer: Actor, filter: TraceFilter)
   }
   const rows = await selectTraces(
     db,
-    viewerId,
+    viewer,
     and(
       agentId === undefined ? undefined : eq(wakeTraces.agentId, agentId),
       filter.conversationId === undefined ? undefined : eq(wakeTraces.conversationId, filter.conversationId),
@@ -426,7 +440,7 @@ export async function listTraces(db: DbPool, viewer: Actor, filter: TraceFilter)
   const page = rows.slice(0, limit);
   const lastRow = page.at(-1);
   return {
-    traces: page.map((row) => toDto(row)),
+    traces: await shownTo(db, viewer, page),
     next_before: rows.length > limit && lastRow !== undefined ? `${lastRow.at.toISOString()}_${lastRow.seq}` : null,
   };
 }

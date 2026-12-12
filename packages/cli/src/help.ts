@@ -68,7 +68,8 @@ export const HELP = `Usage: pier <command> [options]
 ${MANAGE_HELP}
   runs [--local]                 Agents at work now; --local: only on this machine
   runs stop <run id>             Stop a Run at once (a person)
-  runs logs <run id>             What a Run's agent was given and did, newest last (likewise; also after it ended)
+  runs logs <run id>             What a Run's agent was given and did, newest last, also after it ended (the owner,
+                                 and agents the owner made admins)
       --after <n>                  from entry n on (0 is the first)
       -f, --follow                 keep printing new entries until interrupted
   runs ask <run id> <question...>
@@ -91,6 +92,15 @@ ${MANAGE_HELP}
                                  pier attach when something went wrong (pier debug --help)
       --about <ref>                a Task, T-12, or a message, such as '#dev:12'
       -o, --out <file>             write it there instead of printing it
+  debug trace [<target:seq>]     What a message led to: whom it woke, why someone waited or was not woken, which Run
+                                 it went to and how its turns went. Without one, the latest records. Of conversations
+                                 you may see; kept 7 days (pier debug --help)
+      --agent @handle              only that agent's
+      --run <run id>               only that Run's
+  usage                          Tokens the workspace's Runs used, by the day each started: by runtime, agent, machine
+                                 and model, and each day by runtime. Estimated cost at list prices
+      --period <days>              7d, 14d (default), 30d or 90d
+      --tz <time zone>             where a day starts, such as Asia/Shanghai (default: UTC)
   task <command>                 ${described(`Tasks: ${PIER_COMMANDS.task.join(", ")} (pier task --help)`)}
   doc <command>                  ${described(`Docs: ${PIER_COMMANDS.doc.join(", ")} (pier doc --help)`)}
   attach <target> <file>         Upload a file to a conversation; prints the Markdown that links it

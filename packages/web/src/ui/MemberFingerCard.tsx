@@ -200,10 +200,10 @@ function MemberFingerCardBody({
         </Popover.Close>
       </header>
 
-      <div className="flex items-center gap-3 px-3 py-2.5">
+      <div className="flex items-center gap-3 px-3 py-3">
         <Avatar handle={vm.handle} agent={vm.isAgent} size="medium" seed={vm.avatarSeed} />
         <div className="min-w-0 flex-1">
-          <Popover.Title className="truncate text-sm font-semibold text-ink-900 dark:text-ink-50">
+          <Popover.Title className="truncate text-[15px] font-semibold text-ink-900 dark:text-ink-50">
             {vm.displayName}
           </Popover.Title>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -213,19 +213,19 @@ function MemberFingerCardBody({
         </div>
       </div>
 
-      <dl className="space-y-1 border-t border-ink-200/70 px-3 py-2 font-mono text-xs dark:border-ink-700/70">
+      <dl className="space-y-2 border-t border-ink-200/70 px-3 py-3 text-[13px] dark:border-ink-700/70">
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
-          <dt className="text-[11px] text-ink-400 select-none dark:text-ink-500">login</dt>
+          <dt className="text-xs font-medium text-ink-500 select-none dark:text-ink-400">login</dt>
           <dd className="min-w-0 break-all text-ink-800 dark:text-ink-200">{vm.handle}</dd>
         </div>
         {!vm.isAgent && (
           <>
             <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
-              <dt className="text-[11px] text-ink-400 select-none dark:text-ink-500">name</dt>
+              <dt className="text-xs font-medium text-ink-500 select-none dark:text-ink-400">name</dt>
               <dd className="min-w-0 break-words text-ink-800 dark:text-ink-200">{vm.displayName}</dd>
             </div>
             <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
-              <dt className="text-[11px] text-ink-400 select-none dark:text-ink-500">role</dt>
+              <dt className="text-xs font-medium text-ink-500 select-none dark:text-ink-400">role</dt>
               <dd className="min-w-0 break-words text-ink-800 dark:text-ink-200">{vm.roleLabel}</dd>
             </div>
           </>
@@ -233,7 +233,7 @@ function MemberFingerCardBody({
         {vm.isAgent && (
           <>
             <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
-              <dt className="text-[11px] text-ink-400 select-none dark:text-ink-500">host</dt>
+              <dt className="text-xs font-medium text-ink-500 select-none dark:text-ink-400">host</dt>
               <dd data-finger-host className="min-w-0 break-words text-ink-800 dark:text-ink-200">
                 {vm.host !== null ? (
                   vm.host
@@ -245,7 +245,7 @@ function MemberFingerCardBody({
               </dd>
             </div>
             <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
-              <dt className="text-[11px] text-ink-400 select-none dark:text-ink-500">runtime</dt>
+              <dt className="text-xs font-medium text-ink-500 select-none dark:text-ink-400">runtime</dt>
               <dd data-finger-runtime className="min-w-0 break-words text-ink-800 dark:text-ink-200">
                 {vm.runtimeLabel !== null ? (
                   <span className="inline-flex min-w-0 items-center gap-1.5 align-bottom">
@@ -261,7 +261,7 @@ function MemberFingerCardBody({
             </div>
             {vm.duty !== null && (
               <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
-                <dt className="text-[11px] text-ink-400 select-none dark:text-ink-500">duty</dt>
+                <dt className="text-xs font-medium text-ink-500 select-none dark:text-ink-400">duty</dt>
                 <dd className="min-w-0 text-ink-800 dark:text-ink-200">
                   <DutyValue duty={vm.duty} onNavigate={onClose} />
                 </dd>
@@ -273,7 +273,7 @@ function MemberFingerCardBody({
 
       {vm.isAgent && (
         <div className="border-t border-ink-200/70 px-3 py-2 dark:border-ink-700/70">
-          <p className="font-mono text-[11px] text-ink-400 select-none dark:text-ink-500">.plan</p>
+          <p className="font-mono text-xs font-medium text-ink-500 select-none dark:text-ink-400">.plan</p>
           {vm.plan != null ? (
             <p
               data-finger-plan

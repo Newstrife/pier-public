@@ -10,8 +10,10 @@
  * taken is served by whichever pass comes next, and nothing is kept about a
  * wake beyond the time itself.
  *
- * A wake counts as a hop of agents waking agents. An agent that has come back
- * `depthLimit` times since a person's message may not set another; one that was
+ * A wake counts as a hop of agents waking agents, and goes by the limit for
+ * changes to Tasks rather than that for chat: it wakes only the agent that set
+ * it, so a Run may set one while the wake would be below that limit (four times
+ * `depthLimit`), and a chain of returns still ends without a person. One that was
  * allowed to set a wake is woken by it whatever the limit is by then.
  *
  * `pier wake --every day@00:20 "..."` sets one that comes back by a rule: when it
@@ -53,10 +55,10 @@ import {
 import { appendMessage } from "../messages/appendMessage.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
-import { DEFAULT_WAKE_DEPTH_LIMIT, handledSeq, SELF_WAKE, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT, handledSeq, SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 
 export interface WakeLimits {
-  /** A Run this many hops of agents waking agents away from a person's message sets no further wake. */
+  /** How many hops agents may wake agents by what they say; a wake, like a change to a Task, may go four times as far. */
   readonly depthLimit: number;
   /** The furthest ahead a wake may be set. */
   readonly maxDelayMs: number;
@@ -154,7 +156,8 @@ export interface WakeSet extends WakeChange {
  * Sets a wake for the agent, in the conversation its Run is in: once `in_seconds` have passed, or at every time
  * the rule `every` names, the agent is woken there with its reason. Refused when the agent has come back as
  * often as it may without a person speaking, when it asks for longer than a wake may wait or for a rule that is
- * not one, and when it has as many still to come as it may.
+ * not one, and when it has as many still to come as it may. The hops are those of changes to Tasks: the wake is
+ * one more than the Run, and is refused when that reaches four times `depthLimit`.
  */
 export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits: WakeLimits, now: Date): Promise<WakeSet> {
   if (agent.kind !== "agent") throw new ForbiddenError("Only an agent sets a wake, for itself.");
@@ -163,9 +166,10 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
   }
   const run = await holdRunLive(tx, agent.run.id);
 
-  if (run.wakeDepth >= limits.depthLimit) {
+  const taskLimit = taskWakeDepthLimit(limits.depthLimit);
+  if (run.wakeDepth + 1 >= taskLimit) {
     throw new WakeRefusedError(
-      `No wake was set. This Run is hop ${run.wakeDepth} since a person's message, and after hop ${limits.depthLimit} an agent does not wake itself again. ` +
+      `No wake was set. This Run is hop ${run.wakeDepth} since a person's message, and from hop ${taskLimit} on nothing agents do wakes an agent, its own wake included. ` +
         "A person's message starts the count over: say where things stand, and wait for one.",
     );
   }

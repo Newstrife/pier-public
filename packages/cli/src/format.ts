@@ -21,6 +21,7 @@ import {
   formatWakeWait,
   QUOTE_GUTTER,
   threadOf,
+  waitingQuestionLines,
   type NotWoken,
   type SendMessageResponse,
   type WakeDto,
@@ -523,6 +524,7 @@ export function formatTask(task: TaskDto, now: Date = new Date()): string {
     ...((task.waiting_options ?? []).length === 0
       ? []
       : [`  options     ${(task.waiting_options ?? []).map((option) => `"${option.text}"${option.decision === undefined ? "" : ` (${option.decision === "approved" ? "approves" : "declines"})`}`).join(", ")}`]),
+    ...((task.waiting_questions ?? []).length === 0 ? [] : ["  questions", ...waitingQuestionLines(task.waiting_questions ?? []).map((line) => `    ${line}`)]),
     ...(task.waiting_since === null ? [] : [`  asked       ${minute(task.waiting_since)}`]),
     `  assignee    ${task.assignee === null ? "nobody" : `@${task.assignee}`}`,
     `  home        ${task.home === null ? "none: everyone sees it" : task.home.target}`,

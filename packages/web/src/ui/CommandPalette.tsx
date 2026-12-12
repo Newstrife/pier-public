@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { paletteItems, paletteSections, type PaletteActionId, type PaletteItem } from "../commandPalette.ts";
 import { readRecentPlaces, recentKeyForPlace } from "../recentPlaces.ts";
 import { DOCS_HASH, navigateHash, type Place } from "../routes.ts";
-import { ChannelIcon, Icon } from "./bits.tsx";
+import { ChannelIcon, Icon, GROUP_LABEL } from "./bits.tsx";
 import { Keycap, useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { reportFailure, SURFACE, toasts } from "./kit.tsx";
 import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
@@ -19,7 +19,6 @@ const PAGE_ICONS: Readonly<Record<string, Parameters<typeof Icon>[0]["name"]>> =
   "page:search": "search",
   "page:runs": "runs",
   "page:debug": "debug",
-  "page:agent_dms": "agent_dms",
   "page:manage": "manage",
   "action:new-task": "plus",
   "action:new-doc": "plus",
@@ -258,7 +257,7 @@ function PaletteBody({
           onKeyUp={composition.onKeyUp}
           onBlur={composition.onBlur}
           data-command-palette-input=""
-          className="min-w-0 flex-1 bg-transparent py-3 text-base outline-none placeholder:text-ink-400 sm:text-sm dark:placeholder:text-ink-500"
+          className="min-w-0 flex-1 bg-transparent py-3 text-base outline-none placeholder:text-ink-500 sm:text-sm dark:placeholder:text-ink-400"
         />
         <Keycap>Esc</Keycap>
       </div>
@@ -268,7 +267,7 @@ function PaletteBody({
             {section.title !== undefined && (
               <p
                 aria-hidden="true"
-                className="px-2 pt-1.5 pb-1 font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500"
+                className={`px-2 pt-1.5 pb-1 ${GROUP_LABEL}`}
               >
                 {section.title}
               </p>
@@ -288,7 +287,7 @@ function PaletteBody({
                   }}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => choose(item)}
-                  className={`flex cursor-default items-center gap-2.5 rounded-md px-2 py-1.5 text-sm pointer-coarse:min-h-11 ${
+                  className={`flex cursor-default items-center gap-2.5 rounded-lg px-2 py-2 text-sm pointer-coarse:min-h-11 ${
                     selected ? "bg-ink-100 text-ink-950 dark:bg-ink-700/70 dark:text-white" : "text-ink-700 dark:text-ink-200"
                   }`}
                 >

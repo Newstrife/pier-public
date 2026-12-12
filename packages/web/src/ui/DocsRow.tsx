@@ -21,7 +21,7 @@ const STATUS_TONE = {
 
 function rowSurfaceClass(row: DocIndexRowView): string {
   if (row.needsMe) {
-    return "bg-amber-50/70 hover:bg-amber-50 dark:bg-amber-950/30 dark:hover:bg-amber-950/45";
+    return "bg-amber-50/40 hover:bg-amber-50 dark:bg-amber-950/15 dark:hover:bg-amber-950/35";
   }
   if (row.hasUnread) {
     return "bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
@@ -62,7 +62,7 @@ export function DocIndexRow({
         href={hashForDoc(doc.ref)}
         data-doc-row={doc.ref}
         onClick={onOpen}
-        className={`block min-h-11 px-3 py-2.5 transition-colors focus-visible:-outline-offset-2 ${rowSurfaceClass(row)}`}
+        className={`block min-h-11 px-3 py-3 sm:px-4 transition-colors focus-visible:-outline-offset-2 ${rowSurfaceClass(row)}`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="shrink-0 sm:w-13">
@@ -156,7 +156,7 @@ export function DocIndexRow({
                   </span>
                 </span>
               )}
-              <span className="ml-auto shrink-0 font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
+              <span className="ml-auto shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">
                 {formatTime(doc.updated_at)}
               </span>
             </div>

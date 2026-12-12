@@ -3,13 +3,13 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import type { SavedItem } from "@pier/shared/protocol";
 
 import { SAVED_LIST_KEY, savedExcerpt, savedItemHref, savedPlaceLabel } from "../saved/saved.ts";
-import { ALERT, BackLink, CHIP, formatTime, HEADER, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, TONE } from "./bits.tsx";
-import { LIST, NOTE } from "./ManageShared.tsx";
+import { ALERT, BackLink, CHIP, formatTime, HEADER, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, TONE, PAGE_TITLE, EMPTY_LIST } from "./bits.tsx";
+import { LIST } from "./ManageShared.tsx";
 import { useSavedToggle } from "./savedActions.ts";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 
 const ROW_LINK =
-  "block min-w-0 flex-1 px-3 py-2.5 hover:bg-ink-50 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
+  "block min-w-0 flex-1 px-3 py-3 transition-colors hover:bg-ink-50 sm:px-4 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
 
 function SavedRow({ item, onRemove }: { readonly item: SavedItem; readonly onRemove: (savedId: string) => void }) {
   const { effective: displayTimeZone } = useDisplayTimeZone();
@@ -25,19 +25,19 @@ function SavedRow({ item, onRemove }: { readonly item: SavedItem; readonly onRem
         </p>
       ) : (
         <a href={href} className={ROW_LINK}>
-          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-            <span className="min-w-0 truncate font-mono text-xs text-ink-700 dark:text-ink-200">{savedPlaceLabel(conversation)}</span>
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[13px]">
+            <span className="min-w-0 truncate text-sm font-semibold text-ink-900 dark:text-ink-100">{savedPlaceLabel(conversation)}</span>
             {conversation.archived_at !== undefined && conversation.archived_at !== null && (
               <span className={`${CHIP} ${TONE.neutral}`}>archived</span>
             )}
-            <span className="font-medium text-ink-900 dark:text-ink-50">
+            <span className="font-medium text-ink-600 dark:text-ink-300">
               {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
             </span>
-            <time dateTime={message.created_at} className="text-xs text-ink-500 dark:text-ink-400">
+            <time dateTime={message.created_at} className="ml-auto text-xs text-ink-500 tabular-nums dark:text-ink-400">
               {formatTime(message.created_at, undefined, displayTimeZone)}
             </time>
           </span>
-          <span className="mt-0.5 line-clamp-3 text-sm break-words whitespace-pre-line text-ink-600 dark:text-ink-300">
+          <span className="mt-1.5 line-clamp-3 whitespace-pre-line text-sm leading-relaxed break-words text-ink-800 dark:text-ink-200">
             {savedExcerpt(message.content)}
           </span>
           {replies > 0 && (
@@ -81,7 +81,7 @@ export function Saved() {
     <>
       <header className={HEADER}>
         <BackLink />
-        <h1 className="text-[15px] font-semibold">Saved</h1>
+        <h1 className={PAGE_TITLE}>Saved</h1>
         {saved.isFetching && saved.data !== undefined && <span className="text-xs text-ink-400">Updating…</span>}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -94,7 +94,7 @@ export function Saved() {
           {saved.data === undefined ? (
             saved.error === null && <p className="text-sm text-ink-500">Loading…</p>
           ) : items.length === 0 ? (
-            <p className={NOTE} data-saved-empty="">
+            <p className={EMPTY_LIST} data-saved-empty="">
               Nothing saved yet. Choose Save in a message’s ⋯ menu to keep it here; on a thread’s first message, it saves the thread.
             </p>
           ) : (

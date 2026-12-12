@@ -31,6 +31,8 @@ import {
   QUIET_BUTTON,
   REF,
   TONE,
+  SEGMENT_GROUP,
+  segmentClass,
 } from "./bits.tsx";
 import {
   ChannelGuideControl,
@@ -191,7 +193,7 @@ export function Channels({
                       <div
                         role="group"
                         aria-label="Filter channels by visibility"
-                        className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md bg-ink-200/65 p-0.5 ring-1 ring-ink-300/50 ring-inset dark:bg-ink-800/80 dark:ring-ink-700/60"
+                        className={SEGMENT_GROUP}
                       >
                         {visibilityTabs.map((tab) => {
                           const active = filter.visibility === tab.value;
@@ -201,17 +203,11 @@ export function Channels({
                               type="button"
                               aria-pressed={active}
                               onClick={() => setFilter((current) => ({ ...current, visibility: tab.value }))}
-                              className={`inline-flex h-5 items-center justify-center gap-1 rounded-sm px-2 sm:px-2.5 text-xs font-medium transition-colors ${
-                                active
-                                  ? "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200/80 dark:bg-ink-700 dark:text-white dark:ring-ink-600/80"
-                                  : "text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-                              }`}
+                              className={segmentClass(active)}
                             >
                               <span>{tab.label}</span>
                               <span
-                                className={`font-mono text-[11px] tabular-nums ${
-                                  active ? "text-ink-500 dark:text-ink-300" : "text-ink-400 dark:text-ink-500"
-                                }`}
+                                className="text-[11px] tabular-nums text-ink-500 dark:text-ink-400"
                               >
                                 {tab.count}
                               </span>
@@ -578,7 +574,7 @@ function ExpandedArchivedChannel({
               setProblem(undefined);
             }
           }}
-          className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"
+          className="space-y-3 rounded-lg bg-ink-50 p-3 dark:bg-ink-900/70"
         >
           <p className="text-xs text-ink-700 dark:text-ink-300">
             Choose a different name to unarchive <span className="font-semibold">#{name}</span> without moving the open

@@ -1,5 +1,6 @@
 /**
- * What became of a message that needs an agent, for an owner to look at (T-18): who it would wake, why nobody
+ * What became of a message that needs an agent, for the owner to look at (T-18), and for agents as far as they
+ * may see (T-408): who it would wake, why nobody
  * was woken yet, which Run it was handed to, and what that Run's runtime then did with it.
  *
  * The server keeps one record per thing that happened, and links it to every message it answers. Records are
@@ -90,7 +91,13 @@ export interface WakeTraceDto {
 }
 
 /**
- * `GET /api/debug/messages/:id/trace` (owners only): what the message led to, oldest first. The records linked to
+ * Who reads the records: the owner, each as it was written; and agents, only the records of conversations they
+ * may see, with a Run and its numbers only where they may see the Run's conversation, only the messages they may
+ * see, the reason as a `DebugReportCode`, and of `detail` only flags, counts and codes, never words.
+ */
+
+/**
+ * `GET /api/debug/messages/:id/trace` (the owner and agents): what the message led to, oldest first. The records linked to
  * it, and what the Runs it reached reported from then on: until the end of the turn that was given it, or to now
  * while no turn given it has ended. Empty for a message nothing was recorded of, as one older than a week.
  */
@@ -101,7 +108,7 @@ export interface MessageTraceResponse {
 
 /**
  * `GET /api/debug/traces[?agent=<handle>][&conversation_id=<id>][&run_id=<id>][&before=<cursor>][&limit=<n>]`
- * (owners only): the latest records, newest first. `next_before` continues the list; null at its end.
+ * (the owner and agents): the latest records, newest first. `next_before` continues the list; null at its end.
  */
 export interface WakeTracesResponse {
   readonly traces: readonly WakeTraceDto[];

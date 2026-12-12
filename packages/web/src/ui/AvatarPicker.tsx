@@ -11,7 +11,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { saveSessionActor } from "../session.ts";
-import { ALERT, Avatar, FIELD, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, Avatar, FIELD, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, FIELD_LABEL, GROUP_LABEL } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -257,7 +257,7 @@ export function AvatarPickerDialog({
           {/* Shuffled choices */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
+              <span className={GROUP_LABEL}>
                 Pick a look
               </span>
               <button
@@ -300,7 +300,7 @@ export function AvatarPickerDialog({
 
           {/* Custom seed input */}
           <div className="space-y-1.5">
-            <label htmlFor="avatar-seed-input" className="block text-xs font-medium text-ink-700 dark:text-ink-300">
+            <label htmlFor="avatar-seed-input" className={FIELD_LABEL}>
               Custom seed
             </label>
             <input

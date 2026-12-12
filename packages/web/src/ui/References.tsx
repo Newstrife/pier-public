@@ -61,17 +61,17 @@ function SourceRow({
   const place = source.conversation_target;
   const count = source.count ?? 1;
   return (
-    <li data-ref-source={source.ref} className="px-4 py-2.5">
+    <li data-ref-source={source.ref} className="px-4 py-3">
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-        <a href={hashForRefSource(source, me.handle)} onClick={onFollow} className={`font-mono text-xs ${LINK}`}>
+        <a href={hashForRefSource(source, me.handle)} onClick={onFollow} className={`font-mono text-[13px] ${LINK}`}>
           {source.ref}
         </a>
         {who !== undefined && <span className="min-w-0 truncate text-ink-700 dark:text-ink-200">{who}</span>}
-        <time dateTime={source.at} className="text-xs text-ink-500 dark:text-ink-400">
+        <time dateTime={source.at} className="ml-auto text-xs tabular-nums text-ink-500 dark:text-ink-400">
           {formatTime(source.at, undefined, displayTimeZone)}
         </time>
       </p>
-      <p className="mt-0.5 text-sm break-words text-ink-600 dark:text-ink-300">{source.excerpt}</p>
+      <p className="mt-1.5 text-sm leading-relaxed break-words text-ink-700 dark:text-ink-200">{source.excerpt}</p>
       {(count > 1 || (source.made_from === true && source.kind !== "task")) && (
         <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-ink-500 dark:text-ink-400">
           {count > 1 && (
@@ -197,7 +197,7 @@ export function ReferencesChip({
       aria-haspopup="dialog"
       aria-label={compact ? label : undefined}
       onClick={() => setOpen(true)}
-      className={`inline-flex shrink-0 items-center gap-1 rounded-md border border-signal-300 bg-signal-50 px-1.5 py-0.5 text-xs font-medium text-signal-800 tabular-nums transition-colors pointer-coarse:min-h-8 hover:border-signal-500 hover:bg-signal-100 dark:border-signal-700 dark:bg-signal-950/70 dark:text-signal-200 dark:hover:border-signal-500 ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-200 bg-white px-1.5 py-0.5 text-xs font-medium text-ink-600 tabular-nums transition-colors pointer-coarse:min-h-8 hover:border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-300 dark:hover:border-ink-500 ${className}`}
     >
       <Icon name="backlink" className="size-3.5" />
       <span>{compact ? total : label}</span>

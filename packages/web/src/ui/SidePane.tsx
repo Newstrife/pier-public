@@ -23,7 +23,7 @@ import {
   sidePaneWidthStore,
   steppedSidePaneWidth,
 } from "../sidePane.ts";
-import { BackLink, HEADER, Icon, ICON_BUTTON } from "./bits.tsx";
+import { BackLink, HEADER, Icon, ICON_BUTTON, PAGE_TITLE } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 
 export { sidePaneMainClass };
@@ -241,7 +241,7 @@ export function SidePane({
             <Icon name="back" />
           </button>
         )}
-        <h2 className="min-w-0 truncate text-[15px] font-semibold">{title}</h2>
+        <h2 className={`min-w-0 truncate ${PAGE_TITLE}`}>{title}</h2>
         {subtitle}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {headerExtra}

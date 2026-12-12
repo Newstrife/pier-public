@@ -1,6 +1,11 @@
-import { isLongMessage, messageSize, tldrLine } from "@pier/shared/protocol";
+import { messageSize, tldrLine } from "@pier/shared/protocol";
 
 import { parseMarkdown } from "./mention.ts";
+import type { MdastNode } from "./pierRefs.ts";
+
+// Keep the web fold independent of the server's writing rule. See T-493 for the sample behind these limits.
+const FOLD_WIDTH = 4_000; // About 2,000 CJK characters.
+const FOLD_LINES = 40;
 
 interface Node {
   readonly type: string;
@@ -70,15 +75,35 @@ function tldrSource(text: string, tree: Node): string | undefined {
 }
 
 /**
- * What a long message is folded to (T-241): its TL;DR line, by the same rule by which the server asks agents for one,
- * carried on to the lines that close Markdown opened on it (T-416), with the message's link definitions so that a
- * reference link in it still works. Undefined for a short message, or one that does not start with a TL;DR line.
+ * A message with a TL;DR bypasses the channel height clamp. Only very long ones have a folded preview.
+ * Keep link definitions with the preview so reference links in the summary still work.
  */
-export function foldedTldr(text: string): string | undefined {
-  const line = isLongMessage(messageSize(text)) ? tldrLine(text) : undefined;
+export function messageTldr(text: string): { readonly preview?: string } | undefined {
+  const line = tldrLine(text);
   if (line === undefined) return undefined;
+  const { width, lines } = messageSize(text);
+  if (lines === 1 || (width <= FOLD_WIDTH && lines <= FOLD_LINES)) return {};
+
   const tree = parseMarkdown(text);
   const tldr = tldrSource(text, tree) ?? line;
+  if (tldr === text.trim()) return {};
   const definitions = linkDefinitions(text, tree);
-  return definitions.length === 0 ? tldr : `${tldr}\n\n${definitions.join("\n")}`;
+  return { preview: definitions.length === 0 ? tldr : `${tldr}\n\n${definitions.join("\n")}` };
+}
+
+/**
+ * Run after remark-breaks. The first break outside a mark ends the summary, just as in tldrSource.
+ * Wrap the inline nodes in place so lists, references and the attachment gallery stay in one Markdown tree.
+ */
+export function highlightTldr() {
+  return (tree: MdastNode): void => {
+    let block = tree.children?.[0];
+    while (block?.type === "list" || block?.type === "listItem") block = block.children?.[0];
+    if (block?.type !== "paragraph" && block?.type !== "heading") return;
+    const items = block.children;
+    if (!items?.length) return;
+    const end = items.findIndex((item) => item.type === "break");
+    const summary = items.splice(0, end === -1 ? items.length : end);
+    items.unshift({ type: "strong", data: { hName: "b" }, children: summary });
+  };
 }

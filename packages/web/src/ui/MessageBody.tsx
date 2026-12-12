@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent,
 
 import type { CodeFold } from "../messages/CodeBlock.tsx";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
-import { foldedTldr } from "../messages/tldrFold.ts";
+import { messageTldr } from "../messages/tldrFold.ts";
 import { formatFullDateTime, formatMessageTime } from "../time.ts";
 import { FoldToggle, keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 
@@ -23,8 +23,8 @@ export const LONG_MESSAGE_CLAMP_HEIGHT_PX = 300;
 const LONG_MESSAGE_FADE_PX = 56;
 
 /**
- * Wraps a message's `<Markdown>` body. A long message that starts with a TL;DR line shows only that line until
- * opened, wherever it is (channel, thread, Task, DM, Doc). Otherwise, in a channel's top-level stream
+ * A message that starts with a TL;DR highlights it everywhere. Only very long messages fold to that line.
+ * For messages without a TL;DR, in a channel's top-level stream
  * (`collapsible === true`), messages taller than `LONG_MESSAGE_COLLAPSE_THRESHOLD_PX` collapse behind a soft bottom
  * alpha mask; threads, Tasks, and DMs render them in full. Both use the same `Show full message` / `Show less`
  * control. A message someone was sent to (`located`) opens.
@@ -50,7 +50,7 @@ export function CollapsibleMessageBody({
   const clampRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const pendingToggleRef = useRef<PendingFold | undefined>(undefined);
-  const tldr = useMemo(() => foldedTldr(text), [text]);
+  const tldr = useMemo(() => messageTldr(text), [text]);
   const [tall, setTall] = useState(false);
   const [expanded, setExpanded] = useState(located);
 
@@ -112,21 +112,21 @@ export function CollapsibleMessageBody({
     [onUserResize],
   );
 
-  if (tldr !== undefined) {
+  if (tldr?.preview !== undefined) {
     return (
       <div>
         <div data-message-body-tldr={expanded ? "expanded" : "folded"} className="message-prose">
-          <Markdown text={expanded ? text : tldr} mentions={mentions} codeFold={codeFold} />
+          <Markdown text={expanded ? text : tldr.preview} tldr mentions={mentions} codeFold={codeFold} />
         </div>
         <FoldToggle expanded={expanded} onClick={toggle} />
       </div>
     );
   }
 
-  if (!collapsible) {
+  if (!collapsible || tldr !== undefined) {
     return (
       <div className="message-prose">
-        <Markdown text={text} mentions={mentions} codeFold={codeFold} />
+        <Markdown text={text} tldr={tldr !== undefined} mentions={mentions} codeFold={codeFold} />
       </div>
     );
   }

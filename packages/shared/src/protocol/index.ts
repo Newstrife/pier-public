@@ -431,23 +431,6 @@ export function inboxAttentionCount(inbox: InboxResponse | undefined): number {
 }
 
 /** `GET /api/channels`: the channels the caller can see, by name. */
-/**
- * `GET /api/agent-dms`, for the owner signed in to the web page only (T-235): every direct conversation the owner is
- * not one of the two of, with a message in it or in a thread under it, the latest first. Each is read, never written,
- * by its id: `GET /api/conversations/<id>/messages`, and its threads as `<id>:<seq>`.
- */
-export interface AgentDmsResponse {
-  readonly dms: readonly {
-    readonly id: string;
-    /** The handles of the two, sorted. */
-    readonly between: readonly [string, string];
-    /** The direct conversation's own `last_seq`, without its threads. */
-    readonly last_seq: number;
-    /** When the latest message in it, or in a thread under it, was sent. */
-    readonly last_message_at: string;
-  }[];
-}
-
 export interface ChannelsResponse {
   readonly channels: readonly (ConversationDto & {
     readonly member: boolean;
@@ -807,6 +790,7 @@ export * from "./refs.ts";
 export * from "./memory.ts";
 export * from "./runtimeUsage.ts";
 export * from "./saved.ts";
+export * from "./taskQuestions.ts";
 export * from "./tasks.ts";
 export * from "./text.ts";
 export * from "./tldr.ts";

@@ -194,7 +194,7 @@ export function Composer({
   };
 
   return (
-    <div className="@container/composer group px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2">
+    <div className="@container/composer group mx-auto w-full max-w-5xl px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2">
       {problem !== undefined && (
         <p role="alert" className={`${ALERT} mb-2`}>
           {problem}
@@ -260,7 +260,7 @@ export function Composer({
         {mentions.list}
         <div
           data-composer-box
-          className="flex items-end gap-1 rounded-xl border border-ink-300/80 bg-white p-1 shadow-sm transition-[border-color,box-shadow] focus-within:border-signal-500 focus-within:ring-3 focus-within:ring-signal-500/10 sm:p-1.5 dark:border-ink-700 dark:bg-ink-950 dark:focus-within:border-signal-400"
+          className="flex items-end gap-1 rounded-lg border border-ink-300/80 bg-ink-50 p-1 shadow-xs transition-[background-color,border-color,box-shadow] focus-within:border-ink-400 focus-within:bg-white focus-within:ring-3 focus-within:ring-ink-900/[0.06] sm:p-1.5 dark:border-ink-600 dark:bg-ink-950 dark:focus-within:border-ink-400 dark:focus-within:bg-ink-950 dark:focus-within:ring-white/[0.08]"
         >
           <AttachButton busy={busyUploading} disabled={!canSend || sending} onFiles={(picked) => void attach(picked)} />
           <textarea
@@ -284,7 +284,7 @@ export function Composer({
           />
           <button
             type="button"
-            className={`${PRIMARY_BUTTON} h-7`}
+            className={`${PRIMARY_BUTTON} h-7 disabled:bg-ink-100 disabled:text-ink-500 disabled:opacity-100 disabled:shadow-none dark:disabled:bg-ink-800 dark:disabled:text-ink-400`}
             disabled={!canSend || text.trim() === "" || sending || busyUploading}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void send()}

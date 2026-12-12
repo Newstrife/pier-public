@@ -93,6 +93,20 @@ describe("Task form drafts across sidebar card switches", () => {
     reopened.dispose();
     expect(storage.getItem(taskFormDraftStorageKey("actor-1"))).toBeNull();
   });
+
+  it("keeps what is chosen on a card of questions across reload, for its request, until answered (T-473)", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(SESSION_KEY, "sk-1");
+    const first = createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
+    const drafts = [{ chosen: ["Yes"], writing: false, other: "" }, { chosen: [], writing: true, other: "later" }];
+    first.writePicks("T-54", drafts, "evt-3");
+
+    const reopened = createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
+    expect(reopened.get("T-54").picks).toEqual({ request: "evt-3", drafts });
+    reopened.clearDecision("T-54");
+    expect(reopened.get("T-54").picks).toBeUndefined();
+    expect(storage.getItem(taskFormDraftStorageKey("actor-1"))).toBeNull();
+  });
 });
 
 describe("board view state across card switches and full-page round-trips", () => {

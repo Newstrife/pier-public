@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 
 import type { RunLogsFrame, RunLogsResponse, ServerFrame } from "@pier/shared/protocol";
 
-import { isOwner } from "../auth/permissions.ts";
+import { isOwnerOrAdminAgent } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { runners, runs } from "../db/schema.ts";
@@ -18,7 +18,7 @@ import { ForbiddenError, RunNotFoundError, RunnerUnavailableError } from "../err
 import { isUuid } from "../ids.ts";
 
 export interface RunLogs {
-  /** The entries from number `after` on, or the newest ones. For the person Pier serves. */
+  /** The entries from number `after` on, or the newest ones. For the person Pier serves and admin agents. */
   read(actor: Actor, runId: string, after: number | undefined): Promise<RunLogsResponse>;
   /** A daemon's `run:logs`. */
   answered(runnerId: string, frame: RunLogsFrame): void;
@@ -44,8 +44,12 @@ export function createRunLogs({
 
   return {
     async read(actor, runId, after) {
-      // As for stopping it: the person Pier serves, whichever machine it ran on.
-      if (!isOwner(actor)) throw new ForbiddenError("Only a person can read a Run's transcript.");
+      // The person Pier serves, or an agent the owner made an admin (T-408), whichever machine it ran on. A
+      // transcript may hold another conversation's words or a secret a tool printed, so no other agent, its own
+      // Runs included. Stopping a Run stays the person's.
+      if (!isOwnerOrAdminAgent(actor)) {
+        throw new ForbiddenError("Only the owner, or an agent the owner made an admin, can read a Run's transcript. Ask an admin agent or the owner to read it.");
+      }
       const noSuchRun = new RunNotFoundError(runId, `No Run ${runId}.`);
       if (!isUuid(runId)) throw noSuchRun;
       const [run] = await db

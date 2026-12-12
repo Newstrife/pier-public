@@ -735,7 +735,7 @@ function Shell({
             }`}
           >
             {offline || liveness === "offline" ? (
-              <p role="status" className="bg-amber-100 px-4 py-1.5 text-center text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              <p role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-[13px] font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
                 The connection to the server is lost. Your draft stays saved here; sending resumes once the connection is back.
               </p>
             ) : (

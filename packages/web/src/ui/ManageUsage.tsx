@@ -10,7 +10,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { exactCount, runtimeName } from "../agents/agentDetails.ts";
-import { costParts, estimateNote, exactCost, tokensInFull } from "../agents/agentUsage.ts";
+import { costParts, estimateNote, exactCost, formatCacheHitRate, tokensInFull } from "../agents/agentUsage.ts";
 import {
   hashForManageUsage,
   hashForTarget,
@@ -19,12 +19,14 @@ import {
   type ManageUsageFilters,
 } from "../routes.ts";
 import {
+  agentUsageRows,
   BREAKDOWN_HEADING,
   BREAKDOWN_LABEL,
   buildActiveUsageScope,
   buildDailyUsageChart,
   CHART_BREAKDOWNS,
   CHART_METRICS,
+  EMPTY_SUMMARY,
   formatFullUsageDate,
   formatSharePercent,
   METRIC_LABEL,
@@ -49,11 +51,12 @@ import {
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   RuntimeIcon,
+  PAGE_TITLE,
 } from "./bits.tsx";
 import { DailyUsageChart } from "./DailyUsageChart.tsx";
 import { Segmented } from "./Segmented.tsx";
 import { NOTE, PANEL, SWATCH_BG, TokenText, UsageSummary } from "./UsageSummary.tsx";
-import { messageOf, useDisplayTimeZone, useWorkspaceUsage } from "./session.ts";
+import { messageOf, useDisplayTimeZone, useManagedAgents, useRunners, useWorkspaceUsage } from "./session.ts";
 
 const BREAKDOWN_SHORT_LABEL: Readonly<Record<ChartBreakdown, string>> = {
   model: "Model",
@@ -178,7 +181,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
           <span aria-hidden="true" className="text-sm text-ink-300 max-sm:hidden dark:text-ink-600">
             /
           </span>
-          <h1 className="truncate text-[15px] font-semibold">Token usage</h1>
+          <h1 className={`truncate ${PAGE_TITLE}`}>Token usage</h1>
         </nav>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -196,7 +199,12 @@ export function ManageUsage({ filters }: ManageUsageProps) {
             disabled={reading}
             onClick={() => {
               setReloading(true);
-              void queries.invalidateQueries({ queryKey: ["runs", "workspace-usage"] }).finally(() => setReloading(false));
+              const reads = [queries.invalidateQueries({ queryKey: ["runs", "workspace-usage"] })];
+              if (breakdown === "agent") {
+                reads.push(queries.invalidateQueries({ queryKey: ["manage", "agents"] }));
+                reads.push(queries.invalidateQueries({ queryKey: ["manage", "runners"] }));
+              }
+              void Promise.all(reads).finally(() => setReloading(false));
             }}
           >
             {reading ? "Reading…" : "Reload"}
@@ -262,7 +270,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
             </section>
 
             <section aria-label="Daily token consumption chart" className={`${PANEL} p-3 sm:p-4`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <Segmented
                   label="Group daily bars by"
                   options={CHART_BREAKDOWNS}
@@ -296,6 +304,8 @@ export function ManageUsage({ filters }: ManageUsageProps) {
               </div>
               {breakdown === "token_kind" ? (
                 <TokenKindBreakdown summary={scope.summary} metric={metric} />
+              ) : breakdown === "agent" ? (
+                <AgentBreakdown rows={scope.rows} selectedSeriesKey={effectiveSelectedSeriesKey} onToggleSeries={toggleSeries} />
               ) : (
                 <DimensionBreakdown
                   dimension={breakdown}
@@ -319,7 +329,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
 }
 
 const FILTER = "inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md bg-signal-50 px-2 font-medium text-signal-800 ring-1 ring-signal-400/50 ring-inset dark:bg-signal-950/40 dark:text-signal-200";
-const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-right tabular-nums @3xl:grid-cols-[minmax(0,1.6fr)_5rem_minmax(7rem,1fr)_3rem_4rem_4rem_8rem]";
+const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-right tabular-nums @3xl:grid-cols-[minmax(0,1.6fr)_5rem_minmax(7rem,1fr)_3rem_4rem_4rem_8rem]";
 
 function DimensionBreakdown({
   dimension,
@@ -327,7 +337,7 @@ function DimensionBreakdown({
   selectedSeriesKey,
   onToggleSeries,
 }: {
-  readonly dimension: WorkspaceUsageDimension;
+  readonly dimension: Exclude<WorkspaceUsageDimension, "agent">;
   readonly rows: readonly RankedBreakdownRow[];
   readonly selectedSeriesKey: string | null;
   onToggleSeries(key: string): void;
@@ -335,7 +345,7 @@ function DimensionBreakdown({
   if (rows.length === 0) return <p className={`${PANEL} p-4 ${NOTE}`}>No Runs started in this range.</p>;
   return (
     <div className={PANEL}>
-      <div aria-hidden="true" className={`${ROW} bg-ink-50 py-2 pl-4 @max-3xl:hidden dark:bg-ink-900 ${NOTE} ${dimension === "agent" ? "pr-14" : "pr-4"}`}>
+      <div aria-hidden="true" className={`${ROW} bg-ink-50 py-2 px-4 @max-3xl:hidden dark:bg-ink-900 ${NOTE}`}>
         <span className="text-left">{BREAKDOWN_LABEL[dimension]}</span>
         <span>Tokens</span><span>Share</span><span>Runs</span><span>Input</span><span>Output</span><span>Est. cost</span>
       </div>
@@ -379,20 +389,126 @@ function DimensionBreakdown({
                   </span>
                 </span>
               </button>
-              {series.dimension === "agent" && series.agent_handle !== null && (
-                <a
-                  href={hashForTarget(`@${series.agent_handle}`)}
-                  aria-label={`Open @${series.agent_handle}`}
-                  className={`w-10 shrink-0 text-xs leading-6 ${LINK}`}
-                >
-                  Open
-                </a>
-              )}
             </li>
           );
         })}
       </ul>
     </div>
+  );
+}
+
+const AGENT_ROW = "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-left tabular-nums @3xl:gap-x-5 @3xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_5.5rem_9rem_6rem]";
+
+function AgentBreakdown({
+  rows,
+  selectedSeriesKey,
+  onToggleSeries,
+}: {
+  readonly rows: readonly RankedBreakdownRow[];
+  readonly selectedSeriesKey: string | null;
+  onToggleSeries(key: string): void;
+}) {
+  const settingsQuery = useManagedAgents();
+  const agents = settingsQuery.data?.agents ?? [];
+  const runners = useRunners({
+    enabled: agents.some((agent) => agent.model === null && agent.runner_id !== null && agent.runtime !== null),
+    poll: false,
+  });
+  const entries = agentUsageRows(rows, agents, runners.data?.runners ?? []);
+  return (
+    <>
+      <p className={`mb-2 ${NOTE}`}>
+        Cache hit rate is the share of all input tokens read from cache. Runtime, computer and model show current settings.
+      </p>
+      {settingsQuery.isPending && <p className={NOTE}>Loading agent settings…</p>}
+      {settingsQuery.error !== null && (
+        <p role="alert" className={ALERT}>Could not refresh agent settings. {messageOf(settingsQuery.error)}</p>
+      )}
+      {entries.length === 0 ? (
+        settingsQuery.isSuccess && <p className={`${PANEL} p-4 ${NOTE}`}>There are no agents in this workspace.</p>
+      ) : (
+        <div className={PANEL}>
+          <div aria-hidden="true" className={`${AGENT_ROW} bg-ink-50 py-2 pr-14 pl-4 @max-3xl:hidden dark:bg-ink-900 ${NOTE}`}>
+            <span>Agent</span><span>Runtime / computer</span><span>Model</span>
+            <span className="text-right">Cache hit</span><span className="text-right">Tokens / share</span><span className="text-right">Est. cost</span>
+          </div>
+          <ul className="divide-y divide-ink-100 @3xl:border-t @3xl:border-ink-100 dark:divide-ink-800 dark:@3xl:border-ink-800">
+            {entries.map(({ handle, settings, model, usage }) => {
+              const series = usage?.series;
+              const selected = series?.key === selectedSeriesKey;
+              const summary = series?.summary ?? EMPTY_SUMMARY;
+              const name = series?.agent_display_name;
+              return (
+                <li key={handle} className={`flex items-center ${
+                  selected ? "bg-signal-50/70 dark:bg-signal-950/25" : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
+                }`}>
+                  <button
+                    type="button"
+                    data-usage-series={series?.key}
+                    disabled={!series}
+                    aria-pressed={selected}
+                    onClick={() => series && onToggleSeries(series.key)}
+                    className={`${AGENT_ROW} min-h-11 flex-1 px-3 py-2.5 text-sm wrap-anywhere -outline-offset-2 @3xl:px-4`}
+                  >
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5">
+                        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[2px] ${usage ? SWATCH_BG[usage.swatch] : ""}`} />
+                        <Avatar handle={handle} agent size="tiny" seed={series?.agent_avatar_seed ?? null} />
+                        <span className="font-medium" title={name ?? undefined}>@{handle}</span>
+                      </span>
+                      <span className={`ml-4 flex flex-wrap items-baseline gap-x-1.5 ${NOTE}`}>
+                        <span>
+                          {settings?.archived_at && "Archived · "}
+                          {usage ? `${exactCount(summary.runs)} ${summary.runs === 1 ? "Run" : "Runs"}` : "No Runs"}
+                        </span>
+                        {name && name.toLowerCase() !== handle.toLowerCase() && (
+                          <span className="min-w-0 truncate" title={name}>{name}</span>
+                        )}
+                      </span>
+                    </span>
+                    <span className={`@max-3xl:col-span-2 @max-3xl:row-start-2 ${NOTE}`}>
+                      {settings?.runtime ? (
+                        <span className="inline-flex items-center gap-1 align-middle text-ink-800 dark:text-ink-200">
+                          <RuntimeIcon runtime={settings.runtime} className="size-3.5" />
+                          {runtimeName(settings.runtime)}
+                        </span>
+                      ) : settings ? "No runtime" : "—"}
+                      <span className="ml-2 @3xl:mt-0.5 @3xl:ml-0 @3xl:block">{settings ? settings.runner_name ?? "No computer" : "—"}</span>
+                    </span>
+                    <span className="text-xs @max-3xl:col-span-2 @max-3xl:row-start-3">
+                      <span className="font-mono">{model}</span>
+                      {settings?.effort && <span className={`ml-2 @3xl:mt-0.5 @3xl:ml-0 @3xl:block ${NOTE}`}>{settings.effort} effort</span>}
+                    </span>
+                    <span className="text-right font-semibold @max-3xl:col-start-2 @max-3xl:row-start-1" title={tokensInFull(summary.tokens)}>
+                      <span className={`block font-normal @3xl:sr-only ${NOTE}`}>Cache hit </span>
+                      {usage ? formatCacheHitRate(summary.tokens) : "—"}
+                    </span>
+                    {usage ? (
+                      <span className="min-w-0 text-right" title={tokensInFull(summary.tokens)}>
+                        <span className="flex items-center gap-1.5">
+                          <span className="font-medium"><TokenText item={usage.value} /><span className="sr-only"> tokens</span></span>
+                          <ShareBar share={usage.sharePercent} swatch={usage.swatch} />
+                          <span className="text-xs">{usage.value.value === null ? "—" : formatSharePercent(usage.sharePercent)}</span>
+                        </span>
+                        <span className={`block @max-3xl:text-left ${NOTE}`}>
+                          <TokenText item={summary.tokens.input} /> in · <TokenText item={summary.tokens.output} /> out
+                        </span>
+                      </span>
+                    ) : <span className="text-right">—</span>}
+                    <span className="text-right font-medium" title={exactCost(summary.cost)}>
+                      <span className={`block font-normal @3xl:sr-only ${NOTE}`}>Est. cost </span>
+                      {summary.cost.status === "unknown" ? <span className={NOTE}>Not priced</span> : costParts(summary.cost).main}
+                      {summary.cost.status === "partial" && <span className={`block font-normal ${NOTE}`}>Partial</span>}
+                    </span>
+                  </button>
+                  <a href={hashForTarget(`@${handle}`)} aria-label={`Open @${handle}`} className={`w-10 shrink-0 text-xs leading-6 ${LINK}`}>Open</a>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -426,22 +542,6 @@ function SeriesIdentity({
             No model reported <span className="text-xs text-ink-400">(sub-agents or older Runs)</span>
           </span>
         )}
-      </span>
-    );
-  }
-
-  if (series.dimension === "agent") {
-    const handle = series.agent_handle ?? series.key;
-    const showDisplay =
-      series.agent_display_name !== null &&
-      series.agent_display_name !== "" &&
-      series.agent_display_name.toLowerCase() !== handle.toLowerCase();
-    return (
-      <span className="flex min-w-0 items-center gap-2 text-sm">
-        {dot}
-        <Avatar handle={handle} agent size="tiny" seed={series.agent_avatar_seed} />
-        <span className="min-w-0 font-medium wrap-anywhere text-ink-900 dark:text-ink-100">@{handle}</span>
-        {showDisplay && <span className="min-w-0 truncate text-xs text-ink-500 dark:text-ink-400" title={series.agent_display_name ?? ""}>{series.agent_display_name}</span>}
       </span>
     );
   }
@@ -482,8 +582,8 @@ function TokenKindBreakdown({ summary, metric }: { readonly summary: UsageSummar
       {tokenPartsForMetric(summary.tokens, metric).map(({ key, item, label, detail, swatch }) => {
         const share = item.value !== null && total ? item.value / total * 100 : null;
         return (
-          <li key={key} className="px-3 py-2.5 sm:px-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <li key={key} className="px-3 py-3 sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span className="inline-flex items-center gap-2 font-medium">
                 <span aria-hidden="true" className={`size-2.5 rounded-xs ${SWATCH_BG[swatch]}`} />{label}
               </span>

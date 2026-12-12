@@ -78,6 +78,7 @@ import {
   QUIET_BUTTON,
   REF,
   TONE,
+  PAGE_NOTICE,
 } from "./bits.tsx";
 import { DocFolderRow } from "./DocFolder.tsx";
 import { DocPublicPreview } from "./DocPublicPreview.tsx";
@@ -589,9 +590,9 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
 
   if (doc.data === undefined) {
     return (
-      <div className="m-auto p-4 text-center">
+      <div className={PAGE_NOTICE}>
         {doc.error === null ? (
-          <p className="text-sm text-ink-500">Loading…</p>
+          <p>Loading…</p>
         ) : (
           <p role="alert" className={ALERT}>
             {doc.error instanceof ApiError && doc.error.code === "DOC_NOT_FOUND" ? `There is no Doc ${docRef}, or you cannot see it.` : messageOf(doc.error)}
@@ -797,7 +798,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
                     ref={articleRef}
                     data-doc-article
                     aria-label={`Text of ${info.ref}`}
-                    className="px-4 py-6 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 min-[72rem]:px-10 min-[72rem]:py-8"
+                    className="bg-white px-4 py-4 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-5 min-[72rem]:px-10 min-[72rem]:py-6 dark:bg-ink-900"
                     onMouseUp={syncProseSelection}
                     onKeyUp={syncProseSelection}
                   >
@@ -955,7 +956,7 @@ function DocMasthead({
   return (
     <div
       data-doc-masthead
-      className="mb-5 max-w-[42.5rem] border-b border-ink-200/80 pb-3 font-sans dark:border-ink-800/90"
+      className="mb-4 max-w-[42.5rem] border-b border-ink-200/80 pb-2.5 font-sans dark:border-ink-800/90"
     >
       {unsavedDraft !== undefined && (
         <div
@@ -990,7 +991,7 @@ function DocMasthead({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-500 dark:text-ink-400">
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
           <span className={`${CHIP} ${STATUS_TONE[info.status]}`}>{info.status}</span>
           {info.status === "working" && info.settled_version !== null && (
             <span className="font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
@@ -1031,7 +1032,7 @@ function DocMasthead({
           <ReferencesChip refText={info.ref} />
         </div>
       </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {contributors.length > 0 && (
           <div
             title={contributorsLabel.title}
@@ -1462,11 +1463,11 @@ function Comments({
       id={DOC_COMMENTS_ID}
       aria-label="Comments"
       hidden={!visible}
-      className={`${visible ? "flex" : "hidden"} flex-col border-t border-ink-200 bg-ink-50/60 md:min-h-0 md:shrink-0 md:max-[72rem]:h-[42%] min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:border-ink-800 dark:bg-ink-950/40`}
+      className={`${visible ? "flex" : "hidden"} flex-col border-t border-ink-200 bg-ink-100/60 md:min-h-0 md:shrink-0 md:max-[72rem]:h-[42%] min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:border-ink-800 dark:bg-ink-950/40`}
     >
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2">
         <h2 className="text-sm font-semibold">
-          Comments <span className="font-normal text-ink-400">{displayedOpenCount} open</span>
+          Comments <span className="ml-1 text-xs font-normal text-ink-500 tabular-nums dark:text-ink-400">{displayedOpenCount} open</span>
         </h2>
         {collapsible && (
           <button
@@ -1509,7 +1510,7 @@ function Comments({
           />
         ))}
         {loading ? (
-          <p className="text-sm text-ink-500">Loading comments…</p>
+          <p className="text-sm text-ink-500 dark:text-ink-400">Loading comments…</p>
         ) : loadError !== null ? (
           <p role="alert" className={`${ALERT} text-xs`}>
             {messageOf(loadError)}
@@ -1539,7 +1540,7 @@ function Comments({
             />
           ))}
       </div>
-      <form onSubmit={onSubmit} className="space-y-2 border-t border-ink-200 px-3 py-2.5 dark:border-ink-800">
+      <form onSubmit={onSubmit} className="space-y-2 border-t border-ink-200 bg-white px-3 py-3 dark:border-ink-800 dark:bg-ink-900">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {attachedQuote === undefined && liveQuote !== undefined ? (
             liveQuote.ok ? (
@@ -1702,7 +1703,7 @@ function ThreadView({
       id={`doc-comment-${root.number}`}
       aria-label={`Comment ${root.number}`}
       data-doc-highlighted={highlighted ? "true" : undefined}
-      className={`scroll-mt-4 rounded-lg border p-2.5 ${cardSurface}`}
+      className={`scroll-mt-4 rounded-xl border p-3 ${cardSurface}`}
     >
       {anchor !== null && resolvedAnchor !== null && (
         <div className="mb-2 border-l-2 border-ink-300 px-2 py-0.5 text-xs break-words text-ink-600 dark:border-ink-600 dark:text-ink-300">

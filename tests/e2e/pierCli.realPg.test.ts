@@ -208,6 +208,20 @@ describe("pier, used by an agent inside a Run", () => {
     expect(listed.channels).toContainEqual(expect.objectContaining({ target: channel, member: true }));
   });
 
+  it("reads the workspace's usage and what a message led to, through the Run's proxy (T-408)", async () => {
+    const inbox = (await asAgent(["inbox"])).stdout;
+    const usage = await asAgent(["usage", "--period", "7d"]);
+    expect([usage.code, usage.stderr]).toEqual([0, ""]);
+    expect(usage.stdout).toMatch(/^Tokens used by the workspace's Runs, by the day each started: .* \(7d, days in UTC\)\./);
+
+    const trace = await asAgent(["debug", "trace", `${channel}:1`]);
+    expect([trace.code, trace.stderr]).toEqual([0, ""]);
+    expect(trace.stdout).toMatch(new RegExp(`^(What ${channel}:1 led to|Nothing was recorded of ${channel}:1)`));
+    expect((await asAgent(["debug", "trace", "--limit", "5"])).code).toBe(0);
+    // Looking reads nothing as read.
+    expect((await asAgent(["inbox"])).stdout).toBe(inbox);
+  });
+
   it("makes, claims, blocks and closes Tasks, and talks in their workrooms", async () => {
     const created = await asOwner([
       "task", "create", "Fix", "the", "build",

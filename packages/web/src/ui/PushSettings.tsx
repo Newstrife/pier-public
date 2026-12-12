@@ -240,11 +240,11 @@ export function DeviceNotificationsDialog({
           On iPhone or iPad, add Pier to your Home Screen and open it there to enable notifications.
         </p>
       )}
-      <div className="space-y-3 border-t border-ink-200 px-4 py-4 text-sm dark:border-ink-700/80">
+      <div className="space-y-3 border-t border-ink-200 bg-ink-50/60 p-4 text-sm dark:bg-ink-900/60 dark:border-ink-700/80">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="font-medium text-ink-800 dark:text-ink-200">Harbour chime</p>
-            <p className="mt-0.5 text-xs leading-relaxed text-ink-500 dark:text-ink-400">
+            <p className="font-semibold text-ink-900 dark:text-ink-100">Harbour chime</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-ink-600 dark:text-ink-300">
               Play a soft two-tone chime in background tabs for new mentions, direct messages, or Tasks waiting on you.
             </p>
           </div>

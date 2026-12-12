@@ -3,10 +3,12 @@ import { parseArgs } from "node:util";
 
 import { LOCAL_DEBUG_REPORT_PATH, TASK_REF_PATTERN, unhandledVerb, verbOf, type DebugReport } from "@pier/shared/protocol";
 
-import { ApiError, UsageError, type Client } from "./api.ts";
+import { ApiError, UsageError } from "./api.ts";
 import { conversationTarget } from "./arguments.ts";
+import { trace, type TraceContext } from "./traces.ts";
 
 export const DEBUG_HELP = `Usage: pier debug report [--about <T-n | target:seq>] [-o <file>]
+       pier debug trace [<target:seq>] [--agent @handle] [--run <run id>] [--limit n] [--before <cursor>]
 
 In a Run: a report of what Pier knows of you, to hand on when something went wrong, such as a message
 that never woke you, a receipt that looks off or a delivery that went missing. It holds the versions of
@@ -22,7 +24,19 @@ know who reads it.
 Hand it on with pier attach, and say what went wrong with pier send, for example:
   pier debug report --about T-12 -o report.json
   pier attach T-12 report.json
-  pier send T-12 "The answer in T-12 did not wake me: <the line pier attach printed>"`;
+  pier send T-12 "The answer in T-12 did not wake me: <the line pier attach printed>"
+
+pier debug trace with a message, such as '#dev:12' or T-12:3: what it led to, oldest first: whom it
+woke and when, why someone waited (no free slot, busy elsewhere, backing off after failures) or was
+not woken (too many hops), which Run it was handed to, and how that Run's turns went. Without one:
+the latest records, newest first. The owner sees every record; an agent sees those of conversations it
+may see, without a Run or message of one it may not, and without anyone's words. Records are kept
+for 7 days, so no record does not mean nobody was woken. Looking reads nothing as read.
+
+      --agent @handle              only the records of that agent
+      --run <run id>               only the records of that Run
+      --limit <n>                  at most this many (default 30, at most 500)
+      --before <cursor>            older ones, from the line that ends the list`;
 
 /** `--about`: a Task as it is, a message's conversation as \`pier send\` takes it. */
 function aboutFrom(text: string): string {
@@ -35,16 +49,16 @@ function aboutFrom(text: string): string {
   return `${conversationTarget(target)}:${seq}`;
 }
 
-interface DebugContext {
-  readonly client: Client;
+interface DebugContext extends TraceContext {
   readonly env: NodeJS.ProcessEnv;
   readonly print: (text: string) => void;
 }
 
 export function debugCommand(context: DebugContext, args: string[]): Promise<number> {
   const verb = verbOf("debug", args[0]);
-  if (verb === undefined) throw new UsageError(`pier debug has one command: report.\n\n${DEBUG_HELP}`);
+  if (verb === undefined) throw new UsageError(`pier debug has two commands: report and trace.\n\n${DEBUG_HELP}`);
   if (verb === "report") return report(context, args.slice(1));
+  if (verb === "trace") return trace(context, args.slice(1));
   return unhandledVerb(verb);
 }
 

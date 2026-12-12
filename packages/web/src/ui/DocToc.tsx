@@ -1,6 +1,6 @@
 /** A Doc's table of contents: folded above the text when narrow, beside it when wide. */
 import type { DocTocItem } from "../docs/toc.ts";
-import { Icon } from "./bits.tsx";
+import { Icon, GROUP_LABEL } from "./bits.tsx";
 
 const TOC_INDENT_CLASS: Readonly<Record<0 | 1 | 2, string>> = {
   0: "pl-2.5",
@@ -94,7 +94,7 @@ export function DocSideToc({
       aria-label="Table of contents"
       className="doc-toc-side w-54 shrink-0 flex-col overflow-y-auto border-r border-ink-200/80 bg-ink-50/40 px-2.5 py-6 dark:border-ink-800 dark:bg-ink-950/30"
     >
-      <p className="px-2.5 pb-2 font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
+      <p className={`px-2.5 pb-2 ${GROUP_LABEL}`}>
         Contents
       </p>
       <ol className="space-y-0.5">

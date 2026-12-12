@@ -28,6 +28,7 @@ import {
   Icon,
   ICON_BUTTON_SM,
   LINK,
+  PAGE_TITLE,
 } from "./bits.tsx";
 import { MENU_ITEM, POP, SURFACE } from "./kit.tsx";
 import { StopButton } from "./StopButton.tsx";
@@ -55,7 +56,7 @@ export function Manage({ pairCode }: { readonly pairCode: string | undefined }) 
     <>
       <header className={HEADER}>
         <BackLink />
-        <h1 className="text-[15px] font-semibold">Manage</h1>
+        <h1 className={PAGE_TITLE}>Manage</h1>
       </header>
       <OwnerManage pairCode={pairCode} />
     </>
@@ -103,7 +104,7 @@ function OwnerManage({ pairCode }: { readonly pairCode: string | undefined }) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-4xl space-y-5 px-3 py-3.5 sm:px-5 sm:py-4">
+      <div className="mx-auto w-full max-w-4xl space-y-6 px-3 py-4 sm:px-5 sm:py-5">
         <TokenUsageEntry summary={usageSummary} days={usageQuery.data?.days.map(({ total }) => metricValue(total.tokens, "all").value) ?? []} />
 
         <Computers
@@ -383,7 +384,7 @@ function TokenUsageEntry({ summary, days }: { readonly summary: string; readonly
   return (
     <a
       href={MANAGE_USAGE_HASH}
-      className="group flex min-h-10 pointer-coarse:min-h-11 items-center justify-between gap-3 rounded-lg border border-ink-200 bg-white px-3.5 py-2 text-sm shadow-2xs transition-colors hover:border-ink-300 hover:bg-ink-50/70 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700 dark:hover:bg-ink-900/70"
+      className="group flex min-h-10 pointer-coarse:min-h-11 items-center justify-between gap-3 rounded-xl border border-ink-200 bg-white px-4 py-2.5 text-sm shadow-2xs transition-colors hover:border-ink-300 hover:bg-ink-50/70 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700 dark:hover:bg-ink-900/70"
     >
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
         <span className="font-semibold text-ink-900 dark:text-ink-100">Token usage</span>

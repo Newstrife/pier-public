@@ -226,7 +226,7 @@ export function ChannelDetailsPane({
         {/* Guide card */}
         <section className="px-4 py-3.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">Guide</h3>
+            <h3 className="text-[13px] font-semibold text-ink-800 dark:text-ink-200">Guide</h3>
             {guide !== null && channelId !== undefined && (
               <button
                 type="button"
@@ -253,7 +253,7 @@ export function ChannelDetailsPane({
               <ChannelGuideControl channel={{ id: channelId, name: channelName }} guide={guide} actions={actions} />
             </div>
           )}
-          <p className="mt-1.5 text-[11px] leading-relaxed text-ink-500 dark:text-ink-400">
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-500 dark:text-ink-400">
             An agent's new session here is shown the guide, and later what changed in it.
           </p>
         </section>
@@ -261,7 +261,7 @@ export function ChannelDetailsPane({
         {/* Active & recent discussion Threads in #channel */}
         <section aria-label="Threads" className="px-4 py-3.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">
+            <h3 className="text-[13px] font-semibold text-ink-800 dark:text-ink-200">
               Threads{" "}
               {activeThreads.items.length > 0 && (
                 <span className="font-normal tabular-nums">({activeThreads.items.length})</span>
@@ -282,7 +282,7 @@ export function ChannelDetailsPane({
                   const rowTone = item.unread?.mentioned === true
                     ? "border-red-300/80 bg-red-50/45 hover:border-red-400 dark:border-red-800/70 dark:bg-red-950/25 dark:hover:border-red-700"
                     : item.unread !== undefined
-                      ? "border-signal-300/80 bg-signal-50/45 hover:border-signal-400 dark:border-signal-800/70 dark:bg-signal-950/25 dark:hover:border-signal-700"
+                      ? "border-signal-200 bg-signal-50/40 hover:border-signal-400 dark:border-signal-800/70 dark:bg-signal-950/20 dark:hover:border-signal-700"
                       : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
                   return (
                     <li key={item.seq}>
@@ -298,7 +298,7 @@ export function ChannelDetailsPane({
                                 onOpenThread(item.seq, event.currentTarget);
                               }
                         }
-                        className={`block rounded-lg border px-3 py-2 pointer-coarse:min-h-11 transition-colors ${rowTone}`}
+                        className={`block rounded-xl border px-3 py-2.5 pointer-coarse:min-h-11 transition-colors ${rowTone}`}
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
                           <Icon name="thread" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
@@ -337,7 +337,7 @@ export function ChannelDetailsPane({
                 </button>
               )}
               {activeThreads.truncatedNote !== null && (
-                <p className="mt-2 text-[11px] text-ink-400 dark:text-ink-500">{activeThreads.truncatedNote}</p>
+                <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeThreads.truncatedNote}</p>
               )}
             </>
           )}
@@ -355,7 +355,7 @@ export function ChannelDetailsPane({
         {/* Active Tasks (Home = #channel) */}
         <section className="px-4 py-3.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">
+            <h3 className="text-[13px] font-semibold text-ink-800 dark:text-ink-200">
               Active Tasks{" "}
               {activeTasks.items.length > 0 && (
                 <span className="font-normal tabular-nums">({activeTasks.items.length})</span>
@@ -396,7 +396,7 @@ export function ChannelDetailsPane({
                           event.preventDefault();
                           onOpenTask(item.task.ref, event.currentTarget);
                         }}
-                        className={`block rounded-lg border px-3 py-2 transition-colors ${borderTone}`}
+                        className={`block rounded-xl border px-3 py-2.5 transition-colors ${borderTone}`}
                       >
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                           <span className={REF}>{item.task.ref}</span>
@@ -413,7 +413,7 @@ export function ChannelDetailsPane({
                 })}
               </ul>
               {activeTasks.truncatedNote !== null && (
-                <p className="mt-2 text-[11px] text-ink-400 dark:text-ink-500">{activeTasks.truncatedNote}</p>
+                <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeTasks.truncatedNote}</p>
               )}
             </>
           )}
@@ -422,7 +422,7 @@ export function ChannelDetailsPane({
         {/* Docs (Home = #channel) */}
         <section className="px-4 py-3.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">
+            <h3 className="text-[13px] font-semibold text-ink-800 dark:text-ink-200">
               Docs{" "}
               {activeDocs.items.length > 0 && (
                 <span className="font-normal tabular-nums">({activeDocs.items.length})</span>
@@ -469,7 +469,7 @@ export function ChannelDetailsPane({
                 })}
               </ul>
               {activeDocs.truncatedNote !== null && (
-                <p className="mt-2 text-[11px] text-ink-400 dark:text-ink-500">{activeDocs.truncatedNote}</p>
+                <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeDocs.truncatedNote}</p>
               )}
             </>
           )}

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { AgentDmsResponse, AttachmentResponse } from "@pier/shared/protocol";
+import type { AttachmentResponse } from "@pier/shared/protocol";
 
 import { diskStore } from "../attachments/store.ts";
 import type { Database, DbTx } from "../db/client.ts";
@@ -16,8 +16,9 @@ import { createApp } from "./app.ts";
 import { apiClient, type ApiClient } from "./testing.ts";
 
 /**
- * The owner reads, in the web page, the direct conversations of two others (T-235): only reads, so nothing of
- * theirs moves, nobody is woken, and nobody else, nor the owner's own token, sees more than before.
+ * The owner reads, in the web page, the direct conversations of two others (T-235), opened by their ids from the
+ * collaboration map: only reads, so nothing of theirs moves, nobody is woken, and nobody else, nor the owner's own
+ * token, sees more than before.
  */
 
 let database: Database;
@@ -59,9 +60,6 @@ async function say(actor: TestActor, target: string, content: string) {
   return sent.body.message;
 }
 
-const agentDms = (caller: { readonly token: string }) => api.call<AgentDmsResponse>(caller.token, "GET", "/api/agent-dms", {
-  headers: "cookie" in caller ? (pageHeaders(caller) ?? {}) : {},
-});
 function pageHeaders(caller: object): Record<string, string> | undefined {
   if (!("cookie" in caller)) return undefined;
   const signedIn = caller as { cookie: string; sessionKey: string; host?: string; origin?: string };
@@ -81,7 +79,7 @@ async function sideEffects() {
 }
 
 describe("the owner looking on at two agents' direct conversation", () => {
-  it("lists it and reads it and its threads in the web page, read-only, waking nobody and marking nothing", async () => {
+  it("reads it and its threads in the web page, read-only, waking nobody and marking nothing", async () => {
     const first = await say(scout, `@${tibo.handle}`, "Can you review T-1?");
     const dmId = first.conversation_id;
     const reply = await say(tibo, `@${scout.handle}:${first.conv_seq}`, "Looking now.");
@@ -91,11 +89,6 @@ describe("the owner looking on at two agents' direct conversation", () => {
     // The two are woken as ever, before anyone looks on.
     const before = await sideEffects();
     expect(before.needs).toEqual(expect.arrayContaining([`${tibo.id}:${dmId}`, `${scout.id}:${reply.conversation_id}`, `${scout.id}:${dmId}`]));
-
-    const listed = await agentDms(page);
-    expect(listed.status).toBe(200);
-    // The latest first; earlier tests' direct conversations are in the same database.
-    expect(listed.body.dms[0]).toEqual({ id: dmId, between: pair, last_seq: unanswered.conv_seq, last_message_at: expect.any(String) });
 
     // Not even `peek`: the server keeps it a look.
     const read = await api.read(page, dmId);
@@ -151,15 +144,11 @@ describe("the owner looking on at two agents' direct conversation", () => {
         expect([read.status, read.error?.code], `${who} reading ${target}`).toEqual([404, "CONVERSATION_NOT_FOUND"]);
       }
       expect((await api.threads(caller, dmId)).status, who).toBe(404);
-      expect((await agentDms(caller)).status, who).toBe(403);
     }
     expect(await sideEffects()).toEqual(before);
 
-    // The owner's own direct conversations are the owner's as ever, not listed here.
-    const own = await say(owner, `@${scout.handle}`, "Hello.");
-    const listed = (await agentDms(page)).body.dms.map((dm) => dm.id);
-    expect(listed).toContain(dmId);
-    expect(listed).not.toContain(own.conversation_id);
+    // The owner's own direct conversations are the owner's as ever, not looked on.
+    await say(owner, `@${scout.handle}`, "Hello.");
     const ownRead = await api.read(page, `@${scout.handle}`);
     expect(ownRead.body.conversation.between).toBeUndefined();
   });

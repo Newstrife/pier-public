@@ -8,7 +8,7 @@ import { waitAge } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { arrangeDay, dayProjects, needsAttention, ROWS_PER_PROJECT, stuckLabel, type DayGroup } from "../tasks/today.ts";
 import { calendarDayKey, daySpan, formatDateKeyDay, formatHourMinute, shiftDateKey } from "../time.ts";
-import { ALERT, Avatar, BackLink, CHIP, HEADER, Icon, ICON_BUTTON, QUIET_BUTTON, REF, TONE } from "./bits.tsx";
+import { ALERT, Avatar, BackLink, CHIP, HEADER, Icon, ICON_BUTTON, QUIET_BUTTON, REF, TONE, FILTER_SELECT } from "./bits.tsx";
 import { BoardViewSwitch } from "./BoardViewSwitch.tsx";
 import { Select } from "./kit.tsx";
 import { messageOf, useDisplayTimeZone, useNow, useSession, useTaskDay } from "./session.ts";
@@ -88,7 +88,7 @@ export function Today({ day }: { readonly day?: string | undefined }) {
             value={home}
             options={[{ value: "all", label: "All projects" }, ...projects]}
             onChange={(next) => boardView.update({ home: next })}
-            className="max-w-full border-ink-200 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 shadow-xs hover:bg-ink-50 hover:text-ink-900 dark:border-ink-700 dark:bg-ink-800/60 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-white"
+            className={FILTER_SELECT}
           />
         </div>
       </header>
@@ -297,10 +297,10 @@ function Tile({
         onClick?.();
         requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView({ block: "start" }));
       }}
-      className={`block min-w-0 rounded-lg px-1 py-1.5 text-center sm:px-4 sm:py-3 sm:text-left ${ROW_HOVER}`}
+      className={`block min-w-0 rounded-lg px-1 py-2 text-center sm:px-4 sm:py-3 sm:text-left ${ROW_HOVER}`}
     >
       <span className={`block text-xl font-semibold tracking-tight tabular-nums sm:text-3xl ${color}`}>{value ?? "–"}</span>
-      <span className="block truncate text-[11px] font-medium sm:text-sm">
+      <span className="mt-0.5 block truncate text-xs font-medium sm:text-sm max-[360px]:text-[11px]">
         <span className="sm:hidden">{short}</span>
         <span className="max-sm:hidden">{label}</span>
       </span>
@@ -382,17 +382,17 @@ function Row({
     <li>
       <a
         href={hashForTaskView(task.ref, "conversation")}
-        className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-3 py-2 sm:grid-cols-[2.5rem_3.25rem_minmax(0,1fr)_auto_6rem] sm:py-1.5 sm:pr-4 sm:pl-4 ${ROW_HOVER}`}
+        className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-3 py-2 sm:grid-cols-[2.5rem_3.25rem_minmax(0,1fr)_auto_6rem] sm:px-4 ${ROW_HOVER}`}
       >
         <span className={`${NOTE} tabular-nums max-sm:hidden`}>{time}</span>
         <span className="flex">
           <span className={REF}>{task.ref}</span>
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-sm">{task.title}</span>
+          <span className="block truncate text-sm font-medium">{task.title}</span>
           {detail !== undefined && detail !== "" && <span className={`block truncate ${NOTE}`}>{detail}</span>}
         </span>
-        <span className="flex flex-wrap items-center justify-end gap-1 max-sm:col-span-2 max-sm:justify-start">
+        <span className="flex flex-wrap items-center justify-end gap-1 max-sm:col-start-2 max-sm:justify-start">
           <span className="sm:hidden">{who}</span>
           {chips}
           {time !== "" && <span className={`${NOTE} tabular-nums sm:hidden`}>· {time}</span>}

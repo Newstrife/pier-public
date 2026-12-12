@@ -34,6 +34,7 @@ import {
   type SidebarStep,
 } from "../keyboard.ts";
 import { navigateHash, placeFromHash, SEARCH_HASH } from "../routes.ts";
+import { GROUP_LABEL } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 
 const EscapeStackContext = createContext<EscapeStack | undefined>(undefined);
@@ -301,7 +302,7 @@ export function ShortcutsDialog({
       <div className="divide-y divide-ink-100 dark:divide-ink-700/60">
         {SHORTCUT_SECTIONS.map((section) => (
           <section key={section.title} className="px-4 py-2.5">
-            <h3 className="font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
+            <h3 className={GROUP_LABEL}>
               {section.title}
             </h3>
             <dl className="mt-1.5 space-y-2 text-sm">

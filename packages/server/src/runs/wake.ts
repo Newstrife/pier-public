@@ -20,9 +20,12 @@ import { heldUpByNothing } from "../tasks/dependencies.ts";
 /**
  * How far the agent is done with a conversation: what it read itself, or what a
  * turn that ended well was given. For a query that has the agent's `read_states`
- * row left-joined.
+ * row left-joined. The question a Task asks the agent is the exception: see `unhandledBy`.
  */
 export const handledSeq: SQL<number> = sql<number>`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${readStates.lastDeliveredSeq}, 0))`;
+
+/** How far turns of the agent that ended well were given the conversation, whatever it read. Scope as for `handledSeq`. */
+const deliveredSeq: SQL<number> = sql<number>`coalesce(${readStates.lastDeliveredSeq}, 0)`;
 
 /** The agent's `read_states` row for the conversation in scope as `conversations`. */
 export const readStateOf = (agentId: string | AnyPgColumn | SQL): SQL | undefined =>
@@ -41,13 +44,13 @@ export const WAKES_ASSIGNEE = { wakes_assignee: true } as const;
  */
 export const SELF_WAKE = { self_wake: true } as const;
 
-/** How many hops agents may wake each other, and themselves, before a person has to speak (docs/DESIGN.md §4.5). */
+/** How many hops agents may wake each other by what they say before a person has to speak (docs/DESIGN.md §4.5). */
 export const DEFAULT_WAKE_DEPTH_LIMIT = 4;
 
 /**
- * How many hops a change to a Task may wake an agent: four times as many as anything else (docs/DESIGN.md §4.5).
+ * How many hops a change to a Task may wake an agent: four times as many as chat (docs/DESIGN.md §4.5).
  * A Task's change has one agent it is for and an end, where chat does not: handing a Task on, asking and answering
- * go further than talk, and still end without a person.
+ * go further than talk, and still end without a person. An agent's own wake goes as far (wakes/wakes.ts).
  */
 export const taskWakeDepthLimit = (wakeDepthLimit: number): number => wakeDepthLimit * 4;
 
@@ -100,6 +103,10 @@ const isReplyInThreadFollowed: SQL = sql`(${conversations.kind} = 'thread' AND c
 interface WakeScope {
   readonly agentId: string | AnyPgColumn | SQL;
   readonly conversationKind: AnyPgColumn | SQL;
+  /** How far the agent read the conversation or was given it (`handledSeq`). */
+  readonly handledSeq: SQL;
+  /** How far it was given the conversation alone (`last_delivered_seq`). */
+  readonly deliveredSeq: SQL;
   readonly isReplyInThreadFollowed: SQL;
   readonly isTaskOf: SQL;
   readonly isTaskAsking: SQL;
@@ -112,6 +119,8 @@ function subqueryWakeScope(agentId: string | AnyPgColumn): WakeScope {
   return {
     agentId,
     conversationKind: conversations.kind,
+    handledSeq,
+    deliveredSeq,
     isReplyInThreadFollowed,
     isTaskOf: isWorkroomOfTaskOf(agentId),
     isTaskAsking: isWorkroomOfTaskAsking(agentId),
@@ -149,6 +158,32 @@ function taskChangeWake(scope: WakeScope): SQL {
       AND ${scope.isWaitingEvent}))`;
 }
 
+/**
+ * True for a message the agent is not done with. What it read or was given it is done with, except the question
+ * a Task asks it: that one only a turn of its in the Task's workroom handles, by being given it. Read in another
+ * session, as when the agent looks at how the Task stands from one of its own, it still waits for an answer.
+ */
+function unhandledInScope(scope: WakeScope): SQL {
+  return sql`(${messages.convSeq} > ${scope.handledSeq}
+    OR (${messages.convSeq} > ${scope.deliveredSeq} AND ${scope.isWaitingEvent}))`;
+}
+
+/**
+ * True for a message in the conversation in scope as `conversations` that the agent is not done with
+ * (`unhandledInScope`). For a query with the agent's `read_states` row left-joined.
+ */
+export function unhandledBy(agentId: string | AnyPgColumn): SQL {
+  return unhandledInScope(subqueryWakeScope(agentId));
+}
+
+/**
+ * True for the question a Task asks the agent, for as long as the Task waits for its answer to it.
+ * For a query with `messages` and its conversation as `conversations` in scope.
+ */
+export function isQuestionFor(agentId: string | AnyPgColumn): SQL {
+  return subqueryWakeScope(agentId).isWaitingEvent;
+}
+
 function needsAgentInScope(scope: WakeScope, wakeDepthLimit: number): SQL {
   const taskDepthLimit = Math.max(wakeDepthLimit, taskWakeDepthLimit(wakeDepthLimit));
   return sql`((${messages.wakeDepth} < ${wakeDepthLimit} AND ${chatOrWatchedWake(scope)})
@@ -176,6 +211,7 @@ function needsAgentInScope(scope: WakeScope, wakeDepthLimit: number): SQL {
  * - The question a Task asks the agent, for as long as it is the one the Task
  *   waits for: asked again, of someone else, or no longer waited for, the event
  *   wakes nobody, so an agent that had no free slot is not woken for nothing later.
+ *   Reading it elsewhere does not settle it (`unhandledBy`).
  */
 export function wouldWake(agentId: string | AnyPgColumn): SQL {
   const scope = subqueryWakeScope(agentId);
@@ -337,6 +373,8 @@ const scopedAgentId = sql`"scoped"."agent_id"`;
 const scopedWakeScope: WakeScope = {
   agentId: scopedAgentId,
   conversationKind: sql`"scoped"."conv_kind"`,
+  handledSeq: sql`"scoped"."handled_seq"`,
+  deliveredSeq: sql`"scoped"."delivered_seq"`,
   isReplyInThreadFollowed: sql`("scoped"."conv_kind" = 'thread' AND "scoped"."following" AND ${messages.convSeq} > "scoped"."replies_wake_after_seq")`,
   isTaskOf: sql`"scoped"."is_task_of"`,
   isTaskAsking: sql`"scoped"."is_task_asking"`,
@@ -366,7 +404,13 @@ interface UnreadNeedRow {
  */
 export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
   const candidateAgentId = sql`"candidates"."agent_id"`;
-  const needed = sql`${messages.conversationId} = "scoped"."conversation_id" AND ${messages.convSeq} > "scoped"."handled_seq" AND ${needsAgentInScope(scopedWakeScope, wakeDepthLimit)}`;
+  // `wake_from_seq` bounds the scan of a conversation from below; `unhandledInScope` then says exactly which messages count.
+  const needed = sql`${messages.conversationId} = "scoped"."conversation_id" AND ${messages.convSeq} > "scoped"."wake_from_seq"
+    AND ${unhandledInScope(scopedWakeScope)} AND ${needsAgentInScope(scopedWakeScope, wakeDepthLimit)}`;
+  const isTaskAsking = sql`coalesce(${tasks.id} IS NOT NULL AND ${tasks.status} = 'waiting' AND ${tasks.waitingForId} = ${candidateAgentId}, false)`;
+  // Where what the agent is not done with may begin: what it was given, in a Task's workroom that asks it a question, since
+  // reading that question elsewhere does not settle it; elsewhere what it read or was given.
+  const wakeFromSeq = sql`CASE WHEN ${isTaskAsking} THEN coalesce("rs"."delivered_seq", 0) ELSE coalesce("rs"."handled_seq", 0) END`;
   const selfWakeJson = JSON.stringify(SELF_WAKE);
 
   return sql`
@@ -389,6 +433,7 @@ export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
         ${readStates.actorId} AS "actor_id",
         ${readStates.targetId} AS "target_id",
         GREATEST(${readStates.lastReadSeq}, ${readStates.lastDeliveredSeq}) AS "handled_seq",
+        ${readStates.lastDeliveredSeq} AS "delivered_seq",
         ${readStates.following} AS "following",
         coalesce(${readStates.repliesWakeAfterSeq}, 0) AS "replies_wake_after_seq"
       FROM ${readStates}
@@ -483,6 +528,8 @@ export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
         ${conversations.id} AS "conversation_id",
         ${conversations.kind} AS "conv_kind",
         coalesce("rs"."handled_seq", 0) AS "handled_seq",
+        coalesce("rs"."delivered_seq", 0) AS "delivered_seq",
+        ${wakeFromSeq} AS "wake_from_seq",
         coalesce("rs"."following", false) AS "following",
         coalesce("rs"."replies_wake_after_seq", 0) AS "replies_wake_after_seq",
         CASE WHEN ${conversations.kind} IN ('channel', 'private') THEN (
@@ -492,7 +539,7 @@ export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
             AND "watch_cm"."actor_id" = ${candidateAgentId}
         ) END AS "watch_from_seq",
         coalesce(${tasks.id} IS NOT NULL AND ${tasks.assigneeId} = ${candidateAgentId}, false) AS "is_task_of",
-        coalesce(${tasks.id} IS NOT NULL AND ${tasks.status} = 'waiting' AND ${tasks.waitingForId} = ${candidateAgentId}, false) AS "is_task_asking",
+        ${isTaskAsking} AS "is_task_asking",
         CASE WHEN ${tasks.id} IS NOT NULL AND ${tasks.assigneeId} = ${candidateAgentId} THEN ${tasks.id} ELSE NULL END AS "task_id",
         ${tasks.waitingEventId} AS "waiting_event_id",
         coalesce(
@@ -508,7 +555,7 @@ export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
         ON "rs"."actor_id" = ${candidateAgentId} AND "rs"."target_id" = ${conversations.id}
       LEFT JOIN ${tasks} ON ${conversations.kind} = 'task' AND ${tasks.workroomConversationId} = ${conversations.id}
       WHERE ${isNotArchived}
-        AND ${conversations.lastSeq} > coalesce("rs"."handled_seq", 0)
+        AND ${conversations.lastSeq} > ${wakeFromSeq}
         AND ${visibleTo(candidateAgentId)}
     )
     SELECT

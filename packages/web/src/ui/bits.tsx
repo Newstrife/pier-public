@@ -234,31 +234,37 @@ export { formatTime } from "../time.ts";
 
 /** The one thing a screen is for. Neutral, so the accent stays for focus and selection. */
 export const PRIMARY_BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border border-transparent bg-ink-900 px-2.5 py-1 text-xs font-medium text-white shadow-xs transition-colors hover:bg-ink-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent bg-ink-900 px-2.5 py-1 text-xs font-medium text-white shadow-xs transition-colors hover:bg-ink-700 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white";
 /** A button among several of equal weight. As tall as the primary one. */
 export const OUTLINE_BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border border-ink-200 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 shadow-xs transition-colors hover:bg-ink-50 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40 dark:border-ink-700 dark:bg-ink-800/60 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-white";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 shadow-xs transition-colors hover:bg-ink-50 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:border-ink-700 dark:bg-ink-800/60 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-white";
 /** The outline button while what it turns on is on. */
 export const PRESSED_BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border border-ink-300 bg-ink-100 px-2.5 py-1 text-xs font-medium text-ink-900 shadow-[inset_0_1px_2px_0_oklch(21.6%_0.017_255/0.08)] transition-colors hover:bg-ink-200 dark:border-ink-600 dark:bg-ink-800 dark:text-white dark:hover:bg-ink-700";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-ink-300 bg-ink-100 px-2.5 py-1 text-xs font-medium text-ink-900 shadow-[inset_0_1px_2px_0_oklch(21.6%_0.017_255/0.08)] transition-colors hover:bg-ink-200 dark:border-ink-600 dark:bg-ink-800 dark:text-white dark:hover:bg-ink-700";
 export const QUIET_BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-xs font-medium text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent px-2 py-1 text-xs font-medium text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100";
 /** What cannot be taken back, once confirmed. */
 export const DANGER_BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border border-transparent bg-red-600 px-2.5 py-1 text-xs font-medium text-white shadow-xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent bg-red-600 px-2.5 py-1 text-xs font-medium text-white shadow-xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-55";
 /** A square button with only an icon; give it an aria-label. */
 export const ICON_BUTTON =
-  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-ink-800 dark:hover:text-ink-100";
+  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:hover:bg-ink-800 dark:hover:text-ink-100";
 /** Tighter icon button inside inputs, quote cards, or inline message toolbars. */
 export const ICON_BUTTON_SM =
-  "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-ink-800 dark:hover:text-ink-100";
+  "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:hover:bg-ink-800 dark:hover:text-ink-100";
 
 /** Inputs, selects and text areas. Add the width. */
 export const FIELD =
-  "min-w-0 rounded-md border border-ink-200 bg-white px-2.5 py-1 text-base leading-5 sm:text-sm shadow-xs outline-none transition-[border-color,box-shadow] placeholder:text-ink-400 focus:border-ink-400 focus:ring-3 focus:ring-ink-900/[0.06] dark:focus:border-ink-500 dark:focus:ring-white/[0.06] disabled:opacity-60 dark:border-ink-700 dark:bg-ink-950 dark:placeholder:text-ink-500";
+  "min-w-0 rounded-lg border border-ink-300/75 bg-white px-2.5 py-1 text-base leading-5 sm:text-sm shadow-2xs outline-none transition-[border-color,box-shadow] placeholder:text-ink-500 focus:border-ink-600 focus:ring-3 focus:ring-ink-900/[0.06] dark:focus:border-ink-400 dark:focus:ring-white/[0.08] disabled:opacity-60 dark:border-ink-700 dark:bg-ink-950 dark:placeholder:text-ink-400";
 /** An underline in coral distinguishes links from body text. */
 export const LINK =
   "font-medium text-ink-900 underline decoration-signal-400 underline-offset-[3px] hover:decoration-2 dark:text-ink-50 dark:decoration-signal-500";
+export const FIELD_LABEL = "block text-[13px] font-medium text-ink-700 dark:text-ink-300";
+export const GROUP_LABEL = "text-xs font-semibold text-ink-600 dark:text-ink-300";
+export const PAGE_NOTICE =
+  "m-auto max-w-md p-6 text-center text-sm leading-relaxed break-words text-ink-600 dark:text-ink-300";
+export const EMPTY_LIST =
+  "rounded-xl border border-ink-200/80 bg-white/70 px-4 py-6 text-center text-sm leading-relaxed break-words text-ink-600 dark:border-ink-800 dark:bg-ink-950/50 dark:text-ink-300";
 export const ALERT = "text-sm break-words text-red-700 dark:text-red-400";
 
 /** A word about state, in one of a few tones. */
@@ -367,7 +373,28 @@ export function Wordmark({ large = false }: { readonly large?: boolean }) {
 
 /** Every screen's top bar: the same height, the title first. */
 export const HEADER =
-  "flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-ink-200 bg-white/50 px-4 py-1.5 dark:border-ink-800 dark:bg-ink-950/35";
+  "flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-ink-200 bg-white px-3 py-1.5 sm:px-4 max-[360px]:gap-x-1 max-[360px]:px-2 dark:border-ink-800 dark:bg-ink-950/60";
+
+export const LIST_PANEL =
+  "divide-y divide-ink-200/75 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-2xs dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/70";
+
+export const PAGE_TITLE =
+  "font-serif text-[17px] leading-tight font-[680] tracking-[-0.025em] max-[360px]:text-[15px] sm:text-lg";
+
+/** Keep a filter trigger compact even when it sits beside a text input. */
+export const FILTER_SELECT =
+  "max-w-full border-ink-200 bg-white px-2 py-1 text-xs font-medium text-ink-700 shadow-2xs hover:border-ink-300 hover:bg-ink-50 hover:text-ink-900 sm:px-2.5 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-200 dark:hover:border-ink-600 dark:hover:text-white";
+
+export const SEGMENT_GROUP =
+  "inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-ink-100 p-0.5 text-xs ring-1 ring-ink-200 ring-inset dark:bg-ink-950/60 dark:ring-ink-700/70";
+
+export function segmentClass(active: boolean) {
+  return `inline-flex h-5 items-center justify-center gap-1 rounded-md px-1.5 font-medium transition-colors sm:px-2.5 ${
+    active
+      ? "bg-white text-ink-950 shadow-xs ring-1 ring-ink-300/60 dark:bg-ink-700 dark:text-white dark:ring-ink-600"
+      : "text-ink-600 hover:bg-white/60 hover:text-ink-950 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white"
+  }`;
+}
 
 /** Back to the list a screen came from; on a wide window the sidebar is that list, unless `always`. */
 export function BackLink({
@@ -404,8 +431,6 @@ const ICONS = {
   manage: "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4",
   /** A pulse trace across a line. */
   debug: "M3 12h4l2.5-7 5 14 2.5-7H21",
-  /** Two speech bubbles: others talking. */
-  agent_dms: "M4 4h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8l-3 2.5V13H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM19 9h1a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1v2.5L16 18h-4a2 2 0 0 1-2-2v-1",
   hash: "M5 9h14M5 15h14M10 4L8 20M16 4l-2 16",
   lock: "M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4",
   at: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.5 7.1",

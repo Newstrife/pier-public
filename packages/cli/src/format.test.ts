@@ -554,6 +554,27 @@ describe("live Run activity in pier runs and pier task show", () => {
       },
     };
     expect(formatTask(askingPeer, clock)).toContain("  now         @tibo: Reading packages/daemon/src/daemon.ts (5 s ago)\n");
+    // Several questions asked at once are listed under the request, each with its options (T-473).
+    const questions: TaskDto = {
+      ...askingPeer,
+      waiting_note: "Two questions",
+      waiting_questions: [
+        { text: "Merge now?", options: [{ text: "Yes" }, { text: "After CI", detail: "about 10 min" }] },
+        { text: "Which docs?", multi: true, options: [{ text: "README" }, { text: "manual" }] },
+      ],
+    };
+    expect(formatTask(questions, clock)).toContain(
+      [
+        "  waits for   Two questions",
+        "  questions",
+        "    1. Merge now? (choose one)",
+        '       - "Yes"',
+        '       - "After CI": about 10 min',
+        "    2. Which docs? (choose any)",
+        '       - "README"',
+        '       - "manual"',
+      ].join("\n"),
+    );
 
     const queued: TaskDto = {
       ...baseTask,

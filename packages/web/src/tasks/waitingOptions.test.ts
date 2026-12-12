@@ -24,5 +24,6 @@ describe("the ready answers offered with a question", () => {
     const shown = offeredOptions({ waiting_on: "approval", waiting_options: merge }, { answerable: false, mayDecide: true });
     expect(shown.map(optionLabel)).toEqual(["Approve: Merge now", "Decline: Not yet"]);
     expect(optionLabel({ text: "A first" })).toBe("Answer: A first");
+    expect(optionLabel({ text: "Deploy now", detail: "Also restarts production" })).toBe("Answer: Deploy now (Also restarts production)");
   });
 });

@@ -64,11 +64,10 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-421: `sidebar_position` on a channel and an actor, and exporting protocol/sidebar.ts.
   "packages/shared/src/protocol/index.ts": 818,
   "packages/web/src/manage/manageView.ts": 848,
-  // T-235: Agent DMs among the account menu's places.
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-251: #/collab lights the Board tab.
   // T-410: `saved` among the places a phone's "More" menu holds.
-  "packages/web/src/sidebar.ts": 980,
+  "packages/web/src/sidebar.ts": 971,
   "packages/web/src/ui/AgentDetails.tsx": 831,
   // T-212: passing `?m=<seq>` to the list and the open thread; the logic lives in focusMessage.ts.
   // T-235: another two's direct conversation shown read-only; the addressing lives in channelAddress.ts.
@@ -86,7 +85,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   "packages/web/src/ui/MessageList.tsx": 1979,
   "packages/web/src/ui/Runs.tsx": 956,
   // T-212: passing `?m=<seq>` to the conversation.
-  // T-235: the Agent DMs page (AgentDms.tsx).
   // T-247: the search page (Search.tsx).
   // T-250: passing `?v=flow` to a Task's page.
   // T-251: the #/collab page; it lives in ui/Collab.tsx.

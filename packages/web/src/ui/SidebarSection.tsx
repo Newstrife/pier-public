@@ -28,7 +28,7 @@ export function SidebarSection({
 }) {
   const panelId = `sidebar-section-${id}`;
   return (
-    <section className="border-ink-200 not-first:border-t max-md:not-first:pt-0.5 md:pt-2.5 dark:border-ink-800">
+    <section className="border-ink-200 max-md:not-first:border-t max-md:not-first:pt-0.5 md:pt-2 dark:border-ink-800">
       <h2>
         <button
           type="button"
@@ -36,7 +36,7 @@ export function SidebarSection({
           aria-expanded={!collapsed}
           aria-controls={panelId}
           onClick={() => onToggle(id)}
-          className={`${SECTION_HEADING} w-full rounded-md text-left transition-colors outline-none select-none hover:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 md:px-2.5 md:pointer-coarse:min-h-11 dark:hover:bg-ink-800/60`}
+          className={`${SECTION_HEADING} w-full rounded-md text-left transition-colors outline-none select-none hover:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 md:px-2.5 md:text-[11px] md:tracking-[0.09em] md:uppercase md:pointer-coarse:min-h-11 dark:hover:bg-ink-800/60`}
         >
           <span className="min-w-0 truncate">{SIDEBAR_SECTION_TITLES[id]}</span>
           {count !== undefined && count > 0 && <SectionCount count={count} />}

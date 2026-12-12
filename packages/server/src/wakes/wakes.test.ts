@@ -225,19 +225,50 @@ describe("setting a wake", () => {
     expect((await api.setWake(asRunOf(run.id), { in_seconds: 60, reason: "x" })).status).toBe(201);
   });
 
-  it("is refused once the agent has come back as often as agents may wake agents, and says what starts the count over", async () => {
+  it("goes by the limit for changes to Tasks, not that for chat: refused only where the wake would be hop 16, and says what starts the count over", async () => {
     const run = await runAtRest();
-    await database.db.update(runs).set({ wakeDepth: 3 }).where(eq(runs.id, run.id));
-    expect((await api.setWake(asRunOf(run.id), { in_seconds: 60, reason: "once more" })).status).toBe(201);
+    for (const wakeDepth of [3, 4, 14]) {
+      await database.db.update(runs).set({ wakeDepth }).where(eq(runs.id, run.id));
+      const set = await api.setWake(asRunOf(run.id), { in_seconds: 60, reason: `once more, at hop ${wakeDepth}` });
+      expect(set.status, JSON.stringify(set.body)).toBe(201);
+      expect(await wakeRow(set.body.wake.number)).toMatchObject({ wakeDepth: wakeDepth + 1 });
+      expect((await api.cancelWake(asRunOf(run.id), set.body.wake.number)).status).toBe(200);
+    }
 
-    await database.db.update(runs).set({ wakeDepth: 4 }).where(eq(runs.id, run.id));
+    await database.db.update(runs).set({ wakeDepth: 15 }).where(eq(runs.id, run.id));
     const refused = await api.setWake(asRunOf(run.id), { in_seconds: 60, reason: "and again" });
 
     expect([refused.status, refused.error?.code]).toEqual([409, "WAKE_REFUSED"]);
     expect(refused.error?.message).toBe(
-      "No wake was set. This Run is hop 4 since a person's message, and after hop 4 an agent does not wake itself again. " +
+      "No wake was set. This Run is hop 15 since a person's message, and from hop 16 on nothing agents do wakes an agent, its own wake included. " +
         "A person's message starts the count over: say where things stand, and wait for one.",
     );
+  });
+
+  it("may be set past the limit for chat: set at hop 4, it comes back at hop 5, where what the agent says still wakes no other agent", async () => {
+    const other = await database.db.transaction(async (tx) => {
+      const agent = await createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude" });
+      await joinConversation(tx, workspace.channelId, agent.id);
+      return agent;
+    });
+    const run = await runAtRest();
+    await database.db.update(runs).set({ targetConversationId: workspace.channelId, wakeDepth: 4 }).where(eq(runs.id, run.id));
+
+    await setWake(run.id, 20 * 60, "check the upgrade");
+    advance(20 * MINUTE);
+    await orchestrator.reconcile();
+
+    expect(deliveries()).toMatchObject([{ run_id: run.id }]);
+    expect(deliveries()[0]?.text).toContain("Woken by: your own pier wake. Hops since a person's message: 5 of 4. What you say now wakes no agent;");
+    expect((await runsOf(database.db)).find((candidate) => candidate.id === run.id)?.wakeDepth).toBe(5);
+
+    const told = await api.send(asRunOf(run.id), `#${workspace.channelName}`, { content: `@${other.handle} the upgrade is done`, force: true });
+    await orchestrator.reconcile();
+
+    expect(told.status, JSON.stringify(told.body)).toBe(201);
+    expect(told.body.not_woken).toMatchObject({ handles: [other.handle], hop: 6 });
+    expect(await lastLine(workspace.channelId)).toMatch(new RegExp(`^@${workspace.agent.handle} \\(event\\) did not wake @${other.handle} with \\[\\d+\\]: it is hop 6 `));
+    expect(starts().filter((start) => start.agent_handle === other.handle)).toEqual([]);
   });
 
   it("is not accepted from a Run that has ended", async () => {
@@ -432,14 +463,15 @@ async function comeBack(runId: string): Promise<number> {
 }
 
 describe("how often an agent comes back by itself", () => {
-  it("is four times after a person's message; the fifth wake is refused, and a person's message starts the count over", async () => {
+  it("is fifteen times after a person's message, each return setting the next; then it is refused, and a person's message starts the count over", async () => {
     const run = await runAtRest();
 
-    const depths = [await comeBack(run.id), await comeBack(run.id), await comeBack(run.id), await comeBack(run.id)];
-    expect(depths).toEqual([1, 2, 3, 4]);
+    const depths: number[] = [];
+    for (let time = 0; time < 15; time += 1) depths.push(await comeBack(run.id));
+    expect(depths).toEqual(Array.from({ length: 15 }, (_, index) => index + 1));
 
-    const fifth = await api.setWake(asRunOf(run.id), { in_seconds: 60, reason: "once more" });
-    expect([fifth.status, fifth.error?.code]).toEqual([409, "WAKE_REFUSED"]);
+    const sixteenth = await api.setWake(asRunOf(run.id), { in_seconds: 60, reason: "once more" });
+    expect([sixteenth.status, sixteenth.error?.code]).toEqual([409, "WAKE_REFUSED"]);
     // Nothing is left that would wake it: it rests until a person speaks.
     sent = [];
     advance(5 * MINUTE);
@@ -505,17 +537,21 @@ describe("how often an agent comes back by itself", () => {
 
   it("is woken by a wake it was allowed to set, even where the limit on hops has been lowered since", async () => {
     const run = await runAtRest();
-    await database.db.update(runs).set({ wakeDepth: 2 }).where(eq(runs.id, run.id));
-    await setWake(run.id, 60);
+    await database.db.update(runs).set({ wakeDepth: 7 }).where(eq(runs.id, run.id));
+    const number = await setWake(run.id, 60);
+    expect(await wakeRow(number)).toMatchObject({ wakeDepth: 8 });
 
+    // With two hops for chat, a wake goes to hop 8 at most: this one could not be set now.
     await orchestrator.stop();
     build({ depthLimit: 2 });
     await ready([run.id]);
+    expect((await api.setWake(asRunOf(run.id), { in_seconds: 60, reason: "x" })).error?.code).toBe("WAKE_REFUSED");
     sent = [];
     advance(MINUTE);
     await orchestrator.reconcile();
 
     expect(deliveries()).toMatchObject([{ run_id: run.id, mode: "inline" }]);
+    expect((await runsOf(database.db)).find((candidate) => candidate.id === run.id)?.wakeDepth).toBe(8);
   });
 });
 
@@ -700,6 +736,13 @@ describe("a wake that comes back by a rule", () => {
     const run = await runAtRest();
     await setEvery(run.id);
     expect([await nextReturn(run.id, HOUR), await nextReturn(run.id), await nextReturn(run.id)]).toEqual([1, 1, 1]);
+  });
+
+  it("comes back at the hop it was set at, every time: set at hop 4, past the limit for chat, hop 5", async () => {
+    const run = await runAtRest();
+    await database.db.update(runs).set({ wakeDepth: 4 }).where(eq(runs.id, run.id));
+    await setEvery(run.id, "1h", "look at the queue");
+    expect([await nextReturn(run.id, HOUR), await nextReturn(run.id, HOUR)]).toEqual([5, 5]);
   });
 
   it("comes back at the hop it was set at, every time: set at hop 3, hop 4, until a person speaks there", async () => {

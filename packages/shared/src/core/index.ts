@@ -76,19 +76,17 @@ import {
   MAX_TASK_NOTE_LENGTH,
   MAX_TASK_RESULT_LENGTH,
   MAX_TASK_TITLE_LENGTH,
-  MAX_TASK_WAITING_OPTION_LENGTH,
-  MAX_TASK_WAITING_OPTIONS,
   MAX_WAKE_REASON_LENGTH,
   MESSAGE_KINDS,
   TASK_LABEL_NAME_PATTERN,
   TASK_REF_PATTERN,
   TASK_STATUSES,
-  TASK_DECISIONS,
   TASK_WAITING_ON,
   UUID_PATTERN,
 } from "../protocol/index.ts";
 
 import { docFolder } from "./docs.ts";
+import { waitingOptions, waitingQuestions } from "./taskWaiting.ts";
 
 export * from "./docs.ts";
 export * from "./sidebar.ts";
@@ -361,18 +359,6 @@ export const createTaskBodySchema: z.ZodType<CreateTaskBody> = z.strictObject({
 
 export const reopenTaskBodySchema: z.ZodType<ReopenTaskBody> = z.strictObject({ note: handOff });
 
-const waitingOptions = z
-  .array(
-    z.strictObject({
-      text: z.string().trim().min(1).max(MAX_TASK_WAITING_OPTION_LENGTH),
-      decision: z.enum(TASK_DECISIONS).optional(),
-    }),
-  )
-  .max(MAX_TASK_WAITING_OPTIONS)
-  .refine((options) => new Set(options.map((option) => option.text)).size === options.length, {
-    message: "Each option says something different",
-  });
-
 const waitingAction = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("create_agent"),
@@ -405,6 +391,7 @@ export const updateTaskBodySchema: z.ZodType<UpdateTaskBody> = z.strictObject({
   waiting_note: z.string().trim().min(1).max(MAX_TASK_NOTE_LENGTH).optional(),
   waiting_for: z.string().min(1).max(40).optional(),
   waiting_options: waitingOptions.optional(),
+  waiting_questions: waitingQuestions.optional(),
   waiting_action: waitingAction.optional(),
   result: z.string().trim().min(1).max(MAX_TASK_RESULT_LENGTH).optional(),
   assignee: z.string().min(1).max(40).nullable().optional(),

@@ -83,6 +83,25 @@ describe("eventReaches", () => {
 });
 
 describe("edgesOf", () => {
+  it("separates the oldest open ask and explicit replies from cancellations, substitutions and third-party decisions", () => {
+    const ask = (minute: number, task: string) => ({
+      ...event(minute, "ada", "in progress → waiting; waits for a person's approval from @bob"), task,
+    });
+    const reaches = [
+      ...eventReaches([ask(4, "T-4")], at(50)),
+      ...eventReaches([ask(1, "T-1")], at(50)),
+      ...eventReaches([ask(0, "T-2"), event(2, "bob", "approved; waiting → in progress")], at(50)),
+      ...eventReaches([ask(0, "T-3"), event(6, "bob", "declined; waiting → in progress")], at(50)),
+      ...eventReaches([ask(0, "T-5"), event(1, "cyd", "approved; waiting → in progress")], at(50)),
+      ...eventReaches([ask(0, "T-6"), event(3, "bob", "waiting → canceled")], at(50)),
+      ...eventReaches([ask(0, "T-7"), event(1, "ada", "waits for an answer from @eve"), event(4, "eve", "answered: yes; waiting → in progress")], at(50)),
+    ];
+    expect(edgesOf(reaches)).toMatchObject([
+      { to: "bob", ask: 7, ask_open: 2, oldest_open_ask: { task: "T-1", at: at(1).toISOString() }, replies: { count: 2, median_ms: 240_000 } },
+      { to: "eve", ask: 1, ask_open: 0, replies: { count: 1, median_ms: 180_000 } },
+    ]);
+  });
+
   it("adds up each direction by kind, the busiest first", () => {
     expect(
       edgesOf([

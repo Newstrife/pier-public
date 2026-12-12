@@ -227,7 +227,9 @@ export function TaskPane({
           variant="banner"
         />
       )}
-      <TaskViewSwitch taskRef={upperRef} view={shown} onChange={(next) => setView({ ref: upperRef, view: next })} />
+      <div className="flex shrink-0 border-b border-ink-200 px-4 py-1.5 dark:border-ink-800">
+        <TaskViewSwitch taskRef={upperRef} view={shown} onChange={(next) => setView({ ref: upperRef, view: next })} />
+      </div>
       <TaskSidebarContext value={onOpenTask}>
         {shown === "flow" ? (
           <TaskFlow taskRef={upperRef} />

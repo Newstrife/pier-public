@@ -305,7 +305,7 @@ const TREE_ROW =
 
 function treeRowTone(selected: boolean): string {
   return selected
-    ? "bg-ink-200/70 font-medium text-ink-950 dark:bg-ink-800 dark:text-white"
+    ? "bg-white font-semibold text-ink-950 shadow-2xs ring-1 ring-ink-200 ring-inset dark:bg-ink-800 dark:text-white dark:ring-ink-700"
     : "text-ink-700 hover:bg-ink-100 hover:text-ink-950 dark:text-ink-300 dark:hover:bg-ink-800/60 dark:hover:text-white";
 }
 

@@ -64,6 +64,7 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
         defaultRunnerId: workspace.runnerId,
         runtime: "codex",
         model: "gpt-6.2-astra",
+        effort: "high",
       });
       const agy = await createActor(tx, "agent", {
         displayName: "Max UI Builder",
@@ -71,6 +72,7 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
         runtime: "antigravity",
         model: "gemini-4-carbon-high-preview-20261201",
       });
+      await createActor(tx, "agent", { handle: "retired", archivedAt: new Date() });
 
       const now = Date.now();
       const dayMs = 24 * 3_600_000;
@@ -127,6 +129,19 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
             },
           ],
         },
+        // This older Run reported no cache reads. It makes the full period partial, but not the last week.
+        {
+          agentId: codex.id,
+          targetConversationId: workspace.channelId,
+          runnerId: secondRunner.id,
+          status: "stopped",
+          runtime: "codex",
+          model: "previous-model",
+          startedAt: new Date(now - 10 * dayMs),
+          endedAt: new Date(now - 10 * dayMs + 600_000),
+          inputTokens: 100_000,
+          cacheReadTokens: null,
+        },
         // 2 days ago: Antigravity Run on second computer with long model name.
         {
           agentId: agy.id,
@@ -165,6 +180,7 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
   it("navigates from Manage to Token usage on desktop (1280x800), switches dimensions/metrics/days/series, and returns cleanly", async ({ web }) => {
     const { browser, server, signIn, workspace } = web;
     const context = await browser.newContext({
+      timezoneId: "UTC",
       viewport: { width: 1280, height: 800 },
       serviceWorkers: "block",
     });
@@ -206,6 +222,35 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       expect(agentsText).toContain(`@${codexAgent.handle}`);
       expect(agentsText).toContain(`@${workspace.agent.handle}`);
       expect(agentsText).toContain(`@${agyAgent.handle}`);
+      const codexRow = agentsSection.locator(`button[data-usage-series="agent:${codexAgent.handle}"]`);
+      const agyRow = agentsSection.locator(`button[data-usage-series="agent:${agyAgent.handle}"]`);
+      await expect.poll(() => codexRow.textContent()).toContain("high effort");
+      expect(await codexRow.textContent()).toContain("Cache hit Partial");
+      expect(await codexRow.textContent()).toContain("gpt-6.2-astra");
+      expect(await codexRow.textContent()).toContain("Codex");
+      expect(await codexRow.textContent()).not.toContain("workstation-local");
+      expect(await agyRow.textContent()).toContain("workstation-local");
+      expect(await agyRow.textContent()).toContain("gemini-4-carbon-high-preview-20261201");
+      expect(await agyRow.textContent()).toContain("78.1%");
+      const retired = agentsSection.locator("button").filter({ hasText: "@retired" });
+      expect(await retired.isDisabled()).toBe(true);
+      expect(await retired.textContent()).toContain("Archived · No Runs");
+
+      // The ratio uses total input even when writes are missing or the chart counts output only.
+      const periods = page.getByRole("group", { name: "Usage time range" });
+      await periods.getByRole("button", { name: "7 days" }).click();
+      await expect.poll(() => codexRow.textContent()).toContain("83.3%");
+      expect(await codexRow.textContent()).toContain("Est. cost $");
+      const tokenMetric = page.getByRole("group", { name: "Token metric" });
+      await tokenMetric.getByRole("button", { name: "Output" }).click();
+      expect(await codexRow.textContent()).toContain("83.3%");
+      await tokenMetric.getByRole("button", { name: "All tokens" }).click();
+      await periods.getByRole("button", { name: "14 days" }).click();
+      await expect.poll(() => codexRow.textContent()).toContain("Cache hit Partial");
+      await page.locator("button[data-usage-day]").nth(3).click();
+      expect(await codexRow.textContent()).toContain("Unreported");
+      expect(await agentsSection.locator("li").filter({ hasText: `@${agyAgent.handle}` }).textContent()).toContain("No Runs");
+      await page.getByRole("button", { name: "Show all days in period" }).click();
 
       // Isolate a single agent series by clicking its row, then clear via active filter chip.
       await page.locator(`button[data-usage-series="agent:${codexAgent.handle}"]`).click();
@@ -339,6 +384,12 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       await expect.poll(() => days.last().getAttribute("aria-pressed")).toBe("true");
       expect(await page.getByRole("button", { name: "Next day" }).isDisabled()).toBe(true);
       await page.getByRole("button", { name: "Reset all" }).click();
+      await breakdownGroup.getByRole("button", { name: "Agent" }).click();
+      const agents = page.locator('section[aria-label="Agents breakdown"]');
+      await agents.getByText("gemini-4-carbon-high-preview-20261201").waitFor();
+      expect(await agents.textContent()).toContain("Cache hit Partial");
+      await assertMobileFit("Agent usage with a long model and partial cache counts");
+      await breakdownGroup.getByRole("button", { name: "Model" }).click();
       await page.locator('button[data-usage-series*="extremely-long"]').click();
       await page.getByRole("button", { name: "Clear model filter" }).waitFor();
       await assertMobileFit("Token usage with a long model filter");

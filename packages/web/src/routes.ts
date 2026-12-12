@@ -8,7 +8,6 @@
  * `#/dm/keel` (or `#/dm/keel?details=1` with `@keel`'s agent details open beside it),
  * `#/t/<conversation id>`, `#/t/T-42` for a Task's standalone
  * conversation (`#/t/T-42?v=flow` for its Flow), `#/board` (or `#/board?task=T-42`) for the board of Tasks,
- * `#/agent-dms` for the owner's list of the direct conversations of two others, read-only,
  * `#/collab` (or `#/collab?period=today`, `?period=30d`) for who reached whom,
  * `#/today` (or `#/today?day=2026-12-11` for an earlier day) for what a day did to the Tasks,
  * `#/search?q=fly%20deploy` for messages and Docs that hold every word (`&sort=newest` for the newest first),
@@ -44,7 +43,6 @@ export const BOARD_HASH = "#/board";
 export const DOCS_HASH = "#/docs";
 export const RUNS_HASH = "#/runs";
 export const DEBUG_HASH = "#/debug";
-export const AGENT_DMS_HASH = "#/agent-dms";
 export const SEARCH_HASH = "#/search";
 export const SAVED_HASH = "#/saved";
 export const COLLAB_HASH = "#/collab";
@@ -137,8 +135,6 @@ export type Place =
   | { readonly kind: "board"; readonly taskRef?: string }
   | { readonly kind: "runs" }
   | { readonly kind: "debug"; readonly filters: DebugFilters }
-  /** The direct conversations of two others, which the owner reads without writing (T-235). */
-  | { readonly kind: "agent_dms" }
   /** Who reached whom over `period` (T-251). */
   | { readonly kind: "collab"; readonly period: CollabPeriod }
   /** What a day did to the Tasks (T-422): `day` as `YYYY-MM-DD`, absent for today. */
@@ -347,7 +343,8 @@ export function placeFromHash(hash: string): Place | undefined {
   if (path === DOCS_HASH) return docsPlaceFromSearch(query);
   if (path === RUNS_HASH && query === "") return { kind: "runs" };
   if (path === DEBUG_HASH) return { kind: "debug", filters: debugFiltersFromSearch(query) };
-  if (path === AGENT_DMS_HASH && query === "") return { kind: "agent_dms" };
+  // The owner's list of others' direct conversations until T-471: the map lists them by who reached whom.
+  if (path === "#/agent-dms") return { kind: "collab", period: DEFAULT_COLLAB_PERIOD };
   if (path === SEARCH_HASH) return searchPlaceFromSearch(query);
   if (path === SAVED_HASH && query === "") return { kind: "saved" };
   if (path === COLLAB_HASH) {

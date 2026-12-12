@@ -48,7 +48,6 @@ import {
   type ApiErrorCode,
   type ApiErrorResponse,
   type ChangelogResponse,
-  type AgentDmsResponse,
   type ChannelsResponse,
   type CreateDocBody,
   type CreateDocCommentBody,
@@ -188,8 +187,6 @@ export interface Api {
   agentMemoryLog(handle: string, rev: string): Promise<AgentMemoryLogResponse>;
   agentMemoryCommit(handle: string, sha: string): Promise<AgentMemoryCommitResponse>;
   channels(options?: { readonly archived?: "include" | undefined }): Promise<ChannelsResponse>;
-  /** The direct conversations of two others, which the owner reads in the page (T-235). For the owner only. */
-  agentDms(): Promise<AgentDmsResponse>;
   // An owner's settings (protocol/manage.ts).
   runners(): Promise<RunnersResponse>;
   updateRunner(runnerId: string, body: UpdateRunnerBody): Promise<RunnerResponse>;
@@ -462,7 +459,6 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     agentMemoryLog: (handle, rev) => call("GET", `${agentMemoryPath(handle)}/log?${new URLSearchParams({ rev }).toString()}`),
     agentMemoryCommit: (handle, sha) => call("GET", `${agentMemoryPath(handle)}/commits/${encodeURIComponent(sha)}`),
     channels: (query) => call("GET", query?.archived === "include" ? "/api/channels?archived=include" : "/api/channels"),
-    agentDms: () => call("GET", "/api/agent-dms"),
     runners: () => call("GET", "/api/runners"),
     updateRunner: (runnerId, body) => call("PATCH", `/api/runners/${encodeURIComponent(runnerId)}`, body),
     async runnerPackage() {

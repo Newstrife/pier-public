@@ -14,7 +14,6 @@ import { DOC_REF_PATTERN, TASK_REF_PATTERN, type ActorDto, type ChannelsResponse
 import { channelKey, dmKey, docKey, taskKey } from "./recentPlaces.ts";
 import {
   ACTIVITY_HASH,
-  AGENT_DMS_HASH,
   BOARD_HASH,
   DEBUG_HASH,
   DOCS_HASH,
@@ -82,7 +81,6 @@ const PAGES: readonly PaletteItem[] = [
   page("search", "Search", SEARCH_HASH, ["/"], ["find"]),
   page("runs", "Runs", RUNS_HASH, ["G", "R"], ["agents at work"]),
   page("debug", "Debug", DEBUG_HASH, undefined, ["wake traces"]),
-  page("agent_dms", "Agent DMs", AGENT_DMS_HASH, undefined, ["direct messages between agents"]),
   page("manage", "Manage", MANAGE_HASH, undefined, ["settings", "computers", "agents", "channels"]),
 ];
 

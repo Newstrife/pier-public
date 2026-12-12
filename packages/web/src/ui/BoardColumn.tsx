@@ -49,7 +49,7 @@ export function Column({
   onColumnScroll(columnId: BoardColumnId, element: HTMLUListElement): void;
   onRegisterCard(ref: string, element: HTMLAnchorElement | null): void;
   onSelectCard(ref: string): void;
-  onOpenReply(ref: string, choice: TaskReplyChoice, request: string | null): void;
+  onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
 }) {
   const titleId = `board-column-${column.id}`;
   const layout = boardColumnLayout({ id: column.id, singleColumn, empty: column.cards.length === 0 && !pulled, hasNote: note !== undefined });
@@ -60,10 +60,10 @@ export function Column({
       aria-labelledby={titleId}
       className={`flex max-h-full shrink-0 snap-start flex-col rounded-xl bg-ink-100/70 dark:bg-ink-950/60 ${classes.section}`}
     >
-      <h2 id={titleId} className={`flex items-center gap-2 pt-3 text-[13px] font-medium text-ink-700 dark:text-ink-300 ${classes.heading}`}>
-        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${COLUMN_DOT[column.id]}`} />
+      <h2 id={titleId} className={`flex items-center gap-2 pt-3 text-[13px] font-semibold text-ink-800 dark:text-ink-200 ${classes.heading}`}>
+        <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${COLUMN_DOT[column.id]}`} />
         <span className={classes.title}>{column.title}</span>
-        <span className="font-normal text-ink-400 tabular-nums">{column.cards.length}</span>
+        <span className="text-xs font-medium text-ink-500 tabular-nums dark:text-ink-400">{column.cards.length}</span>
       </h2>
       <ul
         ref={(element) => onRegisterList(column.id, element)}

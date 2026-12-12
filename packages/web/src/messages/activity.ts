@@ -255,6 +255,9 @@ export function parseJoinEvent(content: string): ParsedJoinEvent | undefined {
 }
 
 /** Only the notices written by runLifecycle.ts say whether Pier will retry this turn. */
+/** The event an answer to a Task's question is recorded as (`answered: …; waiting → in progress`). */
+const ANSWER_EVENT = /^answered: /;
+
 function runFailure(content: string): EventEntry["failure"] {
   if (!content.startsWith("Run failed ")) return undefined;
   if (/^Run failed \([\s\S]*\)\. Pier will try again in \d+ s\.$/.test(content)) return "retrying";
@@ -494,8 +497,14 @@ export function buildTimelineItems(
 
     const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content) };
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
-    // and so does what the server said went live: it is news, and opening the conversation reads it.
-    if (entry.failure !== undefined || parseJoinEvent(message.content) !== undefined || message.by_server === true) {
+    // and so does what the server said went live: it is news, and opening the conversation reads it. So is an answer to
+    // what a Task asked, such as what was chosen on a card of questions (T-473).
+    if (
+      entry.failure !== undefined ||
+      parseJoinEvent(message.content) !== undefined ||
+      message.by_server === true ||
+      ANSWER_EVENT.test(message.content)
+    ) {
       flushGroup();
       items.push({ kind: "activity", entry, startsNew, ...dayProp });
       return;
