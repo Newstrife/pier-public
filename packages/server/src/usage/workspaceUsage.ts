@@ -497,7 +497,7 @@ async function readWorkspaceUsage(
     estimate: {
       basis: "api_list_price",
       current_price_version: CURRENT_PRICE_VERSION,
-      cache_write_rate: "5m",
+      cache_write_rate: "shortest",
     },
     total: summaryOf(allContributions),
     days,

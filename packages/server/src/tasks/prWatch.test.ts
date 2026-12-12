@@ -82,6 +82,31 @@ const needsIn = async (task: TaskDto) =>
   (await findNeeds(database.db, 4)).filter((need) => need.agentId === workspace.agentId && need.conversationId === task.workroom_conversation_id);
 
 describe("what becomes of a Task's pull request", () => {
+  it("lists only watched pull requests still open in this Task, even after a late review", async () => {
+    const { task, run } = await taskInWorktree();
+    const other = (await api.createTask(workspace.owner, { title: "See rubycatco/pier#210" })).body.task;
+    const watched = async () => (await api.task(workspace.owner, task.ref)).body.task.watched_prs;
+    expect(await watched()).toEqual([]);
+    await record(task, [pr(), pr({ repo: "org/Other" }), pr({ number: 211 })]);
+    await record(task, [pr({ number: 211, state: "merged" })]);
+    const listed = (await api.tasks(workspace.owner)).body.tasks;
+    const initial = listed.find((t) => t.id === task.id)?.watched_prs;
+    expect(initial?.map((entry) => entry.pr)).toEqual(["org/other#210", "rubycatco/pier#210"]);
+    expect(listed.find((t) => t.id === other.id)?.watched_prs).toEqual([]);
+    // A reading asked for before the close, answering after it, says the review but cannot revive the pull request.
+    const beforeClose = asked();
+    await record(task, [pr({ state: "closed" }), pr({ repo: "org/other", checks: passed })]);
+    await record(task, [pr({ reviews: [{ kind: "code", status: "completed", findings: false }] })], beforeClose);
+    const remaining = await watched();
+    expect(remaining?.map((entry) => entry.pr)).toEqual(["org/other#210"]);
+    expect(Date.parse(remaining![0]!.last_event_at)).toBeGreaterThan(Date.parse(initial![0]!.last_event_at));
+    await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Proceed?" });
+    const resumed = (await api.updateTask(run.asRun, task.ref, { status: "in_progress" })).body.task;
+    expect(resumed.watched_prs).toEqual(remaining);
+    await record(task, [pr({ repo: "org/other", state: "merged" })]);
+    expect(await watched()).toEqual([]);
+  });
+
   it("is said once each, wakes whoever has the Task, and is one hop further than the Task's last Run", async () => {
     const { task } = await taskInWorktree(2);
     // Open, with nothing finished yet: only that it is watched, which wakes nobody.
@@ -151,6 +176,50 @@ describe("what becomes of a Task's pull request", () => {
     ]);
   });
 
+  it("watches a pull request again once it is seen open after a close, and says each close, but not from a reading asked for before", async () => {
+    const { task, run } = await taskInWorktree();
+    expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "external", waiting_note: "The owner merges it" })).status).toBe(200);
+    await api.read(workspace.agent, task.ref);
+    const watched = async () => (await api.task(workspace.owner, task.ref)).body.task.watched_prs?.map((each) => each.pr);
+    const early = asked();
+    await record(task, [pr()]);
+    await record(task, [pr({ state: "closed" })]);
+    expect(await watched()).toEqual([]);
+    await api.read(workspace.agent, task.ref);
+    // A reading asked for before the close sees it open: that is old news, and revives nothing.
+    expect(await record(task, [pr({ checks: passed })], early)).toEqual({ workroomId: task.workroom_conversation_id, wakes: true });
+    expect(await watched()).toEqual([]);
+    await api.read(workspace.agent, task.ref);
+
+    // Opened again on GitHub: watched again, which wakes nobody, even while the Task waits for something outside Pier.
+    const beforeReopen = asked();
+    const reopenedAt = asked();
+    expect(await record(task, [pr()], reopenedAt)).toEqual({ workroomId: task.workroom_conversation_id, wakes: false });
+    expect(await watched()).toEqual(["rubycatco/pier#210"]);
+    expect(await needsIn(task)).toEqual([]);
+    // A reading asked for before it was opened again still sees it closed: that closes nothing.
+    expect(await record(task, [pr({ state: "closed" })], beforeReopen)).toBeUndefined();
+    expect(await watched()).toEqual(["rubycatco/pier#210"]);
+    // The same again from another daemon or the next round: nothing new.
+    expect(await record(task, [pr()])).toBeUndefined();
+    // Closed again at the same head: said again, and no longer listed. A reading from before that says nothing more.
+    const beforeSecondClose = asked();
+    await record(task, [pr({ state: "closed" })]);
+    expect(await record(task, [pr()], beforeSecondClose)).toBeUndefined();
+    expect(await watched()).toEqual([]);
+    const marks = await said(task);
+    expect(marks.map((each) => [each.key, each.wakes])).toEqual([
+      ["watching", []],
+      [`closed:${HEAD}`, ["assignee", "now"]],
+      [`checks:${HEAD}:pass`, ["assignee", "now"]],
+      [`watching:${reopenedAt.toISOString()}`, []],
+      [expect.stringMatching(new RegExp(`^closed:${HEAD}:`)), ["assignee", "now"]],
+    ]);
+    expect(marks[3]?.content).toBe(
+      `sees rubycatco/pier#210 open again and watches it (https://github.com/rubycatco/pier/pull/210) for ${task.ref}: when its checks finish, Codex reviews it, or it is merged or closed, it is said here and whoever has the Task is woken. No pier wake is needed for these.`,
+    );
+  });
+
   it("waits with a Task that waits for a person, except that a merge or close is said at once, and the question stays", async () => {
     const { task, run } = await taskInWorktree();
     const waiting = await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "approval", waiting_for: workspace.owner.handle, waiting_note: "May I merge PR #210?" });
@@ -174,10 +243,34 @@ describe("what becomes of a Task's pull request", () => {
     expect(now).toMatchObject({ status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #210?" });
   });
 
+  it("brings what it held to whoever has the Task once they take the Task back from waiting on a person (T-397)", async () => {
+    const { task, run } = await taskInWorktree();
+    expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Answer 'go on'" })).status).toBe(200);
+    // The person answers in a plain message, and the agent goes on while the Task still waits.
+    expect((await api.send(workspace.owner, task.ref, { content: "go on", force: true })).status).toBe(201);
+    await api.read(workspace.agent, task.ref);
+    await record(task, [pr({ checks: passed })]);
+    expect(await needsIn(task)).toEqual([]);
+
+    expect((await api.updateTask(run.asRun, task.ref, { status: "in_progress" })).status).toBe(200);
+    expect(await needsIn(task)).toHaveLength(1);
+
+    // What the agent read while it waited, with the person's message, is not brought again.
+    expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Answer 'go on'" })).status).toBe(200);
+    await record(task, [pr({ checks: failed })]);
+    await api.read(workspace.agent, task.ref);
+    expect((await api.updateTask(run.asRun, task.ref, { status: "in_progress" })).status).toBe(200);
+    expect(await needsIn(task)).toEqual([]);
+  });
+
   it("wakes at once a Task that waits for something outside Pier, without ending the wait", async () => {
     const { task, run } = await taskInWorktree();
     expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "external", waiting_note: "The vendor's answer" })).status).toBe(200);
     await api.read(workspace.agent, task.ref);
+    // That it is watched, before anything has finished, wakes nobody.
+    expect(await record(task, [pr()])).toEqual({ workroomId: task.workroom_conversation_id, wakes: false });
+    expect((await said(task)).map((each) => [each.key, each.wakes])).toEqual([["watching", []]]);
+    expect(await needsIn(task)).toEqual([]);
     await record(task, [pr({ checks: failed })]);
     expect((await said(task)).at(-1)?.wakes).toEqual(["assignee", "now"]);
     expect(await needsIn(task)).toHaveLength(1);
@@ -326,10 +419,11 @@ describe("stopping", () => {
 
 describe("the words", () => {
   it("say what a review found, and what to do once merged", () => {
-    const review = (findings: boolean | null) => resultsOf(pr({ reviews: [{ kind: "code", status: "completed", findings }] }), "T-1", false).map((each) => each.content);
+    const watched = { asked_at: "2026-12-10T15:01:00.000Z", marks: [{ pr: "rubycatco/pier#210", key: "watching", head: HEAD, asked_at: "2026-12-10T15:00:00.000Z" }] };
+    const review = (findings: boolean | null) => resultsOf(pr({ reviews: [{ kind: "code", status: "completed", findings }] }), "T-1", watched).map((each) => each.content);
     expect(review(true)).toEqual(["sees Codex's code review of rubycatco/pier#210 at 6f5f4fc: it found something; read it with gh pr view 210 --comments."]);
     expect(review(null)).toEqual(["sees Codex's code review of rubycatco/pier#210 at 6f5f4fc: it is done."]);
     // Merged: its checks and reviews are no news any more.
-    expect(resultsOf(pr({ state: "merged", checks: passed }), "T-1", true).map((each) => each.key)).toEqual([`merged:${HEAD}`]);
+    expect(resultsOf(pr({ state: "merged", checks: passed }), "T-1", { asked_at: watched.asked_at, marks: [] }).map((each) => each.key)).toEqual([`merged:${HEAD}`]);
   });
 });

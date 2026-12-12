@@ -23,10 +23,10 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       if (status === "done") await api("PATCH", `/api/tasks/${task.ref}`, { status: "done" });
       return task;
     };
-    await make("Something for later", "backlog");
+    const deferred = await make("Something for later", "backlog");
     await make("Something under way", "in_progress");
-    const waiting = await make("Something that asks you", "waiting");
-    await make("Something finished", "done");
+    await make("Something that asks you", "waiting");
+    const finished = await make("Something finished", "done");
 
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
@@ -38,24 +38,34 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
       await page.reload({ waitUntil: "networkidle" });
 
-      const card = page.locator(`[data-task-card="${waiting.ref}"]`);
+      // From lg, Closed is a folded tab at the top right until it is pulled out (T-420).
+      const card = page.locator(`[data-task-card="${finished.ref}"]`);
+      expect(await card.count()).toBe(0);
+      await page.getByRole("button", { name: /^Closed 1/ }).click();
       await card.waitFor();
-      const scroller = page.locator("section[aria-labelledby='board-column-waiting']").locator("xpath=..");
+      const scroller = page.locator("section[aria-labelledby='board-column-closed']").locator("xpath=..");
       const scrollLeft = () => scroller.evaluate((element) => element.scrollLeft);
+      const toggle = page.getByRole("button", { name: /^Backlog 1/ });
+      const deferredCard = page.locator(`[data-task-card="${deferred.ref}"]`);
+      expect(await deferredCard.count()).toBe(0);
+      await toggle.click();
+      await deferredCard.waitFor();
+      await toggle.click();
+      await deferredCard.waitFor({ state: "detached" });
       const before = await scrollLeft();
 
       await card.click();
-      await page.waitForSelector(`text=Which way?`);
-      // Whole: the Waiting column lies within the scroller's visible box, its padding included.
+      await page.waitForSelector(`section[aria-label="Task ${finished.ref}"]`);
+      // Whole: the Closed column lies within the scroller's visible box, its padding included.
       const shownWhole = async () => {
         const box = await scroller.boundingBox();
-        const rect = await page.locator("section[aria-labelledby='board-column-waiting']").boundingBox();
+        const rect = await page.locator("section[aria-labelledby='board-column-closed']").boundingBox();
         return box !== null && rect !== null && rect.x >= box.x + 15 && rect.x + rect.width <= box.x + box.width - 15;
       };
       await expect.poll(shownWhole).toBe(true);
       expect(await scrollLeft()).toBeGreaterThan(before);
 
-      await page.getByRole("button", { name: /close/i }).first().click();
+      await page.locator(`section[aria-label="Task ${finished.ref}"]`).getByRole("button", { name: /close/i }).first().click();
       await expect.poll(scrollLeft).toBe(before);
     } finally {
       await context.close();

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { INLINE_MENTION_LINK, INLINE_MENTION_SELF, INLINE_REF_TAG, Markdown, PierRefsContext } from "./Markdown.tsx";
 import {
   channelNamesFromList,
+  everyoneMentionOf,
   mentionedActorsForMessage,
   mentionLinkTitle,
   pierRefs,
@@ -441,5 +442,40 @@ describe("pierRefs remark plugin", () => {
       ([, kind, handle]) => ({ kind, handle }),
     );
     expect(mentionMatches).toEqual([{ kind: "other", handle: "sam" }]);
+  });
+});
+
+/** The `@all` pills in rendered HTML. */
+const pills = (html: string) =>
+  [...html.matchAll(/<span data-pier-mention="([^"]+)" data-pier-mention-all="(\d+)" title="([^"]+)" class="([^"]+)">([^<]+)<\/span>/g)].map(
+    ([, mention, count, title, className, text]) => ({ mention, count, title, self: className === INLINE_MENTION_SELF.replace("cursor-pointer", "cursor-default"), text }),
+  );
+
+describe("@all in a message (T-402)", () => {
+  const mentioned = new Map([["tibo", { handle: "tibo", display_name: "Tibo" }]]);
+
+  it("shows a person's @all as a mention of everyone it reached, opening nobody's direct conversation", () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: "@ALL and @tibo, not `@all` nor @allison",
+        mentions: { actors: mentioned, myHandle: "marlow", everyone: { count: 3, me: true } },
+      }),
+    );
+    expect(pills(html)).toEqual([{ mention: "self", count: "3", title: "Everyone in this channel: 3 members", self: true, text: "@ALL" }]);
+    expect(html).not.toContain("#/dm/all");
+    expect(html).toContain('data-finger-trigger="tibo"');
+    expect(html).toContain("<code>@all</code>");
+  });
+
+  it("leaves @all as text where no @all was worked out: an agent's, a direct message's, one sent before T-402", () => {
+    const html = renderToStaticMarkup(createElement(Markdown, { text: "@all and @tibo", mentions: { actors: mentioned, myHandle: "marlow" } }));
+    expect(pills(html)).toEqual([]);
+    expect(html).toContain("@all and");
+  });
+
+  it("reads the count and the reader from the message", () => {
+    expect(everyoneMentionOf({ mentions: ["me", "you"], mentions_all: 2 }, "me")).toEqual({ count: 2, me: true });
+    expect(everyoneMentionOf({ mentions: ["you"], mentions_all: 1 }, "me")).toEqual({ count: 1, me: false });
+    expect(everyoneMentionOf({ mentions: ["you"] }, "me")).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { ArchiveChannelResponse, RefsResponse } from "@pier/shared/protocol";
@@ -139,6 +139,32 @@ describe("what refers to a Task or a Doc", () => {
     expect((await refsOf(owner, task)).sources.map((source) => source.excerpt).toSorted()).toEqual(
       [`entity T&#45;${number}`, `escaped T\\-${number}`].toSorted(),
     );
+  });
+
+  it("finds T-n past 2,000 newer messages and Docs that name T-n0 to T-n9 or T-n:5 (T-412)", async () => {
+    const task = await newTask("First");
+    const n = task.slice("T-".length);
+    const cited = await say(owner, general, `please look at ${task} today`);
+    const doc = (await api.createDoc(owner, { title: "Plan", content: `# Plan\n\nStart with ${task}.\n`, home: general })).body.doc;
+    expect(await sourcesOf(owner, task)).toEqual([doc.ref, `${general}:${cited.conv_seq}`]);
+
+    // Newer texts that name other Tasks, or one of this Task's messages, with the same start.
+    const lookAlike = (number: SQL) => sql`'done with T-' || ${n}::text || (${number} % 10)::text || ' and T-' || ${n}::text || ':' || ${number}::text`;
+    await database.db.execute(sql`
+      INSERT INTO messages (conversation_id, conv_seq, sender_id, kind, content, created_at)
+      SELECT ${workspace.channelId}::uuid, 100000 + g, ${owner.id}::uuid, 'chat', ${lookAlike(sql`g`)}, now() + interval '1 minute'
+      FROM generate_series(1, 2000) AS g`);
+    await database.db.execute(sql`
+      WITH made AS (
+        INSERT INTO conversations (kind, parent_conversation_id)
+        SELECT 'doc', ${workspace.channelId}::uuid FROM generate_series(1, 2000) RETURNING id
+      ), numbered AS (
+        INSERT INTO docs (conversation_id, title, created_by) SELECT id, 'Look-alike', ${owner.id}::uuid FROM made RETURNING id, doc_number
+      )
+      INSERT INTO doc_versions (doc_id, version, author_id, content, block_blame, event_seq)
+      SELECT id, 1, ${owner.id}::uuid, ${lookAlike(sql`doc_number`)}, '[]'::jsonb, 1 FROM numbered`);
+
+    expect(await sourcesOf(owner, task)).toEqual([doc.ref, `${general}:${cited.conv_seq}`]);
   });
 
   it("counts a Doc by its text now, and only chat messages", async () => {

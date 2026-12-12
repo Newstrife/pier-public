@@ -1,0 +1,47 @@
+import type { InboxTaskSummary, TaskDto, WakeDto } from "@pier/shared/protocol";
+
+import { formatDayDivider, formatHourMinute, sameCalendarDay } from "../time.ts";
+
+/** Use the same short wait, local return time and PR names in both lists. */
+export function waitLabel(task: InboxTaskSummary, me: boolean): string {
+  if (me) return task.waiting_on === "approval" ? "Approval needed" : "Answer needed";
+  if (task.waiting_for !== null) return `Waiting on @${task.waiting_for}`;
+  return task.waiting_on === "external" ? "External" : "Waiting";
+}
+
+export function waitAge(task: Pick<TaskDto, "waiting_since">, now: number): string | undefined {
+  return elapsed(task.waiting_since, now);
+}
+
+function elapsed(since: string | null | undefined, now: number): string | undefined {
+  if (!since) return undefined;
+  const minutes = Math.floor((now - Date.parse(since)) / 60_000);
+  if (!Number.isFinite(minutes)) return undefined;
+  if (minutes < 1) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+}
+
+export function returnLabel(wake: WakeDto, now: number, zone?: string): string {
+  const at = new Date(wake.due_at);
+  if (!Number.isFinite(at.getTime())) return "Coming back";
+  if (at.getTime() <= now) return "Due now";
+  const today = new Date(now);
+  const day = sameCalendarDay(at, today, zone) ? "" : `${formatDayDivider(wake.due_at, today, zone)} `;
+  return `Back ${day}${formatHourMinute(wake.due_at, zone)}`;
+}
+
+/** The last recorded state is evidence of an open PR, not of a daemon being online. */
+export function prLabel(entries: TaskDto["watched_prs"], now: number) {
+  if (!entries?.length) return undefined;
+  const prs = entries.map(({ pr }) => pr);
+  const numbers = prs.map((pr) => pr.slice(pr.lastIndexOf("#")));
+  const names = new Set(numbers).size === prs.length ? numbers : prs;
+  const latest = entries.reduce((a, b) => a.last_event_at > b.last_event_at ? a : b);
+  const age = elapsed(latest.last_event_at, now);
+  return {
+    label: `PR ${names.join(", ")}${age ? ` · Last event ${age} ago` : ""}`,
+    title: entries.map(({ pr, last_event_at }) => `${pr} · ${last_event_at}`).join("\n"),
+  };
+}

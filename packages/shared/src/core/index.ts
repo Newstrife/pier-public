@@ -91,6 +91,7 @@ import {
 import { docFolder } from "./docs.ts";
 
 export * from "./docs.ts";
+export * from "./sidebar.ts";
 
 export const actorKindSchema = z.enum(ACTOR_KINDS);
 export const actorRoleSchema = z.enum(ACTOR_ROLES);

@@ -38,6 +38,7 @@ import {
   type MarkReadResponse,
   type MeResponse,
   type PinChannelResponse,
+  type SidebarOrderResponse,
   type RunsResponse,
   type InboxResponse,
   type UnseenMessagesResponse,
@@ -47,6 +48,7 @@ import {
   type TaskBlockedResponse,
   type TaskFlowResponse,
   type CollabResponse,
+  type TaskDayResponse,
   type CollabItemsResponse,
   type TaskResponse,
   type ThreadsResponse,
@@ -199,6 +201,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
     taskFlow: (caller: Caller, reference: string) =>
       call<TaskFlowResponse>(caller.token, "GET", `/api/tasks/${reference}/flow`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?since=…`. */
+    taskDay: (caller: PublicationCaller, query: string) =>
+      call<TaskDayResponse>(bearerOf(caller), "GET", `/api/tasks/day${query}`, { headers: credentials(caller) }),
     collab: (caller: PublicationCaller, query: string) =>
       call<CollabResponse>(bearerOf(caller), "GET", `/api/collab${query}`, { headers: credentials(caller) }),
     collabItems: (caller: PublicationCaller, query: string) =>
@@ -304,6 +308,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
         body: { pinned },
         headers: credentials(caller),
       }),
+    sidebarOrder: (caller: Caller, body: unknown) =>
+      call<SidebarOrderResponse>(caller.token, "PUT", "/api/sidebar/order", { body, headers: credentials(caller) }),
     runs: (caller: Caller, query = "") =>
       call<RunsResponse>(caller.token, "GET", `/api/runs${query}`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?after=3&limit=10`. */

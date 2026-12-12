@@ -2,8 +2,13 @@
 // a slow one, a refused request (4xx from a caller the server recognises), or a failure (5xx). One JSON object
 // per line, the same fields for all three, so a weekly count and a per-release comparison read the same lines
 // (`scripts/request-log.ts`). Never a raw path, message text, target name, handle or token.
+//
+// Once a minute one `request_counts` line says how many requests each route template answered and how many of them
+// were slow, which a count of slow lines alone cannot (T-404), and how late the event loop ran callbacks: a query
+// that is quick in Postgres is still timed long here when the loop is busy.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RequestListener } from "node:http";
+import { monitorEventLoopDelay, type EventLoopUtilization } from "node:perf_hooks";
 import type { MiddlewareHandler } from "hono";
 import { matchedRoutes } from "hono/route";
 
@@ -25,6 +30,10 @@ interface Operation {
   queries: number;
   queryMs: number;
   pending: number;
+  /** Time spent getting connections from the pool: waiting for a free one, or opening a new one. */
+  checkoutMs?: number;
+  /** Checkouts still waiting; each has contributed its negative start time to `checkoutMs`, as pending queries do. */
+  pendingCheckouts?: number;
   active: boolean;
   route?: () => string;
   /** No endpoint matched: only the app's not-found handler answered. */
@@ -62,6 +71,21 @@ export function noteErrorCode(code: string): void {
 export function noteCaller(caller: Caller): void {
   const op = current();
   if (op) op.caller = caller;
+}
+
+/** Starts timing a pool checkout for the current operation; call what it returns once the connection is there. */
+export function timeCheckout(): () => void {
+  const op = current();
+  if (!op) return () => {};
+  op.pendingCheckouts = (op.pendingCheckouts ?? 0) + 1;
+  op.checkoutMs = (op.checkoutMs ?? 0) - performance.now();
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    op.pendingCheckouts = (op.pendingCheckouts ?? 1) - 1;
+    op.checkoutMs = (op.checkoutMs ?? 0) + performance.now();
+  };
 }
 
 /** An actor's kind as a caller. */
@@ -120,16 +144,75 @@ function begin(): Operation {
   return { start: performance.now(), queries: 0, queryMs: 0, pending: 0, active: true };
 }
 
-function finish(op: Operation, fields: () => object, logged = false): void {
+/** Ends the operation and writes its line when it has one; says whether it was slow. */
+function finish(op: Operation, fields: () => object, logged = false): boolean {
   op.active = false;
   const end = performance.now();
   const elapsed = end - op.start;
-  if (logged || elapsed > thresholdMs) {
+  const slow = elapsed > thresholdMs;
+  if (logged || slow) {
     // Each pending query has contributed its negative start time. Include its time up to disconnect.
     const queryMs = op.queryMs + op.pending * end;
-    console.log(JSON.stringify({ ...fields(), duration_ms: Math.round(elapsed), query_count: op.queries, query_ms: Math.round(queryMs) }));
+    const checkoutMs = (op.checkoutMs ?? 0) + (op.pendingCheckouts ?? 0) * end;
+    console.log(JSON.stringify({
+      ...fields(),
+      duration_ms: Math.round(elapsed),
+      query_count: op.queries,
+      query_ms: Math.round(queryMs),
+      checkout_ms: Math.round(checkoutMs),
+    }));
   }
   delete op.route;
+  return slow;
+}
+
+/** Per route template (`GET /api/inbox`) or tick (`tick reconcile`): operations finished this minute, and slow ones. */
+const counts = new Map<string, { requests: number; slow: number }>();
+
+function count(key: string, slow: boolean): void {
+  const entry = counts.get(key);
+  if (entry) {
+    entry.requests += 1;
+    if (slow) entry.slow += 1;
+  } else counts.set(key, { requests: 1, slow: slow ? 1 : 0 });
+}
+
+const round1 = (ms: number): number => Math.round(ms * 10) / 10;
+
+/**
+ * Writes one `request_counts` line a minute while the server runs, for a minute that saw any operation. The counts
+ * live in this process: a restart loses at most the minute under way. Returns the function that stops it.
+ */
+export function startRequestCounts(intervalMs = 60_000): () => void {
+  counts.clear();
+  const delay = monitorEventLoopDelay({ resolution: 20 });
+  delay.enable();
+  let utilization: EventLoopUtilization = performance.eventLoopUtilization();
+  let since = performance.now();
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const busy = performance.eventLoopUtilization(utilization);
+    utilization = performance.eventLoopUtilization();
+    if (counts.size > 0) {
+      const routes = Object.fromEntries([...counts].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+      console.log(JSON.stringify({
+        event: "request_counts",
+        commit: deployedCommit,
+        window_ms: Math.round(now - since),
+        routes,
+        loop_delay_ms: { p50: round1(delay.percentile(50) / 1e6), p99: round1(delay.percentile(99) / 1e6), max: round1(delay.max / 1e6) },
+        loop_utilization: Math.round(busy.utilization * 1000) / 1000,
+      }));
+    }
+    counts.clear();
+    delay.reset();
+    since = now;
+  }, intervalMs);
+  timer.unref();
+  return () => {
+    clearInterval(timer);
+    delay.disable();
+  };
 }
 
 /** Whether a request is logged whatever its duration: any failure, and refusals of callers the server recognises. */
@@ -165,16 +248,19 @@ export function timeRequests(listener: RequestListener): RequestListener {
       const status = res.headersSent ? res.statusCode : null;
       // A token the server did not accept still says a program, not a passer-by, was refused.
       const caller = op.caller ?? (req.headers.authorization === undefined ? "none" : "token");
-      finish(op, () => ({
+      const method = req.method && methods.has(req.method) ? req.method : "OTHER";
+      const route = op.unmatched ? "not_found" : op.route?.() ?? "unmatched";
+      const slow = finish(op, () => ({
         event: eventOf(status),
         commit: deployedCommit,
-        method: req.method && methods.has(req.method) ? req.method : "OTHER",
-        route: op.unmatched ? "not_found" : op.route?.() ?? "unmatched",
+        method,
+        route,
         status,
         code: op.code ?? null,
         caller,
         ...op.failure,
       }), loggedAnyway(status, caller));
+      count(`${method} ${route}`, slow);
     };
     res.once("finish", done);
     res.once("close", done);
@@ -186,7 +272,7 @@ export function timeTick(tick: Tick, work: () => Promise<void>): Promise<void>;
 export function timeTick(tick: Tick, work: () => void): void;
 export function timeTick(tick: Tick, work: () => Promise<void> | void): Promise<void> | void {
   const op = begin();
-  const done = () => finish(op, () => ({ event: "slow_tick", commit: deployedCommit, tick }));
+  const done = () => count(`tick ${tick}`, finish(op, () => ({ event: "slow_tick", commit: deployedCommit, tick })));
   try {
     const pending = operations.run(op, work);
     if (pending) return pending.finally(done);

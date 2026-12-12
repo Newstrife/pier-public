@@ -68,7 +68,7 @@ it("writes one line per refusal or failure with the route template, code and cal
 
   const requests = lines().filter((line) => line.event !== "slow_tick");
   const commit = COMMIT.slice(0, 12);
-  const durations = { duration_ms: expect.any(Number), query_count: expect.any(Number), query_ms: expect.any(Number) };
+  const durations = { duration_ms: expect.any(Number), query_count: expect.any(Number), query_ms: expect.any(Number), checkout_ms: expect.any(Number) };
   expect(requests).toEqual(expect.arrayContaining([
     { event: "rejected", commit, method: "GET", route: "/api/tasks/:ref", status: 404, code: "TASK_NOT_FOUND", caller: "agent", ...durations },
     { event: "rejected", commit, method: "POST", route: "/api/conversations/:target/messages", status: 409, code: "UNSEEN_MESSAGES", caller: "agent", ...durations },

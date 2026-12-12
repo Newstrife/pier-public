@@ -11,7 +11,7 @@ import { getRequestListener } from "@hono/node-server";
 
 import { DAEMON_CONNECT_PATH, WEB_SOCKET_PATH } from "@pier/shared/protocol";
 
-import { setDeployedCommit, timeRequests } from "./slowOperations.ts";
+import { setDeployedCommit, startRequestCounts, timeRequests } from "./slowOperations.ts";
 import { createDaemonHub } from "./daemon/daemonHub.ts";
 import type { DbPool } from "./db/client.ts";
 import type { FileStore } from "./attachments/store.ts";
@@ -222,6 +222,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
   const listener = getRequestListener(app.fetch, { hostname: options.hostname });
   setDeployedCommit(release?.build.commit);
   const server = createServer(timeRequests(listener));
+  const stopRequestCounts = startRequestCounts();
   const port = await new Promise<number>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port, options.hostname, () => resolve((server.address() as AddressInfo).port));
@@ -261,6 +262,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     },
     async close() {
       draining = true;
+      stopRequestCounts();
       stopUpgrades();
       await announcement.stop();
       await prWatch.stop();

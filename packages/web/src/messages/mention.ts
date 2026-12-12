@@ -11,7 +11,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import type { ActorDto, ChannelsResponse, MentionableActorDto } from "@pier/shared/protocol";
+import { MENTION_ALL, type ActorDto, type ChannelsResponse, type MentionableActorDto } from "@pier/shared/protocol";
 
 import { endBareAddresses } from "./autolinkEnd.ts";
 
@@ -175,6 +175,29 @@ export function matchActors<T extends Candidate>(actors: readonly T[], query: st
   return limit === undefined ? ordered : ordered.slice(0, limit);
 }
 
+/** The `@all` row of `@` completion (T-402): how many it reaches, and whether it goes above those the query names. */
+export interface EveryoneOption {
+  readonly count: number;
+  readonly first: boolean;
+}
+
+/**
+ * Whether `@` completion offers `@all`, which mentions everyone in the channel: to a person writing in a channel or a
+ * thread under one, whose candidates (`others`, the writer left out) say who is in it, while the query could still be
+ * `all`. It reaches those in the channel, as the server counts them (messages/mentionAll.ts). It comes last, so that
+ * `@` or `@a` and Enter still pick a person, until the query is `all` itself.
+ */
+export function everyoneOption(
+  query: string,
+  others: readonly Pick<MentionableActorDto, "in_channel">[],
+  writer: Pick<ActorDto, "kind">,
+): EveryoneOption | undefined {
+  const wanted = query.toLowerCase();
+  if (writer.kind !== "human" || !MENTION_ALL.startsWith(wanted)) return undefined;
+  const count = others.filter((actor) => actor.in_channel === true).length;
+  return count === 0 ? undefined : { count, first: wanted === MENTION_ALL };
+}
+
 export interface MentionChannelInfo {
   /** Channel target with `#`, such as `#dev`. */
   readonly target: string;
@@ -231,6 +254,8 @@ export function mentionRowBadge(
 export function buildMentionSections<T extends SectionCandidate>(
   matches: readonly T[],
   channel?: MentionChannelInfo | undefined,
+  /** Where the first match sits among all options: 1 when an `@all` row comes above it. */
+  offset = 0,
 ): MentionSection<T>[] {
   if (matches.length === 0) return [];
   const joined: MentionOptionItem<T>[] = [];
@@ -239,7 +264,7 @@ export function buildMentionSections<T extends SectionCandidate>(
     const isOutside = actor.in_channel === false;
     const item: MentionOptionItem<T> = {
       actor,
-      index,
+      index: index + offset,
       outside: isOutside,
       badge: mentionRowBadge(actor, channel?.kind),
     };

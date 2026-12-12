@@ -383,7 +383,7 @@ function ComputerRow({
           <p className={`mb-2.5 px-3.5 ${NOTE}`}>
             Account limits reported by signed-in runtimes on {runner.name}. Use Refresh on a card to read it again.
           </p>
-          <RuntimeUsage runner={runner} />
+          <RuntimeUsage runner={runner} limits={limits} />
         </div>
       )}
 

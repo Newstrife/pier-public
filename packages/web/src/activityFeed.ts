@@ -19,24 +19,28 @@ import {
 
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
 import { hashForConversation, hashForDoc, hashForTarget } from "./routes.ts";
+import { LIVE_GROUPS, statusLabel, waitsOnMe as waitsForViewer, type LiveGroup } from "./tasks/board.ts";
+import { waitLabel } from "./tasks/liveLabels.ts";
 import { calendarDayKey, formatDayDivider, formatHourMinute } from "./time.ts";
 
 export const ACTIVITY_PAGE_SIZE = 100;
 export const MAX_WATCH_LOG_CRITTERS = 20;
 const MAX_WAITING_PREVIEW_CHARS = 100;
 
-export type ActivityKind = "thread" | "task" | "doc";
-export type ActivityKindFilter = "all" | ActivityKind;
-export type ActivityChipTone = "neutral" | "sea" | "amber" | "emerald";
+export type ActivityKind = "thread" | "task" | "doc" | "chat";
+export type ActivityKindFilter = "all" | Exclude<ActivityKind, "chat">;
+export type ActivityChipTone = "signal" | "neutral" | "sea" | "amber" | "emerald";
 
 export interface ActivityChip {
   readonly label: string;
   readonly tone: ActivityChipTone;
+  readonly title?: string | undefined;
 }
 
 export interface ActivityFilter {
   readonly kind: ActivityKindFilter;
   readonly onlyAttention: boolean;
+  readonly focus?: LiveGroup | undefined;
 }
 
 export const DEFAULT_ACTIVITY_FILTER: ActivityFilter = {
@@ -45,10 +49,11 @@ export const DEFAULT_ACTIVITY_FILTER: ActivityFilter = {
 };
 
 export function isDefaultActivityFilter(filter: ActivityFilter): boolean {
-  return filter.kind === "all" && !filter.onlyAttention;
+  return filter.kind === "all" && !filter.onlyAttention && filter.focus === undefined;
 }
 
 export interface ActivityRowView {
+  readonly group?: LiveGroup | "backlog" | undefined;
   readonly id: string;
   readonly kind: ActivityKind;
   readonly target: string;
@@ -154,19 +159,19 @@ export function activityWithRequests(
   return [...entries, ...extra];
 }
 
-function waitsForViewer(task: InboxTaskSummary | undefined, myHandle: string): boolean {
-  return task?.status === "waiting" &&
-    (task.waiting_on === "answer" || task.waiting_on === "approval") && task.waiting_for === myHandle;
+/** Running is a cross-section. A question being checked on still belongs to its original group. */
+export function matchesLiveGroup(row: ActivityRowView, group: LiveGroup): boolean {
+  return group === "running" ? row.workingLabel !== undefined : row.group === group;
 }
 
-/** The same grouping drives the list and its keyboard order. Keep dates on requests outside a day group. */
+/** Each row has just one home. This order also drives keyboard navigation. */
 export function groupActivityRows(rows: readonly ActivityRowView[], now: Date, timeZone?: string): readonly ActivityDayGroup[] {
-  const requests = rows.filter((row) => row.needsMyAction);
-  if (requests.length === 0) return groupActivityRowsByDay(rows, now, timeZone);
-  return [
-    { key: "requests", label: "Waiting on you", rows: requests },
-    ...groupActivityRowsByDay(rows.filter((row) => !row.needsMyAction), now, timeZone),
-  ];
+  const groups: ActivityDayGroup[] = [];
+  for (const { id, title } of [...LIVE_GROUPS, { id: "backlog", title: "Backlog" }]) {
+    const members = rows.filter((row) => row.group === id);
+    if (members.length > 0) groups.push({ key: id, label: title, rows: members });
+  }
+  return [...groups, ...groupActivityRowsByDay(rows.filter((row) => row.group === undefined), now, timeZone)];
 }
 
 /**
@@ -216,35 +221,6 @@ function formatLastMessage(lastMessage: InboxLastMessage | undefined): Formatted
   };
 }
 
-function describeTaskStatusChip(task: InboxTaskSummary, waitsOnMe: boolean): ActivityChip {
-  if (waitsOnMe) {
-    return {
-      label: task.waiting_on === "approval" ? "Approval needed" : "Answer needed",
-      tone: "amber",
-    };
-  }
-  switch (task.status) {
-    case "waiting":
-      if (task.waiting_for_kind === "agent" && task.waiting_for !== null) {
-        return { label: `Asking @${task.waiting_for}`, tone: "sea" };
-      }
-      return {
-        label: task.waiting_for !== null ? `Waiting on @${task.waiting_for}` : "Waiting",
-        tone: "amber",
-      };
-    case "in_progress":
-      return { label: "In progress", tone: "sea" };
-    case "done":
-      return { label: "Done", tone: "emerald" };
-    case "backlog":
-      return { label: "Backlog", tone: "neutral" };
-    case "todo":
-      return { label: "Todo", tone: "neutral" };
-    case "canceled":
-      return { label: "Canceled", tone: "neutral" };
-  }
-}
-
 function formatRowTimeLabel(timestamp: string | null, timeZone?: string): string | undefined {
   if (timestamp === null) return undefined;
   const parsed = new Date(timestamp);
@@ -263,7 +239,7 @@ export interface DescribeActivityRowOptions {
 export function describeActivityRow(entry: InboxEntry, options: DescribeActivityRowOptions): ActivityRowView {
   const { conversation } = entry;
   const kind: ActivityKind =
-    conversation.kind === "task" || conversation.kind === "doc" ? conversation.kind : "thread";
+    conversation.kind === "task" || conversation.kind === "doc" || conversation.kind === "thread" ? conversation.kind : "chat";
   const target = conversation.target;
   const selected =
     kind === "task" && options.openTaskRef !== undefined && target.toUpperCase() === options.openTaskRef.toUpperCase();
@@ -280,7 +256,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
   const timeLabel = formatRowTimeLabel(timestamp, options.timeZone);
   const isPrivate = entry.private === true;
 
-  if (kind === "thread") {
+  if (kind === "thread" || kind === "chat") {
     const topic = entry.topic?.trim();
     const hasTopic = topic !== undefined && topic !== "";
     const shortTarget = target.startsWith("#") ? target.slice(1) : target;
@@ -290,7 +266,8 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
     const highlighted = unread !== undefined;
     return {
       id: conversation.id,
-      kind: "thread",
+      kind,
+      group: workingLabel ? "running" : undefined,
       target,
       href: hashForTarget(target),
       title,
@@ -315,8 +292,10 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
   if (kind === "task") {
     const task = entry.task;
     const title = task?.title ?? target;
-    const waitsOnMe = waitsForViewer(task, options.myHandle);
-    const chips: ActivityChip[] = task === undefined ? [] : [describeTaskStatusChip(task, waitsOnMe)];
+    const waitsOnMe = task !== undefined && waitsForViewer(task, options.myHandle);
+    const chips: ActivityChip[] = [];
+    if (task?.status === "waiting") chips.push({ label: waitLabel(task, waitsOnMe), tone: waitsOnMe ? "signal" : "sea" });
+    else if (task && task.status !== "in_progress") chips.push({ label: statusLabel(task), tone: task.status === "done" ? "emerald" : "neutral" });
     const waitingPreview =
       task?.status === "waiting" && task.waiting_note !== null
         ? summarizeThreadTopic(task.waiting_note, MAX_WAITING_PREVIEW_CHARS)
@@ -330,6 +309,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
     return {
       id: conversation.id,
       kind: "task",
+      group: waitsOnMe ? "requests" : task?.status === "waiting" ? "waiting" : workingLabel ? "running" : task?.status === "backlog" ? "backlog" : undefined,
       target,
       href: hashForConversation(conversation),
       ref: target,
@@ -356,13 +336,13 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
   const title = doc?.title ?? target;
   const chips: ActivityChip[] = [];
   if (doc !== undefined) {
-    if (!doc.needs_me || doc.status !== "working") {
+    if (doc.status !== "working" || (!doc.needs_me && !workingLabel)) {
       const statusTone: ActivityChipTone =
         doc.status === "working" ? "sea" : doc.status === "settled" ? "emerald" : "neutral";
       chips.push({ label: doc.status, tone: statusTone });
     }
     if (doc.needs_me) {
-      chips.push({ label: "Comment for you", tone: "amber" });
+      chips.push({ label: "Comment for you", tone: "signal" });
     }
   }
   const formatted = formatLastMessage(entry.last_message);
@@ -371,6 +351,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
   return {
     id: conversation.id,
     kind: "doc",
+    group: needsMyAction ? "requests" : workingLabel ? "running" : undefined,
     target,
     href: hashForDoc(target),
     ref: target,
@@ -401,6 +382,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
  */
 export function matchesActivityFilter(row: ActivityRowView, filter: ActivityFilter): boolean {
   if (filter.kind !== "all" && row.kind !== filter.kind) return false;
+  if (filter.focus && !matchesLiveGroup(row, filter.focus)) return false;
   if (filter.onlyAttention && !row.highlighted && !row.selected) return false;
   return true;
 }
@@ -672,6 +654,7 @@ export function buildHarbourWatchLog({
 
 /** Explains why no loaded rows match a non-default `ActivityFilter`. */
 export function describeEmptyActivityFilter(filter: ActivityFilter): string {
+  if (filter.focus) return "No activity matches this group.";
   if (filter.onlyAttention) {
     switch (filter.kind) {
       case "thread":

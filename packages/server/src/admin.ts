@@ -12,7 +12,9 @@ import {
   AGENT_RUNTIMES,
   DEFAULT_TASK_SLOTS,
   HANDLE_PATTERN,
+  isReservedHandle,
   isRunAtWork,
+  reservedHandleRefusal,
   type AgentRole,
   type ChannelMembersResponse,
   type ManagedAgentsResponse,
@@ -108,6 +110,7 @@ export async function resolveNewAgent(tx: DbTx, options: CreateAgentOptions): Pr
 }
 
 async function refuseTakenHandle(tx: DbTx, handle: string): Promise<void> {
+  if (isReservedHandle(handle)) throw new InvalidRequestError(reservedHandleRefusal(handle));
   const [taken] = await tx.select({ id: actors.id }).from(actors).where(eq(actors.handle, handle));
   if (taken !== undefined) throw new InvalidRequestError(`@${handle} already exists.`);
 }

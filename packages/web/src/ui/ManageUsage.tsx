@@ -84,6 +84,9 @@ export function ManageUsage({ filters }: ManageUsageProps) {
 
   const usageQuery = useWorkspaceUsage(period, timeZone);
   const data = usageQuery.data;
+  // Each change of Runs asks again as well, unseen: Reload says "Reading…" only for what the person asked (T-424).
+  const [reloading, setReloading] = useState(false);
+  const reading = reloading || (usageQuery.isFetching && (usageQuery.isPending || usageQuery.isPlaceholderData));
   const periodSettled = data !== undefined && data.period === period;
 
   const updateRouteFilters = (next: Partial<ManageUsageFilters>): void => {
@@ -190,10 +193,13 @@ export function ManageUsage({ filters }: ManageUsageProps) {
           <button
             type="button"
             className={QUIET_BUTTON}
-            disabled={usageQuery.isFetching}
-            onClick={() => void queries.invalidateQueries({ queryKey: ["runs", "workspace-usage"] })}
+            disabled={reading}
+            onClick={() => {
+              setReloading(true);
+              void queries.invalidateQueries({ queryKey: ["runs", "workspace-usage"] }).finally(() => setReloading(false));
+            }}
           >
-            {usageQuery.isFetching ? "Reading…" : "Reload"}
+            {reading ? "Reading…" : "Reload"}
           </button>
         </div>
       </header>
@@ -339,7 +345,7 @@ function DimensionBreakdown({
           const selected = selectedSeriesKey === series.key;
           return (
             <li key={series.key} className={`flex items-center ${
-              selected ? "bg-signal-50/70 shadow-[inset_2px_0_0_0_var(--color-signal-500)] dark:bg-signal-950/25" : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
+              selected ? "bg-signal-50/70 dark:bg-signal-950/25" : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
             }`}>
               <button
                 type="button"

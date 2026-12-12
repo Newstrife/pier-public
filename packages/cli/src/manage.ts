@@ -21,6 +21,7 @@ import {
 
 import { ApiError, UsageError, type Client } from "./api.ts";
 import { formatTask, withNotWoken } from "./format.ts";
+import { formatRunnersUsage, readRunnersUsage } from "./runtimeUsage.ts";
 
 interface ManageContext {
   readonly client: Client;
@@ -50,6 +51,10 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task 
                                  while it has a Task that is not closed, or a Task waits for its answer
   agents unarchive @handle       Owners: unarchive it, with all it had. What was left for it meanwhile may wake it
   runners                        Owners and admin agents: the machines, whether each is online or paused, and its agents
+      --usage                      and each runtime's account: how much of each window is used, when it resets,
+                                   credits. Shown as last read, with when; a runtime never read is read now
+      --refresh                    with --usage: read each runtime again (it starts the runtime on the machine;
+                                   one read within 30 s, or one under way, is given instead)
   runners pause <name> --task <T-n>
                                  Admin agents: ask an owner to approve pausing a machine: no Run starts a turn there
                                  until it is resumed, and none ends
@@ -143,8 +148,15 @@ const orDefault = (value: string): string | null => (value === "default" ? null 
 /** `pier runners [pause|resume|rename]`. */
 export async function runnersCommand(context: ManageContext, args: string[]): Promise<number> {
   const [word, ...rest] = args;
-  if (word === undefined) {
-    context.show(await context.client.get<RunnersResponse>("/api/runners"), formatRunners);
+  if (word === undefined || word.startsWith("-")) {
+    const { values } = parseArgs({ args, allowPositionals: false, options: { usage: { type: "boolean" }, refresh: { type: "boolean" } } });
+    if (values.refresh === true && values.usage !== true) throw new UsageError("--refresh reads the runtimes again: pier runners --usage --refresh.");
+    const listed = await context.client.get<RunnersResponse>("/api/runners");
+    if (values.usage === true) {
+      context.show(await readRunnersUsage(context.client, listed, values.refresh === true), (response) => formatRunnersUsage(response, formatRunner));
+    } else {
+      context.show(listed, formatRunners);
+    }
     return EXIT.done;
   }
   const verb = verbOf("runners", word);

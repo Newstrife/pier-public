@@ -4,6 +4,8 @@ import rehypeSanitize from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
+import { MENTION_ALL } from "@pier/shared/protocol";
+
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
 import type { DocHeading, DocReadingScope } from "../docs/toc.ts";
 import { internalHashFromHref } from "../routes.ts";
@@ -17,7 +19,7 @@ import { codeBlockInfo } from "./codeBlock.ts";
 import { diagramSource } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
-import { pierRefs, pierRefTag, type MentionedActor } from "./pierRefs.ts";
+import { everyoneMentionTitle, pierRefs, pierRefTag, type EveryoneMention, type MentionedActor } from "./pierRefs.ts";
 
 /** Inline badge for a `T-n`, `D-n`, `#channel:seq`, `#channel`, or `dm:<a>+<b>:<seq>` reference in prose and compact rows. */
 export const INLINE_REF_TAG =
@@ -50,6 +52,8 @@ export interface MarkdownMentionOptions {
   readonly myHandle?: string | undefined;
   /** Called when the reader copies their own handle from a self-mention member card. */
   readonly onCopySelf?: ((handle: string) => void) | undefined;
+  /** The message's `@all` (T-402), shown as a mention of everyone it reached; it opens nobody's direct conversation. */
+  readonly everyone?: EveryoneMention | undefined;
 }
 
 const MarkdownMentionsContext = createContext<MarkdownMentionOptions | undefined>(undefined);
@@ -357,6 +361,19 @@ function MarkdownLink({
   const refTag = label === undefined ? undefined : pierRefTag(internalHash ?? href, label, { myHandle: viewerHandle });
   if (refTag !== undefined && (internalHash ?? href) !== undefined) {
     if (refTag.kind === "mention") {
+      const everyone = mentions?.everyone;
+      if (refTag.handle === MENTION_ALL && everyone !== undefined) {
+        return (
+          <span
+            data-pier-mention={everyone.me ? "self" : "other"}
+            data-pier-mention-all={everyone.count}
+            title={everyoneMentionTitle(everyone.count)}
+            className={(everyone.me ? INLINE_MENTION_SELF : INLINE_MENTION_LINK).replace("cursor-pointer", "cursor-default")}
+          >
+            {children}
+          </span>
+        );
+      }
       const actor = mentions?.actors.get(refTag.handle);
       if (actor !== undefined) {
         const isSelf = mentions?.myHandle !== undefined && refTag.handle === mentions.myHandle.toLowerCase();
@@ -484,7 +501,12 @@ export const Markdown = memo(function Markdown({
   const refsContext = useContext(PierRefsContext);
   const activeChannels = knownChannels ?? refsContext?.knownChannels;
   const activeMyHandle = myHandle ?? mentions?.myHandle ?? refsContext?.myHandle;
-  const mentionedHandles = mentions?.actors;
+  const mentionActors = mentions?.actors;
+  const everyone = mentions?.everyone !== undefined;
+  const mentionedHandles = useMemo(
+    () => (mentionActors === undefined || !everyone ? mentionActors : new Set([...mentionActors.keys(), MENTION_ALL])),
+    [mentionActors, everyone],
+  );
   // Messages are written by people and by agents that read the web. HTML in a
   // message is never run: no plugin here parses it, it is shown as the text it is
   // (an agent that writes about a <div> means the word), and what Markdown

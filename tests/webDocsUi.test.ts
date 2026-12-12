@@ -220,6 +220,27 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       expect(Math.abs((mStatusGroupBox?.height ?? 0) - (mUnreadPillBox?.height ?? 99))).toBeLessThanOrEqual(1);
       expect((await mPage.locator(`main a[data-doc-row="${d2.ref}"]`).boundingBox())?.height).toBeGreaterThanOrEqual(44);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
+      // A row's details that wrap start their next line with a detail, not a dot (T-405); the title follows its number closely.
+      // Nor is anything else cut: each detail's first character or icon, and the time at the right, show whole.
+      const strayDots = await mPage.evaluate(`Array.from(document.querySelectorAll("main [data-doc-row-details]")).flatMap((clip) => {
+        const { left, right } = clip.getBoundingClientRect();
+        const parts = Array.from(clip.firstElementChild.children);
+        return parts.flatMap((part) => {
+          const box = part.getBoundingClientRect();
+          if (box.right > right + 0.5) return ["cut at the right: " + part.textContent];
+          const shown = Array.from(part.children).find((child) => child.getAttribute("aria-hidden") !== "true" && !child.classList.contains("sr-only"));
+          if (shown !== undefined && shown.getBoundingClientRect().left < left - 0.5) return ["cut at the left: " + part.textContent];
+          const dot = part.querySelector(":scope > [aria-hidden='true']");
+          if (dot === null || dot.getBoundingClientRect().right <= left) return [];
+          const before = parts.slice(0, parts.indexOf(part)).some((other) => Math.abs(other.getBoundingClientRect().top - box.top) < 4);
+          return before ? [] : ["dot first: " + part.textContent];
+        });
+      })`);
+      expect(strayDots).toEqual([]);
+      const refGap = await mPage.locator(`main a[data-doc-row="${d2.ref}"] > div > span:first-child`).evaluate((ref) =>
+        ref.getBoundingClientRect().width - (ref.firstElementChild?.getBoundingClientRect().width ?? 0),
+      );
+      expect(refGap).toBeLessThan(1);
       // T-355: search and Unread share a line, the pickers the next, the status tabs the third.
       const mSearchBox = await mPage.getByRole("searchbox", { name: "Search Docs" }).boundingBox();
       const mSortBox = await mPage.getByRole("combobox", { name: "Sort Docs" }).boundingBox();

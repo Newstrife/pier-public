@@ -13,10 +13,13 @@ import {
   type SyntheticEvent,
 } from "react";
 
+import { MENTION_ALL } from "@pier/shared/protocol";
+
 import {
   buildMentionSections,
   channelCompletionName,
   completionAt,
+  everyoneOption,
   insertCompletion,
   matchActors,
   matchChannels,
@@ -96,19 +99,23 @@ export function useMentions(
   const actors = useActorsIn(target, isMention);
   const others = (actors.data?.actors ?? []).filter((actor) => actor.id !== me.id);
   const actorMatches = isMention ? matchActors(others, completion.query) : [];
+  // `@all` (T-402): above the people only once the query is `all` itself.
+  const everyone = isMention ? everyoneOption(completion.query, others, me) : undefined;
+  const actorOffset = everyone?.first === true ? 1 : 0;
+  const everyoneIndex = everyone === undefined ? undefined : everyone.first ? 0 : actorMatches.length;
   const channelMatches = useMemo(
     () => (completion?.kind === "channel" ? matchChannels(channels ?? [], completion.query) : []),
     [channels, completion],
   );
-  const matchCount = isChannel ? channelMatches.length : actorMatches.length;
+  const matchCount = isChannel ? channelMatches.length : actorMatches.length + (everyone === undefined ? 0 : 1);
   const isDismissed =
     completion !== undefined && dismissed?.kind === completion.kind && dismissed.start === completion.start;
   const open = !readOnly && completion !== undefined && !isDismissed && matchCount > 0;
   const queryKey = completion === undefined ? "" : `${completion.kind}:${completion.start}:${completion.query}`;
   const chosen = active?.query === queryKey ? Math.min(active.index, matchCount - 1) : 0;
   const sections = useMemo(
-    () => (open && isMention ? buildMentionSections(actorMatches, channel) : []),
-    [open, isMention, actorMatches, channel],
+    () => (open && isMention ? buildMentionSections(actorMatches, channel, actorOffset) : []),
+    [open, isMention, actorMatches, channel, actorOffset],
   );
 
   const outside = completion === undefined;
@@ -184,6 +191,32 @@ export function useMentions(
 
   const optionId = (index: number): string => `${listId}-${index}`;
 
+  const everyoneRow =
+    everyone === undefined || everyoneIndex === undefined ? null : (
+      <li
+        key={MENTION_ALL}
+        id={optionId(everyoneIndex)}
+        role="option"
+        aria-selected={everyoneIndex === chosen}
+        data-mention-all={everyone.count}
+        // Keep the focus, and with it the caret, in the field.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => pick(MENTION_ALL)}
+        onMouseEnter={() => setActive({ query: queryKey, index: everyoneIndex })}
+        className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 pointer-coarse:min-h-11 text-sm ${
+          everyoneIndex === chosen ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-800/50"
+        } ${everyone.first ? "" : "mt-1 border-t border-ink-100 pt-2 dark:border-ink-800"}`}
+      >
+        <span className="min-w-0 flex-1 truncate">
+          <span className="font-medium">@{MENTION_ALL}</span>
+          <span className="ml-1.5 text-ink-500 dark:text-ink-400">Everyone in {channel?.target ?? "this channel"}</span>
+        </span>
+        <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>
+          {everyone.count} {everyone.count === 1 ? "member" : "members"}
+        </span>
+      </li>
+    );
+
   return {
     fieldProps: {
       onSelect: (event) => track(event.currentTarget),
@@ -223,7 +256,9 @@ export function useMentions(
           ? selectedChannel === undefined
             ? undefined
             : channelCompletionName(selectedChannel)
-          : actorMatches[chosen]?.handle;
+          : chosen === everyoneIndex
+            ? MENTION_ALL
+            : actorMatches[chosen - actorOffset]?.handle;
         if (picked === undefined) return false;
         pick(picked);
       } else if (key === "Escape") {
@@ -272,6 +307,7 @@ export function useMentions(
               </li>
             );
           })}
+        {open && isMention && everyone?.first === true && everyoneRow}
         {open &&
           isMention &&
           sections.map((section) => (
@@ -340,6 +376,7 @@ export function useMentions(
               })}
             </Fragment>
           ))}
+        {open && isMention && everyone?.first === false && everyoneRow}
       </ul>
     ),
   };

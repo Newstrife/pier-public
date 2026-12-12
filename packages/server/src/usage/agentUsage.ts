@@ -288,7 +288,7 @@ async function readAgentUsage(
   return {
     period,
     since: since?.toISOString() ?? null,
-    estimate: { basis: "api_list_price", current_price_version: CURRENT_PRICE_VERSION, cache_write_rate: "5m" },
+    estimate: { basis: "api_list_price", current_price_version: CURRENT_PRICE_VERSION, cache_write_rate: "shortest" },
     total: summaryOf(rows),
     by_task: byTask.toSorted(bySpending),
     by_conversation: byConversation.toSorted(bySpending),

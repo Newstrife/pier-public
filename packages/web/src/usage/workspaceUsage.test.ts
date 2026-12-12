@@ -153,7 +153,7 @@ describe("stacked daily bar chart and active scope", () => {
     time_zone: "UTC",
     since: "2026-12-02T00:00:00.000Z",
     until: "2026-12-09T00:00:00.000Z",
-    estimate: { basis: "api_list_price", current_price_version: "2026-12-07", cache_write_rate: "5m" },
+    estimate: { basis: "api_list_price", current_price_version: "2026-12-07", cache_write_rate: "shortest" },
     total: makeSummary(8, { input: 167_000, cacheRead: 60_000, cacheWrite: 5_000, output: 15_700 }, 1.25),
     days: [
       {

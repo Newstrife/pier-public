@@ -32,3 +32,13 @@ export async function lockChannelArchive(tx: DbTx, channelId: string): Promise<v
 export async function lockChannelArchiveShared(tx: DbTx, channelId: string): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtextextended(${`channel-archive:${channelId.toLowerCase()}`}, 0))`);
 }
+
+/**
+ * Serializes changes to one actor's sidebar: pinning, unpinning and putting a section in order
+ * (conversations/pins.ts, conversations/sidebarOrder.ts). Ordering a section may insert the first read-state
+ * rows of conversations, which no row lock covers yet, and decides which section each row is in from
+ * `pinned_at`, so both take this lock before reading or writing either column.
+ */
+export async function lockSidebar(tx: DbTx, actorId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sidebar:${actorId.toLowerCase()}`}, 0))`);
+}

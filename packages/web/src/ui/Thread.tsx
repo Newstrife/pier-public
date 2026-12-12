@@ -8,7 +8,7 @@ import { resolveThreadAddresses } from "../channels/channelAddress.ts";
 import type { CodeFold } from "../messages/CodeBlock.tsx";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { messageRefFor } from "../messages/messageRef.ts";
-import { mentionedActorsForMessage } from "../messages/pierRefs.ts";
+import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { ownMessageReceipts } from "../messages/receipts.ts";
 import {
   describeThreadRepliesHeading,
@@ -552,17 +552,18 @@ function RootMessage({
     () => mentionedActorsForMessage(message.mentions, actors, me),
     [message.mentions, actors, me],
   );
+  const everyone = useMemo(() => everyoneMentionOf(message, me.id), [message, me.id]);
   const markdownMentions = useMemo<MarkdownMentionOptions | undefined>(
     () =>
-      mentionedActors === undefined
+      mentionedActors === undefined && everyone === undefined
         ? undefined
-        : { actors: mentionedActors, myHandle: me.handle, onCopySelf: copySelfMentionHandle },
-    [mentionedActors, me.handle],
+        : { actors: mentionedActors ?? new Map(), myHandle: me.handle, onCopySelf: copySelfMentionHandle, everyone },
+    [mentionedActors, everyone, me.handle],
   );
   return (
     <div
       data-thread-root-card={message.conv_seq}
-      className={`group flex gap-2.5 border-b border-ink-200/90 px-3 py-4 shadow-[inset_3px_0_var(--color-signal-500)] sm:gap-3 sm:px-4 dark:border-ink-800 ${
+      className={`group flex gap-2.5 border-b border-ink-200/90 px-3 py-4 sm:gap-3 sm:px-4 dark:border-ink-800 ${
         debugOpen ? "bg-signal-50/85 dark:bg-signal-950/35" : "bg-white/75 dark:bg-ink-950/45"
       }`}
     >

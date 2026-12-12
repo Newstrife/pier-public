@@ -217,8 +217,9 @@ describe("reading a runtime's usage on a computer", () => {
     const { usage, requests } = usageWith();
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: "scout", role: "member" };
 
-    await expect(usage.read(agent, workspace.runnerId, "codex", { refresh: false })).rejects.toThrow(ForbiddenError);
-    await expect(usage.read({ ...agent, role: "admin" }, workspace.runnerId, "codex", { refresh: false })).rejects.toThrow(ForbiddenError);
+    await expect(usage.read(agent, workspace.runnerId, "codex", { refresh: true })).rejects.toThrow(
+      "Only an owner, or an agent an owner made an admin, can read a computer's runtime usage.",
+    );
     expect(requests("runtime:usage_request")).toEqual([]);
 
     // runners.owner_actor_id is still written, but no check reads it.
@@ -269,6 +270,27 @@ describe("reading a runtime's usage on a computer", () => {
 
     usage.answered(randomUUID(), { type: "runtime:usage", request_id: request.frame.request_id, runtime: "codex", usage: CLAUDE });
     await expect(reading).rejects.toThrow(RunnerUnavailableError);
+  });
+
+  it("is read by an admin agent too, to plan work by, from the same read as the owner's; only the owner is offered a reset", async () => {
+    const { usage, requests, clock } = usageWith();
+    const admin: Actor = { id: workspace.agentId, kind: "agent", handle: "scout", role: "admin" };
+
+    const byAdmin = await usage.read(admin, workspace.runnerId, "codex", { refresh: false });
+    const byOwner = await usage.read(owner, workspace.runnerId, "codex", { refresh: false });
+    expect(byAdmin).toEqual({ ...byOwner, can_redeem: false });
+    expect(byOwner.can_redeem).toBe(true);
+    expect(requests("runtime:usage_request")).toHaveLength(1);
+
+    // Its refresh is held to the owner's limits: within 30 s it is given the last read, and later it reads anew.
+    expect(await usage.read(admin, workspace.runnerId, "codex", { refresh: true })).toEqual(byAdmin);
+    expect(requests("runtime:usage_request")).toHaveLength(1);
+    clock.now += 31_000;
+    expect((await usage.read(admin, workspace.runnerId, "codex", { refresh: true })).read_at).not.toBe(byAdmin.read_at);
+    expect(requests("runtime:usage_request")).toHaveLength(2);
+
+    // And it cannot spend the reset it is shown.
+    await expect(usage.redeem(admin, workspace.runnerId, "codex", { idempotency_key: randomUUID() })).rejects.toThrow(ForbiddenError);
   });
 });
 
@@ -583,6 +605,8 @@ describe("over HTTP", () => {
     expect([claude.status, claude.error?.code]).toEqual([409, "LIMIT_RESET_REFUSED"]);
     const byAgent = await api.call(workspace.agent.token, "POST", `${base}/codex/limit-reset`, { body: { idempotency_key: randomUUID() } });
     expect([byAgent.status, byAgent.error?.code]).toEqual([403, "FORBIDDEN"]);
+    const readByAgent = await api.call(workspace.agent.token, "GET", `${base}/codex`);
+    expect([readByAgent.status, readByAgent.error?.code]).toEqual([403, "FORBIDDEN"]);
     const nowhere = await api.call(workspace.owner.token, "GET", `/api/runners/${randomUUID()}/runtime-usage/codex`);
     expect([nowhere.status, nowhere.error?.code]).toEqual([404, "NOT_FOUND"]);
     const badQuery = await api.call(workspace.owner.token, "GET", `${base}/codex?refresh=yes`);

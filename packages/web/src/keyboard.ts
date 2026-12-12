@@ -394,6 +394,25 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     ],
   },
   {
+    title: "Sidebar",
+    items: [
+      {
+        keys: [
+          ["⌘", "Shift", "↑"],
+          ["Ctrl", "Shift", "↑"],
+        ],
+        description: "Move the focused row up within Pinned, Channels, or Direct messages (or drag it).",
+      },
+      {
+        keys: [
+          ["⌘", "Shift", "↓"],
+          ["Ctrl", "Shift", "↓"],
+        ],
+        description: "Move the focused row down within its section.",
+      },
+    ],
+  },
+  {
     title: "Activity",
     items: [
       {

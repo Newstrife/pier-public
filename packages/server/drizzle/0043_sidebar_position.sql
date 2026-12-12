@@ -1,0 +1,2 @@
+ALTER TABLE "read_states" ADD COLUMN "sidebar_position" integer;--> statement-breakpoint
+ALTER TABLE "read_states" ADD CONSTRAINT "read_states_sidebar_position_target_check" CHECK ("read_states"."sidebar_position" IS NULL OR "read_states"."target_kind" = 'conv');

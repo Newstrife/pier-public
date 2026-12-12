@@ -684,14 +684,28 @@ describe("what the server announces", () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
     const stale = invalidated(queries, "inbox", "runs", "wakes");
-    const held = [["manage", "runners"], ["manage", "agents"], ["manage", "channels"]];
+    const held = [["manage", "runners"], ["manage", "agents"], ["manage", "channels"], ["runtime-usage", "r-1", "codex"]];
     for (const key of held) queries.setQueryData(key, "fresh");
     asked.length = 0;
 
     await applyChange(api, queries, { type: "run:status" });
 
     expect([asked, stale()]).toEqual([[], ["runs"]]);
-    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, false]);
+    // A runtime's usage is not asked again (T-424): its card's Refresh flashed with each change of Runs.
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, false, false]);
+  });
+
+  it("refreshes PR watches and what the day did only on an open workroom event", async () => {
+    const { api } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const key = ["tasks", "open"];
+    const day = ["tasks", "day", "2026-12-11T16:00:00.000Z", "2026-12-12T16:00:00.000Z"];
+    queries.setQueryData(key, { tasks: [{ workroom_conversation_id: "room" }] });
+    queries.setQueryData(day, { entries: [] });
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "elsewhere" });
+    expect([queries.getQueryState(key)?.isInvalidated, queries.getQueryState(day)?.isInvalidated]).toEqual([false, false]);
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "room" });
+    expect([queries.getQueryState(key)?.isInvalidated, queries.getQueryState(day)?.isInvalidated]).toEqual([true, true]);
   });
 
   it("a change to a Task: every list of Tasks, every single Task held, and the inbox summary, and nothing else", async () => {

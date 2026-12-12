@@ -38,7 +38,7 @@ import {
   type ScrollAnchorSnapshot,
 } from "../messages/listEnd.ts";
 import { INLINE_REF_TAG, Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
-import { mentionedActorsForMessage } from "../messages/pierRefs.ts";
+import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { showsLiveStatus } from "../messages/taskCard.ts";
 import {
   buildReceiptDetails,
@@ -83,6 +83,7 @@ import {
 import { type MenuAction, ModalDialog, MoreMenu, reportFailure, Tip, toasts } from "./kit.tsx";
 import { MemberFingerPopover } from "./MemberFingerCard.tsx";
 import { MessageRefsProvider, useReferenceActions } from "./References.tsx";
+import { useSaveActions } from "./savedActions.ts";
 import {
   messageOf,
   useCoarsePointer,
@@ -171,7 +172,7 @@ export function MessageMoreMenu({
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const referenceActions = useReferenceActions(message.conv_seq, refTarget, triggerRef, copyMessageClipboard);
-  const actions: MenuAction[] = [];
+  const actions: MenuAction[] = [...useSaveActions(message)];
   if (copyText !== undefined) {
     actions.push({
       label: "Copy text",
@@ -572,10 +573,10 @@ function ProjectionRow({
           <span className={`rounded-full ${projectionDotClass(entry)}`} />
         </span>
         <div
-          className={`min-w-0 flex-1 rounded-r-md border-l-2 px-3 py-2 ${
+          className={`min-w-0 flex-1 rounded-md px-3 py-2 ring-1 ring-inset ${
             actionable
-              ? "border-amber-500 bg-amber-50/75 dark:border-amber-400 dark:bg-amber-950/40"
-              : "border-ink-300 bg-ink-50/70 dark:border-ink-600 dark:bg-ink-900/50"
+              ? "bg-amber-50/75 ring-amber-200/80 dark:bg-amber-950/40 dark:ring-amber-900/60"
+              : "bg-ink-50/70 ring-ink-200/80 dark:bg-ink-900/50 dark:ring-ink-800"
           }`}
         >
           <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs break-words">
@@ -962,12 +963,13 @@ function ChatRow({
     () => mentionedActorsForMessage(message.mentions, actors, me),
     [message.mentions, actors, me],
   );
+  const everyone = useMemo(() => everyoneMentionOf(message, me.id), [message, me.id]);
   const markdownMentions = useMemo<MarkdownMentionOptions | undefined>(
     () =>
-      mentionedActors === undefined
+      mentionedActors === undefined && everyone === undefined
         ? undefined
-        : { actors: mentionedActors, myHandle: me.handle, onCopySelf: copySelfMentionHandle },
-    [mentionedActors, me.handle],
+        : { actors: mentionedActors ?? new Map(), myHandle: me.handle, onCopySelf: copySelfMentionHandle, everyone },
+    [mentionedActors, everyone, me.handle],
   );
   const threadOpen = threads?.open === message.conv_seq;
   const menuSelected = debugOpen || receiptsOpen;

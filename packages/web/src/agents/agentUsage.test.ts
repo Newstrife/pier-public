@@ -84,11 +84,14 @@ describe("token and cost status wording", () => {
     );
   });
 
-  it("states that costs use API list prices and names the cache-write lower-bound rate", () => {
-    const note = estimateNote({ basis: "api_list_price", current_price_version: "2026-12-07", cache_write_rate: "5m" });
+  it("states that costs use API list prices, each Run's own list, and the lower-bound assumptions", () => {
+    const note = estimateNote({ basis: "api_list_price", current_price_version: "2026-12-07", cache_write_rate: "shortest" });
     expect(note).toContain("API list prices");
     expect(note).toContain("2026-12-07");
-    expect(note).toContain("5-minute rate");
+    expect(note).toContain("subscription");
+    expect(note).toContain("when it started");
+    expect(note).toContain("shortest-lived rate");
+    expect(note).toContain("lowest tier");
     expect(note).toContain("lower bound");
   });
 

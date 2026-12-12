@@ -92,7 +92,7 @@ export interface WorkroomEvent<Where> {
  */
 export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], until: Date): Reach<Where>[] {
   const read = events.map((event) => readEvent(event.content, event.metadata));
-  const endsWait = read.map((each) => each.effects.some((effect) => effect.kind !== "assignee"));
+  const endsWait = read.map((each) => each.effects.some((effect) => effect.kind !== "assignee" && effect.kind !== "merged"));
   const out: Reach<Where>[] = [];
   for (const [index, event] of events.entries()) {
     const by = event.by;

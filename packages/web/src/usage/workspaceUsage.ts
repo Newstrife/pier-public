@@ -316,7 +316,7 @@ export function tokenPartsForMetric(tokens: UsageTokens, metric: ChartMetric): T
       detail: unsplit ? "This includes input with no reported cache breakdown." : "This input was neither read from nor written to the cache.",
     }, {
       key: "cache_write", label: "Cache written", swatch: "amber", item: cachePart(tokens.cache_write, split.cacheWrite),
-      detail: "Cache writes are priced at the 5-minute rate as a lower bound.",
+      detail: "Cache writes are priced at each model's shortest-lived rate as a lower bound.",
     });
   }
   parts.push({

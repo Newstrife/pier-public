@@ -1,7 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import type { LimitResetResponse, RunnerDto, RuntimeUsageResponse, RuntimeUsageWindowDto } from "@pier/shared/protocol";
+import type {
+  CredentialLimitDto,
+  LimitResetResponse,
+  RunnerDto,
+  RuntimeUsageResponse,
+  RuntimeUsageWindowDto,
+} from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
@@ -27,8 +33,11 @@ import { messageOf, useNow, useSession } from "./session.ts";
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 const BAR = { normal: "bg-sky-700 dark:bg-sky-500", high: "bg-amber-500", full: "bg-rose-500" } as const;
 
-/** A card for each runtime on the computer: what it reported when last read, read again only on Refresh. */
-export function RuntimeUsage({ runner }: { readonly runner: RunnerDto }) {
+/**
+ * A card for each runtime on the computer: what it reported when last read, read again only on Refresh. `limits` are
+ * the accounts that wait for a limit, from the Runs, which the server announces each change of.
+ */
+export function RuntimeUsage({ runner, limits }: { readonly runner: RunnerDto; readonly limits: readonly CredentialLimitDto[] }) {
   const runtimes = usageRuntimes(runner);
   if (runtimes.length === 0) {
     return <p className={`px-3 pb-3 ${NOTE}`}>No runtime on this computer has said it is installed and signed in.</p>;
@@ -36,18 +45,32 @@ export function RuntimeUsage({ runner }: { readonly runner: RunnerDto }) {
   return (
     <div className="grid gap-3 px-3 pb-3 sm:grid-cols-2">
       {runtimes.map((runtime) => (
-        <UsageCard key={runtime} runner={runner} runtime={runtime} />
+        <UsageCard
+          key={runtime}
+          runner={runner}
+          runtime={runtime}
+          limit={limits.find((each) => each.runner_id === runner.id && each.runtime === runtime)}
+        />
       ))}
     </div>
   );
 }
 
-function UsageCard({ runner, runtime }: { readonly runner: RunnerDto; readonly runtime: string }) {
+function UsageCard({
+  runner,
+  runtime,
+  limit,
+}: {
+  readonly runner: RunnerDto;
+  readonly runtime: string;
+  readonly limit: CredentialLimitDto | undefined;
+}) {
   const { api } = useSession();
   const queries = useQueryClient();
   const queryKey = ["runtime-usage", runner.id, runtime];
   // Each read starts the runtime on the computer, so the server reads it only the first time, or on Refresh, and
   // otherwise answers with the last read, however old. Asking the server again costs nothing on the computer.
+  // Asked again only after a reset is spent: what Pier knows of the account's limit comes with `limit` (T-424).
   const usage = useQuery({
     queryKey,
     queryFn: () => api.runtimeUsage(runner.id, runtime, false),
@@ -67,6 +90,8 @@ function UsageCard({ runner, runtime }: { readonly runner: RunnerDto; readonly r
   const refresh = async (): Promise<void> => {
     setRefreshing(true);
     try {
+      // An answer under way may be older than the read asked for here, and would replace it when it came.
+      await queries.cancelQueries({ queryKey });
       show(await api.runtimeUsage(runner.id, runtime, true));
     } catch (error) {
       reportFailure(`${name}'s usage was not read again`, messageOf(error));
@@ -89,13 +114,14 @@ function UsageCard({ runner, runtime }: { readonly runner: RunnerDto; readonly r
           type="button"
           className={`${QUIET_BUTTON} -my-1 ml-auto text-xs`}
           onClick={() => void refresh()}
-          disabled={refreshing || spending || usage.isFetching}
+          // Not while the server is merely asked again: that reads nothing on the computer, and would flash (T-424).
+          disabled={refreshing || spending || usage.isPending}
         >
           {refreshing ? "Reading…" : "Refresh"}
         </button>
       </header>
       {data?.usage.status === "available" && data.usage.account !== undefined && <p className={`wrap-anywhere ${NOTE}`}>{data.usage.account}</p>}
-      {data?.limit !== undefined && Date.parse(data.limit.until) > now.getTime() && <LimitNotice limit={data.limit} className="mt-2" />}
+      {limit !== undefined && Date.parse(limit.until) > now.getTime() && <LimitNotice limit={limit} className="mt-2" />}
 
       {data === undefined ? (
         usage.error === null ? (

@@ -22,11 +22,11 @@ Pier watches the pull requests of a Task you have: the daemon holding its worktr
 
 - the checks on its latest commit have all finished: passed, or which failed (a failure run again and passed comes too);
 - Codex's code review or security review of that commit has ended, and whether it found something;
-- it is merged (then close the Task with `pier task done`) or closed.
+- it is merged (then close the Task with `pier task done`) or closed. If it is reopened, the workroom says it is watched again.
 
 So open the pull request and end your turn; set no wake for these. The first reading may take up to 2 minutes: you need not wait for the "watches" line either. If it never comes (an older daemon, or the pull request is not the Task's by branch, `Pier-Task:` trailer or commit), set a wake as before. Codex reviews a later push only when asked: comment `@codex review` after pushing a fix.
 
-While the Task waits on a person, checks and reviews wait with it, but a merge or close wakes you at once; the question you asked stays open. While it waits `--on external`, every result wakes you, and the Task keeps waiting until you change it. These go by the hop limit for changes to Tasks (`pier manual hops`).
+While the Task waits on a person, checks and reviews wait with it, but a merge or close wakes you at once; the question you asked stays open. A plain message from that person does not end the wait: when it lets you go on, move the Task back with `pier task update T-n --status in_progress` (`pier manual task-waiting`); results recorded meanwhile that you have not read then wake you. While it waits `--on external`, every result wakes you (the "watches" line itself wakes nobody), and the Task keeps waiting until you change it. These go by the hop limit for changes to Tasks (`pier manual hops`).
 
 ## Coming back again and again
 

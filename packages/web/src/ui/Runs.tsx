@@ -458,7 +458,7 @@ function SlotWaitNote({
 function QueuedRow({ item }: { readonly item: RunsQueuedItemView }) {
   const { wake } = item;
   const rowAccent = item.hardBlocked
-    ? "border-l-2 border-l-amber-500 bg-amber-50/30 dark:bg-amber-950/20"
+    ? "bg-amber-50/50 dark:bg-amber-950/20"
     : "";
 
   return (
@@ -623,7 +623,7 @@ function RunRow({
   const ask = askEntry(run.side_question);
 
   const rowAccent =
-    activity?.stale === true ? "border-l-2 border-l-amber-500 bg-amber-50/25 dark:bg-amber-950/15" : "";
+    activity?.stale === true ? "bg-amber-50/50 dark:bg-amber-950/20" : "";
 
   const metaLine = (
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs break-words text-ink-600 dark:text-ink-400">

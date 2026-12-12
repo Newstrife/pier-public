@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { ReadMessagesResponse, RefsResponse } from "@pier/shared/protocol";
+import type { ArchiveChannelResponse, ReadMessagesResponse, RefsResponse } from "@pier/shared/protocol";
 
 import type { Database, DbTx } from "../db/client.ts";
 import { conversations, readStates, tasks } from "../db/schema.ts";
@@ -242,6 +242,24 @@ describe("refs=new with a read of a Doc or a thread", () => {
     expect(await listed(agent, thread, "?unread=true&refs=new")).toEqual([1, [`See ${thread} and ${task}:1.`]]);
     // Reading the thread moved its own time only: the Task still has its new place.
     expect(await listed(agent, task, "?unread=true&refs=new")).toEqual([1, [`About ${task}.`]]);
+  });
+
+  it("reads a thread with refs= under a message of an archived channel and of a direct conversation (T-413)", async () => {
+    const root = await say(owner, general, "The deploy plan.");
+    await say(agent, `${general}:${root.conv_seq}`, "A reply.");
+    const archived = await api.call<ArchiveChannelResponse>(owner.token, "POST", `/api/channels/${workspace.channelId}/archive`);
+    expect(archived.status, archived.error?.message).toBe(200);
+    // What `pier read <channel id>:<n>` reads: the thread, whose own target is now its bare id.
+    const thread = `${workspace.channelId}:${root.conv_seq}`;
+    const first = await read(owner, thread, "?refs=all");
+    expect([first.conversation.target, first.refs?.ref, first.refs?.message?.conv_seq]).toEqual([first.conversation.id, thread, root.conv_seq]);
+    expect(await listed(owner, thread, "?unread=true&refs=new")).toEqual([0, []]);
+
+    const direct = await say(owner, `@${agent.handle}`, "A question.");
+    await say(agent, `@${owner.handle}:${direct.conv_seq}`, "An answer.");
+    const pair = [owner.handle, agent.handle].map((handle) => handle.toLowerCase()).toSorted().join("+");
+    const asked = await read(agent, `@${owner.handle}:${direct.conv_seq}`, "?refs=all");
+    expect([asked.refs?.ref, asked.refs?.message?.conv_seq]).toEqual([`dm:${pair}:${direct.conv_seq}`, direct.conv_seq]);
   });
 
   it("is refused with a channel, a direct conversation, and with peek", async () => {

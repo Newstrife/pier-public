@@ -28,7 +28,7 @@ import { messageVisibleTo, targetFor } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, taskDecisions } from "../db/schema.ts";
 import { messageRef } from "../refs/refs.ts";
-import { PR_RESULT_KEY } from "./prWatch.ts";
+import { PR_RESULT_KEY, prTransition } from "./prWatch.ts";
 import { getTask } from "./taskView.ts";
 
 /** Free text in a change is cut to this many characters. */
@@ -57,6 +57,8 @@ type Effect =
   | { readonly kind: "assignee"; readonly to: string | null }
   | { readonly kind: "status"; readonly from: TaskStatus; readonly to: TaskStatus }
   | { readonly kind: "waits"; readonly on: TaskWaitingOn; readonly whom: string | null }
+  /** Pull requests recorded as merged as it became done, as `owner/name#number`, in full. Changes nothing of its state. */
+  | { readonly kind: "merged"; readonly prs: readonly string[] }
   | { readonly kind: "unknown" };
 
 /** An event read: what it says and what it does. `about: false` for an event that is not about the Task's flow. */
@@ -105,7 +107,14 @@ const PARTS: readonly Part[] = [
   },
   // Why they were not checked is the daemon's words: nothing after them is read, and nothing after them matters.
   { pattern: /^its pull requests were not checked: /, read: () => ({ changes: [], effects: [], stop: true }) },
-  { pattern: /^merged: ([^;]*)/, read: (m) => ({ changes: [{ kind: "merged_recorded", prs: cut(m[1] ?? "") }], effects: [] }) },
+  {
+    pattern: /^merged: ([^;]*)/,
+    read: (m) => ({
+      changes: [{ kind: "merged_recorded", prs: cut(m[1] ?? "") }],
+      // As `describeMerged` writes each: `owner/name#12 (abc1234)`.
+      effects: [{ kind: "merged", prs: Array.from((m[1] ?? "").matchAll(/([\w.-]+\/[\w.-]+#\d+) \(/g), (each) => each[1] ?? "") }],
+    }),
+  },
   { pattern: /^its merged pull requests were not all recorded: /, read: () => ({ changes: [], effects: [], stop: true }) },
   {
     pattern: new RegExp(`^waits for (?:(something outside Pier)|an answer from @(${HANDLE})|a person's (answer|approval)(?: from @(${HANDLE}))?)(: )?`),
@@ -192,11 +201,9 @@ function unclear(content: string): ReadEvent {
 }
 
 function readPrResult(mark: unknown): ReadEvent {
-  if (typeof mark !== "object" || mark === null) return NOT_ABOUT;
-  const { pr, key } = mark as { pr?: unknown; key?: unknown };
-  if (typeof pr !== "string" || typeof key !== "string") return NOT_ABOUT;
-  const seen = key === "watching" ? "watching" : key.startsWith("merged:") ? "merged" : key.startsWith("closed:") ? "closed" : undefined;
-  if (seen === undefined) return NOT_ABOUT;
+  const transition = prTransition(mark);
+  if (transition === undefined) return NOT_ABOUT;
+  const { pr, seen } = transition;
   const [repo, number] = pr.split("#");
   const url = repo !== undefined && number !== undefined ? `https://github.com/${repo}/pull/${number}` : "";
   return { about: true, changes: [{ kind: "pr", seen, pr, url }], effects: [] };
@@ -218,6 +225,8 @@ function apply(state: FlowState, effect: Effect): void {
       state.status = "waiting";
       state.waitingOn = effect.on;
       state.waitingFor = effect.whom;
+      return;
+    case "merged":
       return;
     case "unknown":
       state.status = undefined;

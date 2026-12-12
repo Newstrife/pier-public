@@ -14,6 +14,10 @@ pier-server channel add design @scout
 
 Moving an agent to another machine: add the computer, then pick it under the agent's Edit on the Manage screen (or `pier-server runner create mini`, which prints a runner token for it, and `pier-server agent move scout --runner mini`). A move is refused while the agent is at work. Its messages, Tasks, Docs and memory are on the server and go with it; what stays behind is the old machine's: its runtime sessions (each conversation and Task starts a new one on the new machine), Task worktrees (`pier task workspace` again there), and `pier bg` processes.
 
+To compare computers, open **Manage → Token usage** and select **Computer**. Select a bar to see how many tokens each machine used that day. Switch to **Runtime** to compare Claude Code, Codex and your other runtimes across machines.
+
+![The 14-day token chart shows daily usage on Ada’s laptop and studio computer.](assets/token-usage.webp)
+
 ## Installing the CLI from Pier
 
 When the server offers a runner package (the default image does not; start the daemon from a copy of this repository instead, as in [Quick start](../README.md#quick-start)), a computer can be added from the web page. Open **Manage** and click **Add a computer**: it shows one command, the same on macOS and Linux, to run in a terminal on that computer:

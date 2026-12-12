@@ -30,9 +30,9 @@ const notArchived = isNull(actors.archivedAt);
 /**
  * Every person and agent, by handle: whom one can mention or write to, and for
  * an agent what runs it and what it is for. Without `targetText`, each actor also
- * carries `pinned_at` for the caller's direct message with that actor (`null`
- * when unpinned or for the caller itself). Given a conversation the caller can
- * see, only those who can see it too: mentioning anyone else there notifies
+ * carries `pinned_at` and `sidebar_position` for the caller's direct message with
+ * that actor (`null` when unpinned or unplaced, and for the caller itself). Given a
+ * conversation the caller can see, only those who can see it too: mentioning anyone else there notifies
  * nobody (`mentionedActorIds`). Unless the caller's mention there puts those it names
  * in the channel (mentionJoins.ts): then also everyone else. For a channel, or a thread
  * under one, those in it and owners are also told, for each, whether it is in the
@@ -45,7 +45,7 @@ export async function listActors(
   options: { readonly archived?: "include" | undefined } = {},
 ): Promise<ActorsResponse> {
   if (targetText === undefined) {
-    const [listed, pinnedDms] = await Promise.all([
+    const [listed, placedDms] = await Promise.all([
       db
         .select({ ...columns, archivedAt: actors.archivedAt })
         .from(actors)
@@ -55,6 +55,7 @@ export async function listActors(
         .select({
           actorId: otherMember.actorId,
           pinnedAt: readStates.pinnedAt,
+          sidebarPosition: readStates.sidebarPosition,
         })
         .from(readStates)
         .innerJoin(conversations, eq(conversations.id, readStates.targetId))
@@ -70,22 +71,18 @@ export async function listActors(
           and(
             eq(readStates.actorId, caller.id),
             eq(readStates.targetKind, "conv"),
-            isNotNull(readStates.pinnedAt),
+            or(isNotNull(readStates.pinnedAt), isNotNull(readStates.sidebarPosition)),
             eq(conversations.kind, "dm"),
             isNull(conversations.archivedAt),
           ),
         ),
     ]);
-    const pinnedAtByActorId = new Map<string, string>();
-    for (const row of pinnedDms) {
-      if (row.pinnedAt !== null) {
-        pinnedAtByActorId.set(row.actorId, row.pinnedAt.toISOString());
-      }
-    }
+    const placedByActorId = new Map(placedDms.map((row) => [row.actorId, row]));
     return {
       actors: listed.map(({ archivedAt, ...actor }) => ({
         ...actor,
-        pinned_at: pinnedAtByActorId.get(actor.id) ?? null,
+        pinned_at: placedByActorId.get(actor.id)?.pinnedAt?.toISOString() ?? null,
+        sidebar_position: placedByActorId.get(actor.id)?.sidebarPosition ?? null,
         archived_at: archivedAt?.toISOString() ?? null,
       })),
     };

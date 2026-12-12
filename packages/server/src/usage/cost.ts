@@ -99,13 +99,15 @@ const PER_TOKEN = 1 / 1_000_000;
 /**
  * What a Run, or a part of one, cost at the prices of list `priceVersion`. Only the parts whose model is known and
  * listed are priced, and of those only what is known: input that may be new or a cache write, because the runtime
- * did not report cache writes, is left out rather than priced as either. Leaving anything out makes the cost partial.
- * Cache writes are priced at the 5-minute rate, as no runtime says which were for an hour (those cost more), so a
- * cost with cache writes in it is a lower bound and partial too.
+ * did not report cache writes, is left out rather than priced as either, or with a list that `boundsUnsplitInput`
+ * priced at the lower of the two rates. Leaving anything out, or pricing it at a lower bound, makes the cost partial.
+ * Cache writes are priced at a list's shortest-lived rate, as no runtime says which were kept longer (those cost
+ * more), and a model `lowestTier` at its lowest tier, so a cost with either in it is a lower bound and partial too.
  */
 export function costOf(spending: Spending, priceVersion: string | null, lists: Readonly<Record<string, PriceList>> = PRICE_LISTS): UsageCost {
   const { counts, byModel } = spending;
   if (spentNothing(counts)) return { usd: 0, status: "complete" };
+  const boundsUnsplitInput = priceVersion !== null && Object.hasOwn(lists, priceVersion) && lists[priceVersion]?.boundsUnsplitInput === true;
   let usd = 0;
   let priced = false;
   let whole = true;
@@ -120,13 +122,19 @@ export function costOf(spending: Spending, priceVersion: string | null, lists: R
       continue;
     }
     priced = true;
+    if (price.lowestTier === true) whole = false;
     usd += part.output * price.output * PER_TOKEN;
     if (part.cache_read !== null) usd += part.cache_read * price.cacheRead * PER_TOKEN;
     if (part.cache_write !== null) usd += part.cache_write * price.cacheWrite * PER_TOKEN;
     if (part.cache_write !== 0) whole = false;
     const inputNew = inputNewOf(countsOfModel(part));
-    if (inputNew === null) whole = false;
-    else usd += inputNew * price.input * PER_TOKEN;
+    if (inputNew === null) {
+      whole = false;
+      // New or written, unknown which: at least the cheaper of the two. Without the reads, none of it is known new.
+      if (boundsUnsplitInput && part.cache_read !== null && part.cache_write === null) {
+        usd += Math.max(0, part.input - part.cache_read) * Math.min(price.input, price.cacheWrite) * PER_TOKEN;
+      }
+    } else usd += inputNew * price.input * PER_TOKEN;
   }
   // Spent by no model named: sub-agents, derived sessions, a runtime that never named its model.
   if (input < counts.input || output < counts.output) whole = false;

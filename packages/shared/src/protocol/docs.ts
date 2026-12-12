@@ -103,6 +103,11 @@ export interface DocDto {
    * order they were added across devices; null when not pinned or once archived. Absent from an older server.
    */
   readonly pinned_at?: string | null | undefined;
+  /**
+   * Where the caller put the pinned Doc within the sidebar's Pinned section, from 0; null until placed
+   * (`PUT /api/sidebar/order`), when not pinned, or once archived. Absent from an older server.
+   */
+  readonly sidebar_position?: number | null | undefined;
   readonly created_at: string;
   readonly updated_at: string;
 }

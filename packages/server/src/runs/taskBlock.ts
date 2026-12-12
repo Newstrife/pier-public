@@ -8,7 +8,8 @@
  * Task came from are written by other parties, so they are quoted with a gutter.
  */
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 
 import {
   escapePierTags,
@@ -16,6 +17,7 @@ import {
   formatMinute,
   messageLabel,
   QUOTE_GUTTER,
+  taskRef,
   threadOf,
   type DeliveredMessages,
   type TaskDecisionDto,
@@ -121,6 +123,40 @@ export async function composeTaskBlock(
     ...(task.home === null ? [] : [`home="${task.home.target}"`]),
   ];
   return { text: `<pier-task ${attributes.join(" ")}>\n${lines.join("\n")}\n</pier-task>`, seen };
+}
+
+/**
+ * A line for whoever has the Task, when what it is given now holds a message the person its question waits on
+ * wrote after asking (T-397): a plain message does not end the wait, and while it waits the pull request's
+ * results do not wake the agent, so it is the one to say whether the message lets it go on. With every
+ * delivery, not only a Run's first: the person often answers while the Run that asked is still going. "After"
+ * is by the workroom's own order (`conv_seq`) from the event that began the wait, not by the clock, so a
+ * message to an earlier question does not count. Approvals are not taken from a message: they have their buttons.
+ */
+export async function answeredInPassing(
+  db: DbPool,
+  workroomConversationId: string,
+  given: readonly { readonly convSeq: number; readonly kind: string; readonly senderHandle: string }[],
+): Promise<string> {
+  const chats = given.filter((row) => row.kind === "chat");
+  if (chats.length === 0) return "";
+  const asked = alias(messages, "asked");
+  const waitingFor = alias(actors, "waiting_for");
+  const [task] = await db
+    .select({ number: tasks.taskNumber, waitingFor: waitingFor.handle, askedSeq: asked.convSeq })
+    .from(tasks)
+    .innerJoin(asked, eq(asked.id, tasks.waitingEventId))
+    .innerJoin(waitingFor, eq(waitingFor.id, tasks.waitingForId))
+    .where(and(eq(tasks.workroomConversationId, workroomConversationId), eq(tasks.status, "waiting"), eq(tasks.waitingOn, "answer"), eq(waitingFor.kind, "human")));
+  if (task === undefined) return "";
+  const said = chats.filter((row) => row.senderHandle === task.waitingFor && row.convSeq > task.askedSeq).at(-1);
+  if (said === undefined) return "";
+  const ref = taskRef(task.number);
+  return (
+    `@${task.waitingFor} wrote [${said.convSeq}] after ${ref} asked them. A message is not an answer: ${ref} still shows as waiting on them, ` +
+    `and its pull request's checks and reviews are recorded but wake you only once it is back in progress. ` +
+    `If what they wrote lets you go on, run pier task update ${ref} --status in_progress before you go on; if it asks you something, reply and leave it waiting.`
+  );
 }
 
 async function handleOfAgent(db: DbPool, agentId: string): Promise<string | undefined> {

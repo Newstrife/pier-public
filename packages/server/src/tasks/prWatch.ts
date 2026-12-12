@@ -47,6 +47,51 @@ export interface PrResultMark {
 /** What is watched: Tasks still being worked on, by an agent. */
 const WATCHED_STATUSES = ["todo", "in_progress", "waiting"] as const;
 
+/**
+ * Only watch and end events change the list. Late check results cannot revive a closed pull request; a reading
+ * that sees it open again after the close says it is watched again (`watching:<asked_at>`).
+ */
+export function prTransition(mark: unknown) {
+  if (typeof mark !== "object" || mark === null) return undefined;
+  const { pr, key } = mark as { pr?: unknown; key?: unknown };
+  if (typeof pr !== "string" || typeof key !== "string") return undefined;
+  const seen =
+    key === "watching" || key.startsWith("watching:") ? "watching" : key.startsWith("merged:") ? "merged" : key.startsWith("closed:") ? "closed" : undefined;
+  return seen === undefined ? undefined : { pr, seen } as const;
+}
+
+/** Read the same events as the Task flow, in one batch restricted to visible workrooms still being watched. */
+export async function watchedPrsByRoom(db: DbPool, roomIds: readonly string[]): Promise<Map<string, Map<string, string>>> {
+  const open = new Map<string, Map<string, string>>();
+  if (roomIds.length === 0) return open;
+  const events = await db
+    .select({ room: messages.conversationId, at: messages.createdAt, mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}` })
+    .from(messages)
+    .innerJoin(tasks, eq(tasks.workroomConversationId, messages.conversationId))
+    .innerJoin(actors, eq(actors.id, tasks.assigneeId))
+    .where(and(
+      inArray(messages.conversationId, [...roomIds]),
+      inArray(tasks.status, [...WATCHED_STATUSES]),
+      eq(actors.kind, "agent"),
+      inArray(tasks.id, db.select({ id: taskWorkspaces.taskId }).from(taskWorkspaces).where(isNull(taskWorkspaces.keptAt))),
+      eq(messages.kind, "event"),
+      sql`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb AND ${messages.metadata} -> ${PR_RESULT_KEY} IS NOT NULL`,
+    ))
+    .orderBy(messages.convSeq);
+  for (const { room, at, mark } of events) {
+    const transition = prTransition(mark);
+    const prs = open.get(room) ?? new Map<string, string>();
+    // Checks and reviews update the time of an open PR. They cannot reopen it after a terminal event.
+    if (transition?.seen === "watching" || (!transition && prs.has(mark?.pr))) {
+      prs.set(mark.pr, at.toISOString());
+      open.set(room, prs);
+    } else if (transition) {
+      prs.delete(transition.pr);
+    }
+  }
+  return open;
+}
+
 interface PrResult {
   readonly key: string;
   readonly content: string;
@@ -57,16 +102,33 @@ interface PrResult {
 const short = (sha: string): string => sha.slice(0, 7);
 export const prId = (pr: Pick<PrStatusDto, "repo" | "number">): string => `${pr.repo.toLowerCase()}#${pr.number}`;
 
-/** What can be said of a pull request now, in the order it is said. `first` when nothing has been said of it yet. */
-export function resultsOf(pr: PrStatusDto, ref: string, first: boolean): PrResult[] {
+/** What was said of a pull request before a reading asked for at `asked_at`: the marks of it, oldest first. */
+export interface PrBefore {
+  readonly asked_at: string;
+  readonly marks: readonly PrResultMark[];
+}
+
+/**
+ * What can be said of a pull request now, in the order it is said. Whether it is watched or ended is said when
+ * it changes, from what was last said of that by a reading asked for before this one: a reading older than that
+ * one says nothing of it. A pull request closed and opened again is watched again, and a second close is said
+ * too; each such line after the first of its kind has the reading's time in its key.
+ */
+export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrResult[] {
   const name = `${pr.repo}#${pr.number}`;
   const results: PrResult[] = [];
-  if (first && pr.state === "open") {
+  const transitions = before.marks.filter((mark) => prTransition(mark) !== undefined);
+  const last = transitions.at(-1);
+  const lastSeen = last === undefined ? undefined : prTransition(last)?.seen;
+  const newer = last === undefined || last.asked_at < before.asked_at;
+  const again = (seen: "watching" | "closed") => transitions.some((mark) => prTransition(mark)?.seen === seen);
+  if (pr.state === "open" && (before.marks.length === 0 || (lastSeen === "closed" && newer))) {
+    const reopened = before.marks.length > 0;
     results.push({
-      key: "watching",
+      key: reopened ? `watching:${before.asked_at}` : "watching",
       kind: "said",
       content:
-        `watches ${name} (${pr.url}) for ${ref}: when its checks finish, Codex reviews it, or it is merged or closed, ` +
+        `${reopened ? `sees ${name} open again and watches it` : `watches ${name}`} (${pr.url}) for ${ref}: when its checks finish, Codex reviews it, or it is merged or closed, ` +
         "it is said here and whoever has the Task is woken. No pier wake is needed for these.",
     });
   }
@@ -80,7 +142,13 @@ export function resultsOf(pr: PrStatusDto, ref: string, first: boolean): PrResul
     return results;
   }
   if (pr.state === "closed") {
-    results.push({ key: `closed:${pr.head}`, kind: "ended", content: `sees ${name} closed without being merged, at ${short(pr.head)}.` });
+    if (lastSeen !== "closed" && lastSeen !== "merged" && newer) {
+      results.push({
+        key: again("closed") ? `closed:${pr.head}:${before.asked_at}` : `closed:${pr.head}`,
+        kind: "ended",
+        content: `sees ${name} closed without being merged, at ${short(pr.head)}.`,
+      });
+    }
     return results;
   }
   if (pr.checks !== undefined) {
@@ -151,6 +219,7 @@ export async function recordPrResults(
         .select({ mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}` })
         .from(messages)
         .where(and(eq(messages.conversationId, task.workroomId), sql`(${messages.metadata} -> ${PR_RESULT_KEY}) IS NOT NULL`))
+        .orderBy(messages.convSeq)
     ).map((row) => row.mark);
 
     // One hop further than the Task's last Run, which pushed what this is about.
@@ -173,12 +242,13 @@ export async function recordPrResults(
       const ofThis = said.filter((mark) => mark.pr === id);
       // A reading that started before one that saw another head is late: what it says of its head is old news.
       const late = input.late?.has(id) === true || ofThis.some((mark) => mark.asked_at > askedAt && mark.head !== pr.head);
-      for (const result of resultsOf(pr, ref, ofThis.length === 0)) {
+      for (const result of resultsOf(pr, ref, { asked_at: askedAt, marks: ofThis })) {
         if (ofThis.some((mark) => mark.key === result.key)) continue;
         if (late && result.kind === "result") continue;
-        // Whoever has the Task hears of it once the Task is theirs to work on; an end, or anything while the
-        // Task waits for something outside Pier, at once, without answering what the Task waits for.
-        const now = mayWake && waits && (result.kind === "ended" || task.waitingOn === "external");
+        // Whoever has the Task hears of it once the Task is theirs to work on; an end, or any result while the
+        // Task waits for something outside Pier, at once, without answering what the Task waits for. That it is
+        // watched wakes nobody.
+        const now = mayWake && waits && result.kind !== "said" && (result.kind === "ended" || task.waitingOn === "external");
         const mark: PrResultMark = { pr: id, key: result.key, head: pr.head, asked_at: askedAt };
         await appendMessage(tx, {
           conversationId: task.workroomId,

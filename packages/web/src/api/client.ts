@@ -38,6 +38,10 @@ import {
   type LimitResetBody,
   type LimitResetResponse,
   type RuntimeUsageResponse,
+  type SavedIdsResponse,
+  type SavedListResponse,
+  type SavedRef,
+  type UnsaveResponse,
   type UpdateAgentBody,
   type UpdateRunnerBody,
   type BackgroundProcessesResponse,
@@ -80,6 +84,8 @@ import {
   type MessageTraceResponse,
   type PinChannelBody,
   type PinChannelResponse,
+  type SidebarOrderBody,
+  type SidebarOrderResponse,
   type ReadMessagesResponse,
   type ReceiptsResponse,
   type RunLogsResponse,
@@ -88,6 +94,7 @@ import {
   type SendMessageResponse,
   type TaskFlowResponse,
   type CollabResponse,
+  type TaskDayResponse,
   type CollabItemsResponse,
   type TaskResponse,
   type TasksResponse,
@@ -220,6 +227,8 @@ export interface Api {
   setConversationWatching(target: string, body: WatchBody): Promise<WatchResponse>;
   /** Pins or unpins a visible channel in the caller's own sidebar (`target` may be immutable `conversation.id` or `#name`). */
   setChannelPinned(target: string, body: PinChannelBody): Promise<PinChannelResponse>;
+  /** Puts one of the caller's sidebar sections in this order (`PUT /api/sidebar/order`). */
+  setSidebarOrder(body: SidebarOrderBody): Promise<SidebarOrderResponse>;
   inbox(): Promise<InboxResponse>;
   /** All visible unread Docs for the caller (`GET /api/inbox?kind=doc`), independent of non-Doc inbox volume. */
   inboxDocs(): Promise<InboxResponse>;
@@ -258,6 +267,13 @@ export interface Api {
   refs(ref: string, offset: number, limit: number, view?: RefsView): Promise<RefsResponse>;
   /** Messages and Docs that hold every word of `q`, the best match first or (`newest`) the newest first. Marks nothing read. */
   search(q: string, sort?: "relevance" | "newest"): Promise<SearchResponse>;
+  /** The caller's saved messages, the newest first, a page at a time (T-410). Marks nothing read. */
+  saved(before?: string): Promise<SavedListResponse>;
+  /** Every message the caller saved and can still see, with each save's id. */
+  savedIds(): Promise<SavedIdsResponse>;
+  saveMessage(messageId: string): Promise<SavedRef>;
+  /** Removes a save by its own id, even once its message is gone or out of sight. */
+  unsaveMessage(savedId: string): Promise<UnsaveResponse>;
   /** The receipts of the conversation's messages from `fromSeq` to `toSeq`. */
   receipts(target: string, fromSeq: number, toSeq: number): Promise<ReceiptsResponse>;
   /** Tasks the caller may see, newest first: those not closed, or those done and canceled. */
@@ -274,6 +290,8 @@ export interface Api {
   /** How the Task went: who had its next move, from when to when (T-250). */
   taskFlow(ref: string): Promise<TaskFlowResponse>;
   /** Who reached whom from `since` up to now (T-251). */
+  /** What the day from `since` to `until` did to the Tasks the caller sees (T-422). */
+  taskDay(span: { readonly since: string; readonly until: string }): Promise<TaskDayResponse>;
   collab(since: string): Promise<CollabResponse>;
   /** Each time `from` reached `to`, over the span `collab` answered for. */
   collabItems(span: { readonly since: string; readonly until: string; readonly from: string; readonly to: string }): Promise<CollabItemsResponse>;
@@ -397,6 +415,20 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     return (await response.json()) as T;
   };
 
+  // A page of recent Tasks (including backlog) must not displace older work still in flight.
+  const taskPages = async (query: URLSearchParams): Promise<TasksResponse> => {
+    const tasks: TasksResponse["tasks"][number][] = [];
+    for (let i = 0; i < 25; i++) {
+      const page = await call<TasksResponse>("GET", `/api/tasks?${query.toString()}`);
+      const last = page.tasks.at(-1);
+      if (last !== undefined && last.ref === query.get("before")) break;
+      tasks.push(...page.tasks);
+      if (!page.truncated || last === undefined) return { ...page, tasks };
+      query.set("before", last.ref);
+    }
+    return { tasks, truncated: true };
+  };
+
   return {
     version: () => call("GET", "/api/version"),
     changelog(filter = {}) {
@@ -474,6 +506,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     setChannelGuide: (name, doc) => call("POST", `/api/channels/${encodeURIComponent(name)}/guide`, { doc }),
     setConversationWatching: (target, body) => call("POST", conversationPath(target, "watch"), body),
     setChannelPinned: (target, body) => call("POST", conversationPath(target, "pin"), body),
+    setSidebarOrder: (body) => call("PUT", "/api/sidebar/order", body),
     inbox: () => call("GET", "/api/inbox"),
     inboxDocs: () => call("GET", "/api/inbox?kind=doc"),
     activity(query = {}) {
@@ -524,33 +557,29 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       ),
     search: (q, sort = "relevance") =>
       call("GET", `/api/search?${new URLSearchParams({ q, ...(sort === "relevance" ? {} : { sort }) }).toString()}`),
+    saved: (before) => call("GET", before === undefined ? "/api/saved" : `/api/saved?${new URLSearchParams({ before }).toString()}`),
+    savedIds: () => call("GET", "/api/saved/ids"),
+    saveMessage: (messageId) => call("POST", "/api/saved", { message_id: messageId }),
+    unsaveMessage: (savedId) => call("DELETE", `/api/saved/${encodeURIComponent(savedId)}`),
     receipts: (target, fromSeq, toSeq) =>
       call("GET", `${conversationPath(target, "receipts")}?${new URLSearchParams({ from_seq: String(fromSeq), to_seq: String(toSeq) }).toString()}`),
-    tasks: (which, limit) => call("GET", `/api/tasks?${new URLSearchParams({ status: TASK_STATUS_QUERY[which], limit: String(limit) }).toString()}`),
+    tasks(which, limit) {
+      const query = new URLSearchParams({ status: TASK_STATUS_QUERY[which], limit: String(limit) });
+      return which === "open" ? taskPages(query) : call("GET", `/api/tasks?${query.toString()}`);
+    },
     async tasksByOrigin(messageIds) {
       if (messageIds.length === 0) return { tasks: [], truncated: false };
-      const joined = messageIds.join(",");
-      const all: TasksResponse["tasks"][number][] = [];
-      let before: string | undefined;
-      for (let pageIndex = 0; pageIndex < 25; pageIndex += 1) {
-        const query = new URLSearchParams({ status: "all", origin_message_id: joined, limit: "200" });
-        if (before !== undefined) query.set("before", before);
-        const page = await call<TasksResponse>("GET", `/api/tasks?${query.toString()}`);
-        all.push(...page.tasks);
-        const last = page.tasks.at(-1);
-        if (!page.truncated || last === undefined) return { tasks: all, truncated: false };
-        before = last.ref;
-      }
-      return { tasks: all, truncated: true };
+      return taskPages(new URLSearchParams({ status: "all", origin_message_id: messageIds.join(","), limit: "200" }));
     },
     tasksByRefs: (refs) =>
       refs.length === 0
         ? Promise.resolve({ tasks: [], truncated: false })
         : call("GET", `/api/tasks?${new URLSearchParams({ status: "all", ref: refs.join(","), limit: "200" }).toString()}`),
-    tasksWaitingOnMe: () => call("GET", "/api/tasks?waiting_for=me&limit=200"),
+    tasksWaitingOnMe: () => taskPages(new URLSearchParams({ waiting_for: "me", limit: "200" })),
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
     taskFlow: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/flow`),
+    taskDay: (span) => call("GET", `/api/tasks/day?${new URLSearchParams(span).toString()}`),
     collab: (since) => call("GET", `/api/collab?${new URLSearchParams({ since }).toString()}`),
     collabItems: (span) => call("GET", `/api/collab/items?${new URLSearchParams(span).toString()}`),
     createTask: (body) => call("POST", "/api/tasks", body),

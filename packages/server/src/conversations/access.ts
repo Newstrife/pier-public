@@ -18,6 +18,7 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, docs, messages, runs, tasks } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
+import { mentionAllOf } from "../messages/mentionAll.ts";
 import { follow } from "./readState.ts";
 
 /**
@@ -392,7 +393,7 @@ export async function ensureThreadForMessage(
 }
 
 /**
- * Subscribes the root message's author and anyone it named to a newly created thread, and under a direct message
+ * Subscribes the root message's author and anyone it named, not those its `@all` alone reached, to a newly created thread, and under a direct message
  * both of its two: what either says there reaches the other, as it does in the direct conversation itself.
  */
 export async function followNewThread(
@@ -400,14 +401,16 @@ export async function followNewThread(
   threadId: string,
   message: { readonly id: string; readonly senderId: string },
 ): Promise<void> {
-  const [named] = await tx.select({ mentions: messages.mentions }).from(messages).where(eq(messages.id, message.id));
+  const [parent] = await tx.select({ mentions: messages.mentions, metadata: messages.metadata }).from(messages).where(eq(messages.id, message.id));
+  // Those the message's `@all` reached follow it only if it names them too (messages/mentionAll.ts).
+  const named = parent === undefined ? [] : (mentionAllOf(parent.metadata)?.named ?? parent.mentions);
   const inDirect = await tx
     .select({ actorId: conversationMembers.actorId })
     .from(conversations)
     .innerJoin(threadParent, and(eq(threadParent.id, conversations.parentConversationId), eq(threadParent.kind, "dm")))
     .innerJoin(conversationMembers, eq(conversationMembers.conversationId, threadParent.id))
     .where(eq(conversations.id, threadId));
-  await follow(tx, [...new Set([message.senderId, ...(named?.mentions ?? []), ...inDirect.map((row) => row.actorId)])], threadId);
+  await follow(tx, [...new Set([message.senderId, ...named, ...inDirect.map((row) => row.actorId)])], threadId);
 }
 
 /**
@@ -537,7 +540,7 @@ export async function ensureDirectConversation(tx: DbTx, actorId: string, handle
 }
 
 /** `conversations.dm_key` of the DM between two actors: their ids, sorted, joined with ':'. */
-function dmKey(actorId: string, otherId: string): string {
+export function dmKey(actorId: string, otherId: string): string {
   return [actorId, otherId].toSorted().join(":");
 }
 

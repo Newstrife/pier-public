@@ -84,20 +84,45 @@ export function reportRuntimeModels(options: {
   };
 }
 
-export async function listRuntimeModels(loadDriver: (kind: RuntimeKind) => Promise<RuntimeDriver>, cwd: string): Promise<RunnerModelsFrame> {
-  const listed = await Promise.all(
-    RUNTIME_KINDS.map(async (kind): Promise<[RuntimeKind, RuntimeCatalogDto]> => {
-      try {
-        const driver = await loadDriver(kind);
-        if (driver.listModels === undefined) return [kind, { status: "unavailable", reason: "It cannot list its models." }];
-        const timeout = sleep(LIST_MODELS_TIMEOUT_MS, { status: "unavailable", reason: "It took too long to list its models." } as const, { ref: false });
-        return [kind, fitted(await Promise.race([driver.listModels(cwd), timeout]))];
-      } catch (error) {
-        return [kind, fitted({ status: "unavailable", reason: error instanceof Error ? error.message : String(error) })];
-      }
-    }),
-  );
-  return { type: "runner:models", runtimes: Object.fromEntries(listed) };
+/**
+ * Lists what each runtime offers, the next time as well: when asking a runtime fails in a way that may pass (it
+ * threw, or took longer than `timeoutMs`), the frame keeps that runtime's last `ok` list, so that one slow listing
+ * on a busy machine does not take its models and side questions away until the next one. A runtime that says it is
+ * not installed, not logged in or cannot list replaces its list; one that has never listed is `unavailable`.
+ */
+export function runtimeModelsLister(
+  loadDriver: (kind: RuntimeKind) => Promise<RuntimeDriver>,
+  cwd: string,
+  timeoutMs = LIST_MODELS_TIMEOUT_MS,
+): () => Promise<RunnerModelsFrame> {
+  const lastOk = new Map<RuntimeKind, RuntimeCatalogDto>();
+
+  async function listOne(kind: RuntimeKind): Promise<RuntimeCatalogDto> {
+    let catalog: RuntimeCatalogDto | undefined;
+    let failure: string;
+    try {
+      const driver = await loadDriver(kind);
+      if (driver.listModels === undefined) return { status: "unavailable", reason: "It cannot list its models." };
+      catalog = await Promise.race([driver.listModels(cwd), sleep(timeoutMs, undefined, { ref: false })]);
+      failure = "It took too long to list its models.";
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    if (catalog !== undefined) {
+      const listed = fitted(catalog);
+      if (listed.status === "ok") lastOk.set(kind, listed);
+      else lastOk.delete(kind);
+      return listed;
+    }
+    const kept = lastOk.get(kind);
+    if (kept !== undefined) console.error(`Listing ${kind}'s models failed, so its last list is kept: ${failure}`);
+    return kept ?? fitted({ status: "unavailable", reason: failure });
+  }
+
+  return async () => {
+    const listed = await Promise.all(RUNTIME_KINDS.map(async (kind) => [kind, await listOne(kind)] as const));
+    return { type: "runner:models", runtimes: Object.fromEntries(listed) };
+  };
 }
 
 /**

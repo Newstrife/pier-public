@@ -20,6 +20,7 @@ import { isNotArchived, isRootOfConversation, root, visibleTo } from "../convers
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, messages, readStates } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
+import { channelJoinedByMention } from "../messages/mentionJoins.ts";
 import { mentionedHandles } from "../messages/mentions.ts";
 import { isTaskChangeFor, readStateOf, taskWakeDepthLimit, wouldWake } from "./wake.ts";
 import { writeTraces } from "./wakeTraces.ts";
@@ -109,15 +110,28 @@ export async function sayWhoWasNotWoken(
  * For the messages just stored in this transaction: the archived agents they would have woken (actors/agentArchive.ts),
  * by handle. That is an agent the message mentions, or the other member of a direct conversation it is in, or in a
  * thread under one. A mention is read from the text as well: an archived agent outside a private channel is not
- * among the message's mentions, since an owner's mention no longer puts it there (mentionJoins.ts). Each such message gets a line after it, as for the limit above, so the people there see it too.
+ * among the message's mentions, since an owner's mention no longer puts it there (mentionJoins.ts). Such a name
+ * counts only where the mention would have reached the agent: where it sees the conversation, or where the sender's
+ * mention puts those it names in the channel. A name in a direct conversation of two others, or an agent's mention in
+ * a private channel the archived one is not in, would not have woken it, so nothing is said of it (T-415).
+ * Each such message gets a line after it, as for the limit above, so the people there see it too.
  * Undefined when there are none.
  */
 export async function sayWhoIsArchived(tx: DbTx, messageIds: readonly string[]): Promise<string[] | undefined> {
   const handles = new Set<string>();
   for (const id of messageIds) {
-    const [stored] = await tx.select({ content: messages.content }).from(messages).where(and(eq(messages.id, id), eq(messages.kind, "chat")));
+    const [stored] = await tx
+      .select({ content: messages.content, kind: conversations.kind, rootId: root.id, senderKind: actors.kind, senderRole: actors.role })
+      .from(messages)
+      .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+      .innerJoin(root, isRootOfConversation)
+      .innerJoin(actors, eq(actors.id, messages.senderId))
+      .where(and(eq(messages.id, id), eq(messages.kind, "chat")));
     if (stored === undefined) continue;
     const named = mentionedHandles(stored.content);
+    // The sender's mention would have put a named agent in the channel, had it not been archived (mentionJoins.ts).
+    const namedJoin =
+      named.length > 0 && (await channelJoinedByMention(tx, { kind: stored.senderKind, role: stored.senderRole }, { kind: stored.kind, rootId: stored.rootId })) !== undefined;
     const archived = await tx
       .select({ handle: actors.handle, conversationId: messages.conversationId, convSeq: messages.convSeq, senderId: messages.senderId, wakeDepth: messages.wakeDepth })
       .from(messages)
@@ -130,7 +144,7 @@ export async function sayWhoIsArchived(tx: DbTx, messageIds: readonly string[]):
           eq(messages.kind, "chat"),
           or(
             sql`${actors.id} = ANY(${messages.mentions})`,
-            named.length === 0 ? undefined : inArray(actors.handle, named),
+            named.length === 0 ? undefined : and(inArray(actors.handle, named), namedJoin ? undefined : visibleTo(actors.id)),
             and(
               inArray(conversations.kind, ["dm", "thread"]),
               eq(root.kind, "dm"),

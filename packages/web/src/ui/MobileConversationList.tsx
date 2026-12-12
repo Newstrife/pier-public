@@ -29,7 +29,9 @@ import {
   UnreadBadge,
   Working,
 } from "./bits.tsx";
+import { MobileSidebarReorder } from "./MobileSidebarReorder.tsx";
 import { useDisplayTimeZone } from "./session.ts";
+import type { SidebarSections } from "./SidebarOrder.tsx";
 import { LIVENESS } from "./Sidebar.tsx";
 
 type ListedChannel = ChannelsResponse["channels"][number];
@@ -146,7 +148,7 @@ function MobileDmRailTile({ item }: { readonly item: MobileDmRailItem<ActorDto> 
           {isWorking && (
             <span
               aria-hidden="true"
-              className="absolute -right-0.5 -bottom-0.5 size-2.5 animate-pulse rounded-full bg-signal-500 ring-2 ring-ink-100 dark:ring-ink-950"
+              className="absolute -right-0.5 -bottom-0.5 size-2.5 animate-pulse rounded-full bg-working ring-2 ring-ink-100 dark:ring-ink-950"
             />
           )}
           {hasUnread && unread !== undefined && (
@@ -384,6 +386,8 @@ export interface MobileConversationListProps {
   readonly dmWorking: ReadonlyMap<string, string>;
   readonly workingHandles: ReadonlySet<string>;
   readonly dmsSummary: CollapsedSectionSummary;
+  /** The three sections in the owner's order, and how to change it (Reorder). */
+  readonly sections: SidebarSections;
   onToggleSection(section: SidebarSectionId): void;
 }
 
@@ -423,14 +427,17 @@ export function MobileConversationList({
   dmWorking,
   workingHandles,
   dmsSummary,
+  sections,
   onToggleSection,
 }: MobileConversationListProps) {
   const [filterQuery, setFilterQuery] = useState("");
+  const [reordering, setReordering] = useState(false);
 
   useEffect(() => {
     if (hiddenBehindPlace && filterQuery !== "") {
       setFilterQuery("");
     }
+    if (hiddenBehindPlace) setReordering(false);
   }, [hiddenBehindPlace, filterQuery]);
 
   const { effective: displayTimeZone } = useDisplayTimeZone();
@@ -507,7 +514,7 @@ export function MobileConversationList({
           title={`Pier — ${LIVENESS[liveness].label}`}
           className="inline-flex shrink-0 items-center gap-1.5"
         >
-          <PierMark className="size-4.5 text-ink-900 dark:text-ink-100" />
+          <PierMark className="size-4.5 text-petal" />
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
           <span
             className={
@@ -523,51 +530,74 @@ export function MobileConversationList({
             {liveness === "offline" ? "Offline" : LIVENESS[liveness].label}
           </span>
         </span>
-        <div className="relative flex min-w-0 flex-1 items-center">
-          <Icon
-            name="search"
-            className="pointer-events-none absolute left-2 size-3.5 text-ink-400 dark:text-ink-500"
-          />
-          <input
-            type="search"
-            aria-label="Filter conversations"
-            placeholder="Filter…"
-            value={filterQuery}
-            onChange={(event) => setFilterQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && filterQuery !== "") {
-                event.preventDefault();
-                setFilterQuery("");
-              }
-            }}
-            className="h-7.5 w-full min-w-0 rounded-md border border-ink-200/90 bg-white/90 py-0.5 pr-6 pl-7 text-base leading-5 text-ink-900 shadow-xs outline-none placeholder:text-ink-400 focus:border-ink-400 focus:ring-2 focus:ring-signal-500/20 dark:border-ink-700/80 dark:bg-ink-900/80 dark:text-ink-100 dark:placeholder:text-ink-500 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {filterQuery !== "" && (
-            <button
-              type="button"
-              aria-label="Clear filter"
-              onClick={() => setFilterQuery("")}
-              className="absolute right-1 inline-flex size-5 items-center justify-center rounded text-ink-400 hover:bg-ink-100 hover:text-ink-700 dark:text-ink-500 dark:hover:bg-ink-800 dark:hover:text-ink-200"
-            >
-              <Icon name="close" className="size-3" />
-            </button>
-          )}
-        </div>
-        {atWorkCount > 0 && (
+        {reordering ? (
+          <p className="min-w-0 flex-1 truncate text-sm font-medium text-ink-900 dark:text-ink-100">Reorder</p>
+        ) : (
+          <div className="relative flex min-w-0 flex-1 items-center">
+            <Icon
+              name="search"
+              className="pointer-events-none absolute left-2 size-3.5 text-ink-400 dark:text-ink-500"
+            />
+            <input
+              type="search"
+              aria-label="Filter conversations"
+              placeholder="Filter…"
+              value={filterQuery}
+              onChange={(event) => setFilterQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && filterQuery !== "") {
+                  event.preventDefault();
+                  setFilterQuery("");
+                }
+              }}
+              className="h-7.5 w-full min-w-0 rounded-md border border-ink-200/90 bg-white/90 py-0.5 pr-6 pl-7 text-base leading-5 text-ink-900 shadow-xs outline-none placeholder:text-ink-400 focus:border-ink-400 focus:ring-2 focus:ring-signal-500/20 dark:border-ink-700/80 dark:bg-ink-900/80 dark:text-ink-100 dark:placeholder:text-ink-500 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {filterQuery !== "" && (
+              <button
+                type="button"
+                aria-label="Clear filter"
+                onClick={() => setFilterQuery("")}
+                className="absolute right-1 inline-flex size-5 items-center justify-center rounded text-ink-400 hover:bg-ink-100 hover:text-ink-700 dark:text-ink-500 dark:hover:bg-ink-800 dark:hover:text-ink-200"
+              >
+                <Icon name="close" className="size-3" />
+              </button>
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          data-mobile-reorder-toggle=""
+          aria-label={reordering ? undefined : "Reorder sidebar"}
+          aria-pressed={reordering}
+          onClick={() => {
+            setFilterQuery("");
+            setReordering((on) => !on);
+          }}
+          className={
+            reordering
+              ? "inline-flex h-7 shrink-0 items-center rounded-md bg-ink-900 px-2.5 text-xs font-medium text-white dark:bg-ink-100 dark:text-ink-900"
+              : "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-200/70 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100"
+          }
+        >
+          {reordering ? "Done" : <Icon name="updown" className="size-4" />}
+        </button>
+        {atWorkCount > 0 && !reordering && (
           <a
             href={RUNS_HASH}
             data-mobile-working-pill=""
             aria-label={`${atWorkCount} ${atWorkCount === 1 ? "agent" : "agents"} working`}
             className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-ink-200/75 px-2 font-mono text-[11px] font-medium text-ink-700 tabular-nums transition-colors hover:bg-ink-200 dark:bg-ink-800 dark:text-ink-200 dark:hover:bg-ink-700"
           >
-            <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-signal-500" />
+            <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-working" />
             <span>{atWorkCount} working</span>
           </a>
         )}
       </div>
 
       <div className="flex-1 space-y-2.5 overflow-y-auto px-2 py-2">
-        {model.filtering ? (
+        {reordering ? (
+          <MobileSidebarReorder sections={sections} />
+        ) : model.filtering ? (
           filteredTotal === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
               <p className="text-sm text-ink-500 dark:text-ink-400">

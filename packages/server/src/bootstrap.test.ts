@@ -24,6 +24,8 @@ describe("bootstrapWorkspace", () => {
   it("refuses handles nobody could mention, and leaves the database empty", async () => {
     await expect(bootstrap({ ownerHandle: "Ann Tam" })).rejects.toBeInstanceOf(InvalidRequestError);
     await expect(bootstrap({ agentHandle: options.ownerHandle })).rejects.toBeInstanceOf(InvalidRequestError);
+    // `@all` mentions everyone in a channel (T-402).
+    await expect(bootstrap({ agentHandle: "all" })).rejects.toThrow("@all mentions everyone in a channel");
   });
 
   it("leaves the owner able to talk to the agent in #general with the token it returns", async () => {

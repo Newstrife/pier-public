@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
-import { captureRoute, noteCaller, noteErrorCode, safeFailure, timeRequests, timeTick } from "./slowOperations.ts";
+import { captureRoute, noteCaller, noteErrorCode, safeFailure, startRequestCounts, timeCheckout, timeRequests, timeTick } from "./slowOperations.ts";
 
 vi.hoisted(() => vi.stubEnv("PIER_SLOW_OPERATION_MS", "20"));
 afterEach(() => vi.restoreAllMocks());
@@ -29,7 +29,7 @@ it("times the streamed response through finish, keeping only the method, templat
     await writer.close();
     expect(await read).toBe("A");
     expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-      { event: "slow_request", commit: null, method: "GET", route: "/files/:id", status: 206, code: null, caller: "token", duration_ms: 21, query_count: 0, query_ms: 0 },
+      { event: "slow_request", commit: null, method: "GET", route: "/files/:id", status: 206, code: null, caller: "token", duration_ms: 21, query_count: 0, query_ms: 0, checkout_ms: 0 },
     ]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -55,7 +55,7 @@ it("logs an early disconnect once with no status and suppresses ticks at or belo
     });
     await closed.promise;
     expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-      { event: "slow_request", commit: null, method: "GET", route: "unmatched", status: null, code: null, caller: "none", duration_ms: 21, query_count: 0, query_ms: 0 },
+      { event: "slow_request", commit: null, method: "GET", route: "unmatched", status: null, code: null, caller: "none", duration_ms: 21, query_count: 0, query_ms: 0, checkout_ms: 0 },
     ]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -86,7 +86,7 @@ it("writes a slow refusal once, as a refusal with its duration, and a passer-by'
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-  const line = { event: "rejected", commit: null, method: "POST", route: "/things/:id", status: 409, code: "UNSEEN_MESSAGES", duration_ms: 25, query_count: 0, query_ms: 0 };
+  const line = { event: "rejected", commit: null, method: "POST", route: "/things/:id", status: 409, code: "UNSEEN_MESSAGES", duration_ms: 25, query_count: 0, query_ms: 0, checkout_ms: 0 };
   expect(log.mock.calls.map(([text]) => JSON.parse(text))).toEqual([{ ...line, caller: "agent" }, { ...line, caller: "none" }]);
 });
 
@@ -96,4 +96,73 @@ it("keeps only allowlisted fields of a failure, and a SQLSTATE only from a datab
   const odd = Object.assign(new Error("secret"), { name: "Not safe: secret", severity: "ERROR", code: "23505", constraint: "Secret Name" });
   expect(safeFailure(odd)).toEqual({ error: "Error", sqlstate: "23505", at: expect.any(Array) });
   expect(safeFailure("secret")).toEqual({ error: "Error" });
+});
+
+it("counts each minute's requests and ticks by template, slow ones apart, with how late the event loop ran", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const stop = startRequestCounts(1_000);
+  try {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const app = new Hono();
+    app.use(captureRoute);
+    app.get("/things/:id", (c) => {
+      now += Number(c.req.query("ms"));
+      return c.text("ok");
+    });
+    const server = createServer(timeRequests(getRequestListener(app.fetch)));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      for (const ms of [1, 25, 2]) await (await fetch(`${base}/things/secret?ms=${ms}`)).text();
+      await (await fetch(`${base}/secret`)).text();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    timeTick("reconcile", () => { now += 1; });
+    log.mockClear();
+    now += 1_000;
+    vi.advanceTimersByTime(1_000);
+    const [line, ...rest] = log.mock.calls.map(([text]) => JSON.parse(text));
+    expect(rest).toEqual([]);
+    expect(line).toEqual({
+      event: "request_counts",
+      commit: null,
+      window_ms: expect.any(Number),
+      routes: {
+        "GET /things/:id": { requests: 3, slow: 1 },
+        "GET /*": { requests: 1, slow: 0 },
+        "tick reconcile": { requests: 1, slow: 0 },
+      },
+      loop_delay_ms: { p50: expect.any(Number), p99: expect.any(Number), max: expect.any(Number) },
+      loop_utilization: expect.any(Number),
+    });
+    expect(JSON.stringify(line)).not.toContain("secret");
+    // A minute with nothing in it writes no line.
+    log.mockClear();
+    vi.advanceTimersByTime(1_000);
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it("counts a checkout still waiting when the operation ends, up to that moment", () => {
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let checkedOut: (() => void) | undefined;
+  timeTick("push_delivery", () => {
+    const first = timeCheckout();
+    now += 5;
+    first();
+    checkedOut = timeCheckout();
+    now += 30;
+  });
+  checkedOut?.();
+  expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+    { event: "slow_tick", commit: null, tick: "push_delivery", duration_ms: 35, query_count: 0, query_ms: 0, checkout_ms: 35 },
+  ]);
 });

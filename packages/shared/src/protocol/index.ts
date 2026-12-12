@@ -175,8 +175,10 @@ export interface MessageDto {
   readonly sender_handle: string;
   readonly kind: MessageKind;
   readonly content: string;
-  /** Actor ids of the handles mentioned in `content`. */
+  /** Actor ids of the handles mentioned in `content`, with everyone an `@all` in it reached. */
   readonly mentions: readonly string[];
+  /** How many a person's `@all` reached (protocol/mentions.ts); absent on any other message. */
+  readonly mentions_all?: number | undefined;
   /** On a `projection`: the Task it reports on, such as `T-42`, which is also the target of the Task's conversation. */
   readonly task_ref?: string | undefined;
   /**
@@ -463,6 +465,8 @@ export interface ChannelsResponse {
      * order they were added across devices; null when not pinned. Absent from an older server.
      */
     readonly pinned_at?: string | null | undefined;
+    /** Where the caller put it in its sidebar section, from 0; null until placed (protocol/sidebar.ts). */
+    readonly sidebar_position?: number | null | undefined;
     /** The names it had before it was renamed, which still name it (`#old`, `#old:12`). Absent from an older server. */
     readonly former_names?: readonly string[];
   })[];
@@ -692,6 +696,8 @@ export interface ActorDto {
    * itself). Populated on workspace-wide `GET /api/actors`; absent on other endpoints or older servers.
    */
   readonly pinned_at?: string | null | undefined;
+  /** Where the caller put their direct message with it in its sidebar section, as `pinned_at` (protocol/sidebar.ts). */
+  readonly sidebar_position?: number | null | undefined;
   /**
    * When an owner archived the agent: nothing wakes it and nobody can give it a Task. Listed only on
    * `GET /api/actors?archived=include`; null otherwise, and absent from older servers.
@@ -795,9 +801,12 @@ export * from "./debugReport.ts";
 export * from "./docOutline.ts";
 export * from "./docs.ts";
 export * from "./manage.ts";
+export * from "./mentions.ts";
+export * from "./sidebar.ts";
 export * from "./refs.ts";
 export * from "./memory.ts";
 export * from "./runtimeUsage.ts";
+export * from "./saved.ts";
 export * from "./tasks.ts";
 export * from "./text.ts";
 export * from "./tldr.ts";

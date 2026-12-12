@@ -66,6 +66,10 @@ describe("adding agents and channels after bootstrap", () => {
   it("refuses an unknown runtime, a taken handle or a missing channel, and adds no one", async () => {
     await expect(inTx((tx) => createAgent(tx, serverCommand, { handle: "flint", runtime: "gemini" }))).rejects.toThrow(/claude, codex, antigravity/);
     await expect(inTx((tx) => createAgent(tx, serverCommand, { handle: "scout", runtime: "claude" }))).rejects.toThrow("@scout already exists.");
+    // `@all` mentions everyone in a channel (T-402), so nobody can be called that.
+    await expect(inTx((tx) => createAgent(tx, serverCommand, { handle: "@all", runtime: "claude" }))).rejects.toThrow(
+      '"all" cannot be a handle: @all mentions everyone in a channel. Choose another.',
+    );
     await expect(inTx((tx) => createAgent(tx, serverCommand, { handle: "flint", runtime: "claude", channels: ["nowhere"] }))).rejects.toThrow(
       "No channel named #nowhere.",
     );

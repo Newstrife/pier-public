@@ -4,6 +4,7 @@ import type { ConversationKind, PinChannelResponse } from "@pier/shared/protocol
 
 import type { Actor } from "../auth/tokens.ts";
 import type { DbTx } from "../db/client.ts";
+import { lockSidebar } from "../db/locks.ts";
 import { conversations, docs, readStates } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
@@ -25,6 +26,10 @@ export interface SetPinnedResult {
  * to `false` when inserting a new Doc row), and leaves any existing `last_read_seq`, `last_delivered_seq`, and
  * `following` settings untouched. Re-pinning an already-pinned target preserves its original `pinned_at`
  * timestamp so pin order does not shift.
+ *
+ * Pinning or unpinning moves the row to another sidebar section, so it clears `sidebar_position` and the row goes to
+ * the end of its new section; pinning what is pinned, or unpinning what is not, keeps it. Takes the caller's sidebar
+ * lock, which ordering a section takes too (sidebarOrder.ts).
  */
 export async function setConversationPinned(
   tx: DbTx,
@@ -33,6 +38,7 @@ export async function setConversationPinned(
   pinned: boolean,
 ): Promise<SetPinnedResult> {
   if (actor.run !== undefined) await holdRunLive(tx, actor.run.id);
+  await lockSidebar(tx, actor.id);
   const parsed = parseTarget(targetText);
   if (pinned && parsed.type === "dm") {
     await ensureDirectConversation(tx, actor.id, parsed.handle);
@@ -82,7 +88,10 @@ export async function setConversationPinned(
   if (!pinned) {
     await tx
       .update(readStates)
-      .set({ pinnedAt: null })
+      .set({
+        pinnedAt: null,
+        sidebarPosition: sql`CASE WHEN ${readStates.pinnedAt} IS NULL THEN ${readStates.sidebarPosition} END`,
+      })
       .where(
         and(
           eq(readStates.actorId, actor.id),
@@ -114,6 +123,7 @@ export async function setConversationPinned(
       target: [readStates.actorId, readStates.targetKind, readStates.targetId],
       set: {
         pinnedAt: sql`coalesce(${readStates.pinnedAt}, now())`,
+        sidebarPosition: sql`CASE WHEN ${readStates.pinnedAt} IS NOT NULL THEN ${readStates.sidebarPosition} END`,
       },
     })
     .returning({ pinnedAt: readStates.pinnedAt });

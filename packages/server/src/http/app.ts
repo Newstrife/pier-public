@@ -165,6 +165,9 @@ import { readChangelog, type RuntimeRelease } from "../release.ts";
 import { apiV1 } from "./apiV1.ts";
 import { serveCollab } from "./collabRoutes.ts";
 import { serveDocs } from "./docsRoutes.ts";
+import { serveSaved } from "./savedRoutes.ts";
+import { serveSidebar } from "./sidebarRoutes.ts";
+import { serveTaskDay } from "./taskDayRoutes.ts";
 import { serveInstallScript } from "../install/installScript.ts";
 import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
 import { pauseAnswer, resumeAnswer, serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
@@ -767,6 +770,7 @@ export function createApp({
     return c.json(response, 201);
   });
 
+  serveTaskDay(app, { db, live: { runActivity, waitingWakes, release } }); // Before `/:ref`, which would take `day`.
   app.get("/api/tasks/:ref", async (c) => {
     const response: TaskResponse = { task: await getTask(db, c.var.actor.id, c.req.param("ref"), { runActivity, waitingWakes, release }) };
     return c.json(response);
@@ -843,6 +847,8 @@ export function createApp({
   });
 
   serveCollab(app, { db, now });
+  serveSaved(app, { db });
+  serveSidebar(app, { db, onChannelsChanged, onActorsChanged, onDocChanged });
   serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, publicPreviewOptions, notWokenBy });
 
   const attachmentFiles = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));

@@ -232,13 +232,29 @@ interface RingLabel {
 }
 
 export const MAP_WIDTH = 648;
+/** The names' size in the SVG's units where the map is drawn at full size or larger. */
+export const LABEL_SIZE = 18;
+/** The smallest the names may look on screen, in CSS pixels: a phone draws the map at about half size (T-405). */
+const LABEL_MIN_PX = 12;
+/** The tallest the drawing is in the SVG's units: the map and the room above and below it (`viewBox` in CollabMap). */
+export const MAP_HEIGHT = MAP_SIZE + 24;
 
 /**
- * Reserve the space for each label in the SVG's coordinate system. Handles use a monospace face.
+ * The names' size in the SVG's units for a map drawn in a box of this many CSS pixels: as the map shrinks to fit, the
+ * names grow in its units so they stay readable, and fewer characters fit before one is cut short.
+ */
+export function labelSize(width: number, height: number): number {
+  const scale = Math.min(width / MAP_WIDTH, height / MAP_HEIGHT);
+  if (!(scale > 0)) return LABEL_SIZE;
+  return Math.min(2 * LABEL_SIZE, Math.max(LABEL_SIZE, LABEL_MIN_PX / scale));
+}
+
+/**
+ * Reserve the space for each label, `size` units tall, in the SVG's coordinate system. Handles use a monospace face.
  * When space runs out, prioritize the focused endpoints, then the busiest recipients. Every name
  * stays available from the picker and the list regardless of which labels fit.
  */
-export function ringLabels(nodes: readonly NodeAt[], priority: readonly string[]): Map<string, RingLabel> {
+export function ringLabels(nodes: readonly NodeAt[], priority: readonly string[], size: number = LABEL_SIZE): Map<string, RingLabel> {
   const labels = new Map<string, RingLabel>();
   const center = MAP_SIZE / 2;
   const half = MAP_WIDTH / 2 - 6;
@@ -248,15 +264,17 @@ export function ringLabels(nodes: readonly NodeAt[], priority: readonly string[]
     const dy = (y - center) / RING;
     const side = Math.abs(dx) < 0.075 ? 0 : Math.sign(dx);
     const edge = x + side * (r + 7 + (Math.abs(dx) < 0.35 ? 28 : 0));
-    const charWidth = 11;
+    const charWidth = size * 0.61;
     const maxChars = Math.floor((half - Math.abs(edge - center)) / charWidth);
     const name = `@${actor.handle}`;
     const text = name.length <= maxChars ? name : `${name.slice(0, maxChars - 1)}…`;
     const width = text.length * charWidth;
     const lx = edge + side * width / 2;
-    const ly = y + dy * (r + (side === 0 ? 30 : 17));
+    // Above or below a node at the top or bottom, its name keeps 21 units clear of the circle, and stays inside the
+    // drawing (-12 to MAP_SIZE + 12, the viewBox) however large it is drawn.
+    const ly = Math.min(MAP_SIZE + 12 - size / 2, Math.max(-12 + size / 2, y + dy * (r + (side === 0 ? 21 + size / 2 : 17))));
     const overlaps = [...labels.values()].some((other) =>
-      Math.abs(ly - other.y) < 22 && Math.abs(lx - other.x) < (width + other.width) / 2 + 4,
+      Math.abs(ly - other.y) < size + 4 && Math.abs(lx - other.x) < (width + other.width) / 2 + 4,
     );
     if (!overlaps) labels.set(actor.handle, { x: lx, y: ly, text, width });
   }

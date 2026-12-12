@@ -14,7 +14,7 @@ import { useCoarsePointer, useKeyboardViewport } from "./session.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 
 const QUESTION_BOX = {
-  person: "bg-amber-50 ring-amber-600/20 dark:bg-amber-950/40 dark:ring-amber-400/20",
+  person: "bg-signal-50 ring-signal-600/20 dark:bg-signal-950/40 dark:ring-signal-400/20",
   agent: "bg-ink-50 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700/60",
 } as const;
 
@@ -179,7 +179,7 @@ export function TaskWaitingBox({
       data-task-waiting={task.ref}
       className={
         isBanner
-          ? "max-h-[calc(var(--app-height,100dvh)*0.46)] shrink-0 overflow-y-auto border-b border-amber-200/80 bg-amber-50/60 px-4 py-3 text-sm text-ink-900 dark:border-amber-900/60 dark:bg-amber-950/25 dark:text-ink-100"
+          ? "max-h-[calc(var(--app-height,100dvh)*0.46)] shrink-0 overflow-y-auto border-b border-signal-200/80 bg-signal-50/60 px-4 py-3 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100"
           : `mt-3 rounded-lg px-3 py-2.5 ring-1 ring-inset ${asking ? QUESTION_BOX.agent : QUESTION_BOX.person}`
       }
     >
@@ -190,7 +190,7 @@ export function TaskWaitingBox({
         </div>
       )}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-        <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-amber-900 dark:text-amber-200"}`}>
+        <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-900 dark:text-signal-200"}`}>
           {heading}
           {task.waiting_since !== null && (
             <span className="font-normal text-ink-500 dark:text-ink-400">
@@ -204,7 +204,7 @@ export function TaskWaitingBox({
             type="button"
             aria-expanded={expanded}
             onClick={() => setToggledFor(toggled ? null : request)}
-            className="cursor-pointer text-xs font-medium text-amber-900 underline decoration-amber-400 underline-offset-2 hover:text-amber-950 dark:text-amber-200 dark:decoration-amber-600 dark:hover:text-white"
+            className="cursor-pointer text-xs font-medium text-signal-900 underline decoration-signal-400 underline-offset-2 hover:text-signal-950 dark:text-signal-200 dark:decoration-signal-600 dark:hover:text-white"
           >
             {expanded ? "Show less" : "Show full request"}
           </button>

@@ -5,6 +5,10 @@
  *
  * - A heading is an ATX heading (`#` to `######`) outside a fenced code block. Setext headings (a line of `===`
  *   or `---` under the text) are not read as headings.
+ * - Fences open and close as CommonMark has them. A run of backticks opens one only when no backtick follows it on
+ *   its line, so a paragraph that starts with inline code in three backticks opens none. A fence closes only on a
+ *   line that holds just a run of its own character, at least as long as the opening one, and spaces or tabs, so a
+ *   line such as `` ```js `` inside it is code.
  * - The title is the first heading when it is a level-1 heading and the only one, as the web page's table of
  *   contents takes it (`packages/web/src/docs/toc.ts`). It gets no number.
  * - The opening is the text before the first numbered heading, without the title's line. A Doc's line of
@@ -44,7 +48,8 @@ interface HeadingLine {
   readonly text: string;
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/** A fence's run of backticks or tildes, and the rest of its line. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
 /** A closing sequence of `#`, which is no part of the heading's text: `## Merging ##`. */
 const CLOSING = /(?:^|[ \t]+)#+$/;
@@ -55,11 +60,16 @@ function headingLines(content: string): HeadingLine[] {
   let fence: string | undefined;
   let offset = 0;
   for (const line of content.split("\n")) {
-    const marker = FENCE.exec(line)?.[1];
-    if (marker !== undefined && fence === undefined) fence = marker;
-    else if (marker !== undefined && fence !== undefined && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
-    else if (fence === undefined) {
-      const match = HEADING.exec(line.replace(/\r$/, ""));
+    const text = line.replace(/\r$/, "");
+    const [, marker, rest = ""] = FENCE.exec(text) ?? [];
+    if (fence !== undefined) {
+      // Only a bare run of the same character, as long as the opening one or longer, closes it.
+      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(rest)) fence = undefined;
+    } else if (marker !== undefined && !(marker[0] === "`" && rest.includes("`"))) {
+      // After backticks, a backtick on the rest of the line makes it inline code in a paragraph, not a fence.
+      fence = marker;
+    } else {
+      const match = HEADING.exec(text);
       if (match !== null) {
         const level = match[1]!.length as HeadingLine["level"];
         headings.push({ start: offset, level, line: line.trim(), text: (match[2] ?? "").replace(CLOSING, "").trim() });

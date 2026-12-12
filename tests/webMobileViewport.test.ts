@@ -617,7 +617,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(boardNewTaskBox?.height).toBeLessThanOrEqual(30);
       expect(Math.abs((boardAssigneeBox?.height ?? 0) - (boardWaitingBox?.height ?? 99))).toBeLessThanOrEqual(1);
       expect(Math.abs((boardNewTaskBox?.height ?? 0) - (boardWaitingBox?.height ?? 99))).toBeLessThanOrEqual(1);
-      await page.locator('main header a[aria-label="Back to all conversations"]').focus();
+      await page.getByRole("navigation", { name: "Board or Today" }).getByRole("link", { name: "Today" }).focus(); // T-422: after Back
       await page.keyboard.press("Tab");
       const boardAssigneeFocusOutline = (await page.evaluate(`(() => {
         const el = document.querySelector('[aria-label="Filter Tasks by assignee"]');
@@ -2069,11 +2069,11 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         })
         .toBe(true);
 
-      // Verify leading `H1 + blockquote` summary card styling (signal orange left border >= 3px).
-      const calloutBorderWidth = (await page.evaluate(
-        `getComputedStyle(document.querySelector('.doc-prose .markdown > h1:first-child + blockquote')).borderLeftWidth`,
-      )) as string;
-      expect(calloutBorderWidth).toBe("3px");
+      // Verify leading `H1 + blockquote` summary card styling: a rounded card, no colored left bar (T-401).
+      const callout = (await page.evaluate(
+        `(() => { const s = getComputedStyle(document.querySelector('.doc-prose .markdown > h1:first-child + blockquote')); return [s.borderLeftWidth, s.borderTopLeftRadius]; })()`,
+      )) as [string, string];
+      expect(callout[0] === "0px" && callout[1] !== "0px").toBe(true);
 
       // Widen viewport to 1520x900: persistent side ToC rail appears without squeezing `.doc-prose` (<600px).
       await page.setViewportSize({ width: 1520, height: 900 });
@@ -2994,6 +2994,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
       // Board cards show exact PR release chips, and narrow Assignee + Home filters before opening ReleaseDialog.
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: /^Closed \d/ }).click(); // a folded tab from lg (T-420)
       const cardFor = (ref: string) => page.locator("li").filter({ has: page.locator(`[data-task-card="${ref}"]`) });
       await expect.poll(async () => (await cardFor(onServerRef).textContent()) ?? "").toContain("#72 · On this server");
       await expect.poll(async () => (await cardFor(sharedRefA).textContent()) ?? "").toContain("#118 · Not listed in this build");

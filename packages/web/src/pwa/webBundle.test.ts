@@ -22,11 +22,11 @@ describe("web bundle precache filtering", () => {
       "/assets/index-Abc123.js",
       "/assets/Board-Def456.js",
       "/assets/index-Ghi789.css",
-      "/assets/ibm-plex-sans-latin-wght-normal-IvpUvPa2.woff2",
-      "/assets/ibm-plex-sans-latin-wght-italic-DKUSOBgV.woff2",
-      "/assets/source-serif-4-latin-wght-normal-DMe4EKeb.woff2",
-      "/assets/ibm-plex-mono-latin-400-normal-DMJ8VG8y.woff2",
-      "/assets/ibm-plex-mono-latin-500-normal-DSY6xOcd.woff2",
+      "/assets/nunito-sans-latin-wght-normal-IvpUvPa2.woff2",
+      "/assets/nunito-sans-latin-wght-italic-DKUSOBgV.woff2",
+      "/assets/fraunces-latin-wght-normal-DMe4EKeb.woff2",
+      "/assets/dm-mono-latin-400-normal-DMJ8VG8y.woff2",
+      "/assets/dm-mono-latin-500-normal-DSY6xOcd.woff2",
     ];
     for (const path of included) {
       expect(shouldPrecacheShellPath(path), path).toBe(true);
@@ -37,16 +37,16 @@ describe("web bundle precache filtering", () => {
       "/assets/index-Abc123.js.br",
       "/assets/index-Abc123.js.gz",
       "/assets/index-Abc123.js.map",
-      "/assets/ibm-plex-mono-latin-400-normal-CvHOgSBP.woff",
+      "/assets/dm-mono-latin-400-normal-CvHOgSBP.woff",
       // `-latin-ext-` contains `-latin-` as a prefix and must NOT match the Latin-only filter.
-      "/assets/ibm-plex-sans-latin-ext-wght-normal-CIII54If.woff2",
-      "/assets/ibm-plex-sans-latin-ext-wght-italic-QwKXLQRc.woff2",
-      "/assets/ibm-plex-mono-latin-ext-400-normal-BmRBH3aV.woff2",
-      "/assets/source-serif-4-latin-ext-wght-normal-BVZ5su8S.woff2",
-      "/assets/ibm-plex-sans-cyrillic-wght-normal-BAAhND-U.woff2",
-      "/assets/ibm-plex-sans-cyrillic-ext-wght-normal-d45eAU9y.woff2",
-      "/assets/ibm-plex-sans-greek-wght-normal-CmyJS8uq.woff2",
-      "/assets/ibm-plex-sans-vietnamese-wght-normal-Dg1JeJN0.woff2",
+      "/assets/nunito-sans-latin-ext-wght-normal-CIII54If.woff2",
+      "/assets/nunito-sans-latin-ext-wght-italic-QwKXLQRc.woff2",
+      "/assets/dm-mono-latin-ext-400-normal-BmRBH3aV.woff2",
+      "/assets/fraunces-latin-ext-wght-normal-BVZ5su8S.woff2",
+      "/assets/nunito-sans-cyrillic-wght-normal-BAAhND-U.woff2",
+      "/assets/nunito-sans-cyrillic-ext-wght-normal-d45eAU9y.woff2",
+      "/assets/nunito-sans-greek-wght-normal-CmyJS8uq.woff2",
+      "/assets/nunito-sans-vietnamese-wght-normal-Dg1JeJN0.woff2",
       "/nested/other.html",
     ];
     for (const path of excluded) {
@@ -68,7 +68,7 @@ describe("web bundle precache filtering", () => {
     for (const path of [
       "/icon-192.png",
       "/apple-touch-icon.png",
-      "/assets/ibm-plex-sans-latin-wght-normal-IvpUvPa2.woff2",
+      "/assets/nunito-sans-latin-wght-normal-IvpUvPa2.woff2",
       "/assets/index-Abc123.js.br",
       "/assets/index-Abc123.js.gz",
       "index.html",
@@ -162,9 +162,9 @@ describe("HTML and Service Worker manifest parsers and budget checks", () => {
         initialJsTotalBytes: 1_500_000,
         initialJsBrotliBytes: 420_000,
         precachedFonts: [
-          { path: "/assets/ibm-plex-sans-latin-wght-normal-a.woff2", bytes: 50_000 },
-          { path: "/assets/ibm-plex-sans-latin-ext-wght-normal-b.woff2", bytes: 35_000 },
-          { path: "/assets/source-serif-4-latin-wght-italic-c.woff2", bytes: 52_000 },
+          { path: "/assets/nunito-sans-latin-wght-normal-a.woff2", bytes: 50_000 },
+          { path: "/assets/nunito-sans-latin-ext-wght-normal-b.woff2", bytes: 35_000 },
+          { path: "/assets/fraunces-latin-wght-italic-c.woff2", bytes: 52_000 },
         ],
       },
       {
@@ -183,7 +183,7 @@ describe("HTML and Service Worker manifest parsers and budget checks", () => {
     expect(violations.some((line) => line.includes("Precompressed initial channel-page JS"))).toBe(true);
     expect(violations.some((line) => line.includes("expected 5"))).toBe(true);
     expect(violations.some((line) => line.includes("Non-Latin font"))).toBe(true);
-    expect(violations.some((line) => line.includes("Unused Source Serif 4 italic"))).toBe(true);
+    expect(violations.some((line) => line.includes("Unused Fraunces italic"))).toBe(true);
     expect(violations.some((line) => line.includes("precached fonts total"))).toBe(true);
   });
 });

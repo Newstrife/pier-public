@@ -10,7 +10,8 @@ import { guidesOf } from "./guides.ts";
 
 /**
  * The channels the actor can see, public and private, by name, with how many agents in each watch it and how
- * many are on standby, when the caller pinned it, and the guide bound to each when the actor can see it.
+ * many are on standby, when the caller pinned it and where they put it in their sidebar, and the guide bound to each
+ * when the actor can see it.
  *
  * Open channels only by default; pass `{ archived: "include" }` to also include archived visible channels.
  */
@@ -42,6 +43,7 @@ export async function listChannels(
          WHERE ${conversationMembers.conversationId} = ${conversations.id} AND ${conversationMembers.actorId} = ${actor.id}
       )`,
       pinnedAt: readStates.pinnedAt,
+      sidebarPosition: readStates.sidebarPosition,
     })
     .from(conversations)
     .innerJoin(root, isRootOfConversation)
@@ -63,11 +65,12 @@ export async function listChannels(
     .orderBy(asc(conversations.name), desc(conversations.archivedAt));
   const guides = await guidesOf(db, actor.id, channels.map((channel) => channel.id));
   return {
-    channels: channels.map(({ pinnedAt, archivedAt, ...channel }) => ({
+    channels: channels.map(({ pinnedAt, sidebarPosition, archivedAt, ...channel }) => ({
       ...channel,
       ...(archivedAt === null ? {} : { archived_at: archivedAt.toISOString() }),
       guide: guides.get(channel.id) ?? null,
       pinned_at: archivedAt !== null || pinnedAt === null ? null : pinnedAt.toISOString(),
+      sidebar_position: archivedAt !== null ? null : sidebarPosition,
     })),
   };
 }

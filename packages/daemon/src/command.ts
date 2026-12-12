@@ -417,8 +417,11 @@ async function upgradeCommand(context: Context): Promise<number> {
           from,
           service,
           signal: calledOff.signal,
+          // Checked and set at once: a Ctrl-C that came first, while the last answers of a wait were read, still holds.
           beyondCallingOff: () => {
+            if (calledOff.signal.aborted) return false;
             firm = true;
+            return true;
           },
           print,
           // A first move from a checkout's service, or a daemon started by hand: the variables it had, else this shell's.

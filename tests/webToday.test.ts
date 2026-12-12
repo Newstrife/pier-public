@@ -1,0 +1,103 @@
+import { expect } from "vitest";
+
+import type { TaskDayEntryDto, TaskDayResponse, TaskDto } from "../packages/shared/src/protocol/index.ts";
+import { describeWeb, webTest as it } from "./web/harness.ts";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const task = (number: number, status: TaskDto["status"], home: string): TaskDto => ({
+  id: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
+  ref: `T-${number}`,
+  title: `Task number ${number}`,
+  status,
+  waiting_on: null,
+  waiting_note: null,
+  waiting_for: null,
+  waiting_for_kind: null,
+  waiting_event_id: null,
+  waiting_since: null,
+  decisions: [],
+  assignee: "keel",
+  created_by: "ada",
+  home: { id: `00000000-0000-4000-9000-${home.length}`, kind: "channel", name: home, target: `#${home}` },
+  workroom_conversation_id: `00000000-0000-4000-a000-${String(number).padStart(12, "0")}`,
+  origin_message_id: null,
+  labels: {},
+  result: null,
+  depends_on: [],
+  blocked: false,
+  workspaces: [],
+  merged_prs: [],
+  created_at: "2026-12-01T00:00:00.000Z",
+  updated_at: "2026-12-01T00:00:00.000Z",
+});
+
+const entry = (number: number, kind: TaskDayEntryDto["kind"], home: string, at: string, prs: number[] = []): TaskDayEntryDto => ({
+  task: task(number, kind === "moving" ? "in_progress" : kind, home),
+  kind,
+  at,
+  messages: kind === "moving" ? 3 : 0,
+  merged_prs: prs.map((pr) => ({ repo: "o/pier", number: pr, url: `https://github.com/o/pier/pull/${pr}`, merge_commit: "c".repeat(40), deployed: pr % 2 === 0 })),
+});
+
+describeWeb("Today", () => {
+  it("opens from the Board, groups the day by project with its pull requests, and steps back a day without the now-only parts", async ({ web }) => {
+    const context = await web.browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId: "Asia/Shanghai", serviceWorkers: "block" });
+    const page = await context.newPage();
+    const asked: URLSearchParams[] = [];
+    try {
+      await page.route("**/api/tasks/day?**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        asked.push(query);
+        const since = query.get("since") ?? "";
+        const at = new Date(Date.parse(since) + 10 * 60 * 60 * 1000).toISOString();
+        const response: TaskDayResponse = {
+          since,
+          until: query.get("until") ?? "",
+          truncated: false,
+          release_tracked: true,
+          entries: [
+            ...Array.from({ length: 7 }, (_, index) => entry(100 + index, "done", "pier", at, index === 0 ? [41, 42] : [])),
+            entry(200, "done", "money", at),
+            entry(201, "canceled", "money", at),
+            entry(300, "moving", "money", at),
+          ],
+        };
+        return route.fulfill({ json: response });
+      });
+      await web.signIn(page);
+      await page.goto(`${web.server.url}/#/board`);
+      await page.getByRole("navigation", { name: "Board or Today" }).getByRole("link", { name: "Today" }).click();
+      await expect.poll(() => page.evaluate("location.hash")).toBe("#/today");
+
+      const done = page.getByRole("region", { name: /^Done/ });
+      await done.getByRole("heading", { name: /#pier/ }).waitFor();
+      // The biggest project first; five rows until asked for more; a canceled Task apart and not counted.
+      expect(await done.getByRole("heading", { level: 3 }).allTextContents()).toEqual(["#pier7 done · 2 PRs", "#money1 done", "Canceled1 · not counted as done"]);
+      expect(await done.getByRole("link").count()).toBe(6);
+      await done.getByRole("button", { name: "Show 2 more" }).click();
+      expect(await done.getByRole("link").count()).toBe(8);
+      await expect.poll(() => done.getByText("#41 +1 · 1 not listed in this build").count()).toBe(1);
+      await page.getByRole("region", { name: /^Waiting on you/ }).waitFor();
+      // A tile goes to its section on the page and leaves the route alone.
+      await page.getByRole("region", { name: "The day at a glance" }).getByRole("button", { name: /Moving/ }).click();
+      expect(await page.evaluate("location.hash")).toBe("#/today");
+      await page.getByRole("region", { name: /^Moving/ }).waitFor();
+      const today = asked[0];
+      expect(today !== undefined && Date.parse(today.get("until") ?? "") - Date.parse(today.get("since") ?? "")).toBe(DAY_MS);
+
+      await page.getByRole("link", { name: "The day before" }).click();
+      await expect.poll(() => page.evaluate("location.hash")).toMatch(/^#\/today\?day=\d{4}-\d{2}-\d{2}$/);
+      await expect.poll(() => asked.length).toBe(2);
+      expect(Date.parse(asked[1]?.get("since") ?? "")).toBe(Date.parse(today?.get("since") ?? "") - DAY_MS);
+      await page.getByRole("link", { name: "Back to today" }).waitFor();
+      expect(await page.getByRole("region", { name: /^Waiting on you/ }).count()).toBe(0);
+      expect(await page.getByRole("region", { name: "The day at a glance" }).getByRole("button").count()).toBe(3);
+
+      await page.getByRole("navigation", { name: "Board or Today" }).getByRole("link", { name: "Board" }).click();
+      await expect.poll(() => page.evaluate("location.hash")).toBe("#/board");
+    } finally {
+      await context.close();
+    }
+  }, 90_000);
+});

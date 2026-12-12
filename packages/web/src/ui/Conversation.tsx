@@ -60,6 +60,7 @@ import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { type LocateMessageRequest, MessageList, type ThreadControls } from "./MessageList.tsx";
 import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useInbox, useLookOnRefresh, useRuns, useSession, useTask } from "./session.ts";
+import { SaveAllowedContext } from "./savedActions.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
 import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
@@ -663,9 +664,9 @@ function Stream({
                   className="inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-ink-100 sm:hidden dark:hover:bg-ink-800"
                 >
                   <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
-                    <span className="size-1.5 animate-pulse rounded-full bg-signal-500" />
-                    <span className="size-1.5 animate-pulse rounded-full bg-signal-500 [animation-delay:200ms]" />
-                    <span className="size-1.5 animate-pulse rounded-full bg-signal-500 [animation-delay:400ms]" />
+                    <span className="size-1.5 animate-pulse rounded-full bg-working" />
+                    <span className="size-1.5 animate-pulse rounded-full bg-working [animation-delay:200ms]" />
+                    <span className="size-1.5 animate-pulse rounded-full bg-working [animation-delay:400ms]" />
                   </span>
                 </a>
               )}
@@ -807,7 +808,7 @@ function Stream({
             {nobody ? (
               <p className="m-auto px-4 text-center text-sm break-words text-ink-500">Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (
-              <ThreadSidebarContext value={threadSidebar}>
+              <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
                 <TaskSidebarContext value={onOpenChannelTask}>
                   <MessageList
                     timeline={timeline.data}
@@ -857,7 +858,7 @@ function Stream({
                     />
                   )}
                 </TaskSidebarContext>
-              </ThreadSidebarContext>
+              </SaveAllowedContext></ThreadSidebarContext>
             ) : timeline.error === null ? (
               <p className="m-auto text-sm text-ink-500">Loading…</p>
             ) : (
@@ -876,7 +877,7 @@ function Stream({
         </div>
       </div>
       {openThread !== undefined && (
-        <ThreadSidebarContext value={threadSidebar}>
+        <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
           <TaskSidebarContext value={onOpenChannelTask}>
             <Thread
               key={threadTarget(target, openThread)}
@@ -903,7 +904,7 @@ function Stream({
               onClose={closeThread}
             />
           </TaskSidebarContext>
-        </ThreadSidebarContext>
+        </SaveAllowedContext></ThreadSidebarContext>
       )}
       {openTask !== undefined && (
         <LazyTaskPaneSlot

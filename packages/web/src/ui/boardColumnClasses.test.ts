@@ -23,7 +23,7 @@ describe("boardColumnLayout", () => {
 
   it("gives a phone one nearly screen-wide column at a time and shrinks an empty one to a rail at every width", () => {
     expect(boardColumnClasses("full").section).toMatch(/^w-\[min\(20rem,calc\(100vw-4\.5rem\)\)\] sm:w-64 /);
-    expect(boardColumnClasses("full").section).toContain("lg:min-w-68");
+    expect(boardColumnClasses("full").section).toContain("lg:min-w-60");
     expect(boardColumnClasses("rail").section).toBe("w-10");
     expect(boardColumnClasses("rail").list).toBe("hidden");
     expect(boardColumnClasses("full").list).toBe("");

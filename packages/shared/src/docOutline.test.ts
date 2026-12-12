@@ -77,6 +77,29 @@ describe("a Doc's structure", () => {
     expect(structure.sections.map((section) => section.text)).toEqual(["Also real"]);
   });
 
+  it("opens no fence on a line where backticks are inline code, so the headings after it still count (T-417)", () => {
+    const content = "Intro\n\n```pier doc show D-1``` prints it.\n\n## One\n\ntext\n\n```sh\n# a comment\n```\n\n## Two\n";
+
+    expect(docStructure(content).sections.map((section) => section.heading)).toEqual(["## One", "## Two"]);
+  });
+
+  it("closes a fence only on a bare run of its character at least as long, so a line with an info string is code (T-417)", () => {
+    const withInfo = "## A\n\n```md\n# in code\n```js\n# still code\n```\n\n## B\n";
+    const nested = "## A\n\n````md\n```js\n# not a heading\n```\n````\n\n## B\n";
+    const shorterOrOther = "## A\n\n````\n```\n~~~~\n# code\n```` \t\n\n## B\n";
+    const crlf = "## A\r\n```sh\r\n# code\r\n```\r\n## B\r\n";
+
+    for (const content of [withInfo, nested, shorterOrOther, crlf]) {
+      expect(docStructure(content).sections.map((section) => section.text)).toEqual(["A", "B"]);
+    }
+  });
+
+  it("opens a tilde fence whose info string has backticks, and leaves a fence that never closes open to the end", () => {
+    const content = "## A\n\n~~~ `x`\n# code\n~~~\n\n## B\n\n```\n## unclosed code\n";
+
+    expect(docStructure(content).sections.map((section) => section.text)).toEqual(["A", "B"]);
+  });
+
   it("writes each line of the outline with its number, indented under the heading it belongs to", () => {
     const { sections } = docStructure(doc);
 

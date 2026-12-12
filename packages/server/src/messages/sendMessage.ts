@@ -4,13 +4,14 @@ import { missingTldr, tldrRefusal, type MessageDto, type SendMessageBody, type S
 
 import type { Actor } from "../auth/tokens.ts";
 import { assertNotArchived, ensureDirectConversation, ensureThread, findConversation, parseTarget, root, visibleTo } from "../conversations/access.ts";
-import { follow, isFollowedByChoice, lastReadSeq } from "../conversations/readState.ts";
+import { follow, isFollowedByChoice, lastReadSeq, notFollowing } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, messages } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError, UnseenMessagesError } from "../errors.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { appendMessage } from "./appendMessage.ts";
+import { everyoneMentioned, MENTION_ALL_KEY, namedHandles, type MentionAllMetadata } from "./mentionAll.ts";
 import { channelJoinedByMention, joinMentioned, recordJoin } from "./mentionJoins.ts";
 import { mentionedHandles } from "./mentions.ts";
 import { selectMessages, toMessageDto } from "./queries.ts";
@@ -91,7 +92,9 @@ export async function sendMessage(
   if (conversation.archivedAt !== null) throw new ConversationArchivedError(targetText);
 
   // The owner's mention may put those it names in the channel, which is then recorded there too (mentionJoins.ts).
-  const handles = mentionedHandles(body.content);
+  // `@all` names nobody: it reaches the channel's members (mentionAll.ts).
+  const written = mentionedHandles(body.content);
+  const handles = namedHandles(written);
   const joinsInto = handles.length === 0 ? undefined : await channelJoinedByMention(tx, sender, conversation);
 
   // From here until commit nobody else can append to this conversation — nor archive it or a thread's parent channel —
@@ -130,20 +133,27 @@ export async function sendMessage(
   const wakeDepth = wakeDepthOf(sender, run);
   // Before the mentions are worked out: in a private channel only those in it can be mentioned.
   const joined = joinsInto === undefined ? [] : await joinMentioned(tx, sender, joinsInto, handles);
-  const mentions = await actorIdsNamed(tx, conversation.rootId, handles);
+  const named = await actorIdsNamed(tx, conversation.rootId, handles);
+  // After the joins: those a mention just put in the channel are in it, and counted once.
+  const everyone = await everyoneMentioned(tx, sender, conversation, written);
+  const mentions = everyone === undefined ? named : [...new Set([...named, ...everyone])].toSorted();
+  const mentionAll: MentionAllMetadata | undefined = everyone === undefined ? undefined : { count: everyone.length, named };
   const stored = await appendMessage(tx, {
     conversationId: conversation.id,
     senderId: sender.id,
     kind: "chat",
     content: body.content,
     mentions,
+    ...(mentionAll === undefined ? {} : { metadata: { [MENTION_ALL_KEY]: mentionAll } }),
     idempotencyKey: body.idempotency_key ?? null,
     countsUnread: true,
     breaksFreshness: true,
     wakeDepth,
   });
   if (isFollowedByChoice(conversation.kind)) {
-    await follow(tx, [...new Set([sender.id, ...mentions])], conversation.id);
+    await follow(tx, [...new Set([sender.id, ...named])], conversation.id);
+    // Those `@all` alone reached in a thread get this message, not the replies after it (mentionAll.ts).
+    if (everyone !== undefined) await notFollowing(tx, everyone, conversation.id);
   }
   // What people write shows whether those it was for have got it.
   if (sender.kind === "human") await recordRecipients(tx, stored, conversation);

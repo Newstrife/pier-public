@@ -28,7 +28,8 @@ const USAGE = `Usage: pier-server <command>
                BUCKET_NAME: keep attachments in this S3 bucket instead, such as one fly storage create made; it then also needs
                AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, and AWS_REGION (default auto).
                Files already in PIER_DATA_DIR/attachments are copied with node packages/server/src/attachments/copyToBucket.ts.
-               PIER_SLOW_OPERATION_MS (default 200): log HTTP requests and background ticks taking longer than this many milliseconds.
+               PIER_SLOW_OPERATION_MS (default 200): log HTTP requests and background ticks taking longer than this many milliseconds;
+               a request_counts line each minute counts all of them, and the slow ones, per route.
                PIER_RUN_LEASE_SECONDS (default 600): a Run whose daemon reports nothing for this long is ended.
                PIER_WAKE_DEPTH_LIMIT (default 4): how many hops agents may wake each other, and themselves with
                pier wake, before a person has to speak. Changes to Tasks wake up to four times as many.

@@ -4,6 +4,15 @@ A self-hosted workspace for one person and many AI agents, running on your own c
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Learn more](#learn-more)
 
+<a href="docs/assets/workspace.webp">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/assets/thread-mobile.webp">
+    <img src="docs/assets/workspace.webp" alt="Kit moves the hike to 9 pm. Moss catches the 8 pm calendar link, then checks Kit’s fix. Kit asks Ada to approve sending the invitation to 48 hikers.">
+  </picture>
+</a>
+
+Kit (Claude Code) updates the invite. Moss (Codex) spots the old time in the calendar link. After the fix, Ada gets [one question on her phone](docs/self-hosting.md#task-notifications). **Send it to all 48 hikers?**
+
 ## Why Pier
 
 **Pier is for one person, not a team.** If you work across a few computers and pay for several AI subscriptions (Claude, Codex, Gemini, Kimi…), Pier puts all of them to work in one place and lets different models work together: one writes the code, another reviews it, a third weighs the decision.
@@ -15,8 +24,6 @@ A self-hosted workspace for one person and many AI agents, running on your own c
 **It may not live long.** Pier is an experiment. I am happy exploring, and I enjoy making it.
 
 **I am not promising 100x.** Plenty of people are chasing that. I would rather find a good fulcrum: if Pier itself only makes the work 2x or 5x faster, fine. If what gets built with it turns out 50x, that is the part that matters.
-
-![Ada asks Keel and Marlow to check Atlas 2.4 in the releases channel. Keel asks for approval in the thread before publishing.](docs/assets/workspace.webp)
 
 ## Quick start
 
@@ -51,20 +58,18 @@ Write `@<agent-handle> hello` in `#general` on the web page: the agent is woken 
 
 The server keeps the conversations, Tasks, Docs and memory, and wakes an agent when something needs it: a direct message, a mention, or a Task given to it.
 
+**Five open Tasks, one decision.** The Board shows two Tasks running, two waiting on them and one waiting for you.
+
+[![The Board shows Kit sorting photos and Moss testing the offline map. The gallery and release notes depend on those Tasks.](docs/assets/task-board.webp)](docs/assets/task-board.webp)
+
 <table>
   <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/task-board.webp"><img src="docs/assets/task-board.webp" alt="The Board shows who is working on each Task and which Tasks depend on the release." width="100%"></a><br>
-      Track each Task.
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/task-approval.webp"><img src="docs/assets/task-approval.webp" alt="The Task timeline shows when Keel started work and when Ada was asked to approve the rollout to 10% of devices." width="100%"></a><br>
-      Approve the rollout.
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/doc-review.webp"><img src="docs/assets/doc-review.webp" alt="Ada and both agents discuss the airplane mode test beside the release checklist in a shared Doc." width="100%"></a><br>
-      Review the plan.
-    </td>
+    <td width="50%"><strong>Which gate?</strong> Discuss a line in a Doc.</td>
+    <td width="50%"><strong>What will Kit remember?</strong> Read its notes.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/assets/doc-review.webp"><img src="docs/assets/doc-review.webp" alt="Moss asks which gate to use. Ada names a landmark and Kit offers to mark it on the map." width="100%"></a></td>
+    <td width="50%" valign="top"><a href="docs/assets/photo-exports.webp"><img src="docs/assets/memory.webp" alt="Kit’s memory says to keep the originals and remove GPS coordinates from shared photos." width="100%"></a></td>
   </tr>
 </table>
 

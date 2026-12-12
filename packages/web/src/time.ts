@@ -613,3 +613,38 @@ export function startOfDay(now: Date, timeZone: string): Date {
     });
   return new Date(Math.min(now.getTime(), ...starts));
 }
+
+/** The `YYYY-MM-DD` key `days` calendar days after `dateKey` (before it, when negative). */
+export function shiftDateKey(dateKey: string, days: number): string {
+  return new Date(parseDateKeyAsUtcNoon(dateKey).getTime() + days * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
+/** An instant in the calendar day `dateKey` in `timeZone`. UTC noon is in it from UTC−12 to UTC+11; else 12 hours off. */
+function instantIn(dateKey: string, timeZone: string): Date {
+  const noon = parseDateKeyAsUtcNoon(dateKey).getTime();
+  const at = [noon, noon - MS_PER_DAY / 2, noon + MS_PER_DAY / 2].find(
+    (each) => calendarDayKey(new Date(each).toISOString(), timeZone) === dateKey,
+  );
+  return new Date(at ?? noon);
+}
+
+/**
+ * The calendar day `dateKey` in `timeZone`, as an instant it starts at and the next day's start: 24 hours, or 23 or
+ * 25 on the days the clocks go forward or back.
+ */
+export function daySpan(dateKey: string, timeZone: string): { readonly since: Date; readonly until: Date } {
+  return {
+    since: startOfDay(instantIn(dateKey, timeZone), timeZone),
+    until: startOfDay(instantIn(shiftDateKey(dateKey, 1), timeZone), timeZone),
+  };
+}
+
+/** A calendar day's name without its year (`Sat, Dec 12`) for a `YYYY-MM-DD` key. */
+export function formatDateKeyDay(dateKey: string): string {
+  return cachedDateTimeFormat("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(parseDateKeyAsUtcNoon(dateKey));
+}

@@ -573,13 +573,13 @@ export function channelBareName(
 
 // --- Bottom account menu workspace destinations ---
 
-export type SidebarFooterPlaceKind = "runs" | "debug" | "agent_dms" | "manage";
+export type SidebarFooterPlaceKind = "saved" | "runs" | "debug" | "agent_dms" | "manage";
 
 export interface SidebarFooterPlaceItem {
   readonly kind: SidebarFooterPlaceKind;
   readonly href: string;
   readonly sigil: SidebarFooterPlaceKind;
-  readonly label: "Runs" | "Debug" | "Agent DMs" | "Manage";
+  readonly label: "Saved" | "Runs" | "Debug" | "Agent DMs" | "Manage";
   readonly open: boolean;
   readonly working?: string | undefined;
   readonly workingCount?: number | undefined;
@@ -708,12 +708,13 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
     case "push":
       return "activity";
     case "board":
-    // Reached from the Board's header.
-    case "collab":
+    case "collab": // Both reached from the Board's header.
+    case "today":
       return "board";
     case "docs":
     case "doc":
       return "docs";
+    case "saved":
     case "runs":
     case "debug":
     case "agent_dms":

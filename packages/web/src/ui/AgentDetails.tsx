@@ -275,7 +275,7 @@ function DetailsBody({
                 <span
                   aria-hidden="true"
                   title={showRunsPulse ? "Has active Runs" : "Filtered to a selected group"}
-                  className="size-1.5 rounded-full bg-signal-500"
+                  className={`size-1.5 rounded-full ${showRunsPulse ? "bg-working" : "bg-signal-500"}`}
                 />
               )}
             </button>
@@ -518,7 +518,7 @@ function AgentCurrentWork({
                   snapshot.pool.overLimit
                     ? "bg-amber-500"
                     : snapshot.pool.atWorkTotal > 0
-                      ? "bg-signal-500"
+                      ? "bg-working"
                       : "bg-transparent"
                 }`}
                 style={{

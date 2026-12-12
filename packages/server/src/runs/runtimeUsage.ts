@@ -12,6 +12,7 @@
  * An attempt to spend a reset drops any read under way, whose answer may be from before it, but keeps the last read
  * shown: the page says a reset was spent since, and the account is read again when someone asks.
  *
+ * The owner and the agents they made admins read it, as they list the machines (T-407).
  * A reset uses up something of the owner's, so it is spent only for the machine's own owner, never for an agent or
  * another person, and each attempt is named by a key the page makes: the same key again joins the attempt, returns
  * its outcome, or, when its outcome was not seen, asks the runtime again under that key, which cannot spend twice.
@@ -35,7 +36,7 @@ import {
   type ServerFrame,
 } from "@pier/shared/protocol";
 
-import { isOwner } from "../auth/permissions.ts";
+import { isOwner, isOwnerOrAdminAgent } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { runners, runtimeUsageSnapshots } from "../db/schema.ts";
@@ -298,7 +299,7 @@ export function createRuntimeUsage({
     }
   };
 
-  const respond = async (runner: Runner, runtime: string, { read, failed }: Outcome): Promise<RuntimeUsageResponse> => {
+  const respond = async (actor: Actor, runner: Runner, runtime: string, { read, failed }: Outcome): Promise<RuntimeUsageResponse> => {
     const { usage } = read;
     const held = usage.status === "available" ? (usage.limit_resets?.available ?? 0) : 0;
     const redeemable = REDEEMABLE_RUNTIMES.includes(runtime);
@@ -320,7 +321,8 @@ export function createRuntimeUsage({
       read_at: new Date(read.readAt).toISOString(),
       ...(failed === undefined ? {} : { refresh_failed: { status: failed.status, reason: failed.reason, at: new Date(failed.at).toISOString() } }),
       ...(limit === undefined ? {} : { limit }),
-      can_redeem: redeemable && held > 0 && !spent,
+      // Only the owner spends one; an admin agent reads the same account and is told it may not.
+      can_redeem: isOwner(actor) && redeemable && held > 0 && !spent,
       ...(note === undefined ? {} : { redeem_note: note }),
     };
   };
@@ -399,8 +401,11 @@ export function createRuntimeUsage({
 
   return {
     async read(actor, runnerId, runtime, { refresh }) {
-      // As for a Run's transcript: the person Pier serves, whichever machine it is.
-      if (!isOwner(actor)) throw new ForbiddenError("Only a person can read a computer's runtime usage.");
+      // As for the list of machines: the person Pier serves, and the agents they made admins, to plan work by (T-407).
+      // Spending a reset stays the person's.
+      if (!isOwnerOrAdminAgent(actor)) {
+        throw new ForbiddenError("Only an owner, or an agent an owner made an admin, can read a computer's runtime usage. Ask an owner to make you an admin on the Manage page.");
+      }
       checkRuntime(runtime);
       const runner = await findRunner(runnerId);
       const kept = await lastRead(runner.id, runtime);
@@ -413,10 +418,10 @@ export function createRuntimeUsage({
         const spentSinceTried = kept.resetSpentAt !== undefined && kept.resetSpentAt > tried;
         const soon = now() - tried < RUNTIME_USAGE_TIMING.refreshAfterMs && !spentSinceTried;
         if (!refresh || soon || !isRunnerOnline(runner.id)) {
-          return respond(runner, runtime, failed === undefined ? { read: kept } : { read: kept, failed });
+          return respond(actor, runner, runtime, failed === undefined ? { read: kept } : { read: kept, failed });
         }
       }
-      return respond(runner, runtime, await readNow(runner, runtime));
+      return respond(actor, runner, runtime, await readNow(runner, runtime));
     },
 
     async redeem(actor, runnerId, runtime, { idempotency_key: given, reset_id: resetId }) {

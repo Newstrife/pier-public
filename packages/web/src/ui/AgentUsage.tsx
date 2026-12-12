@@ -348,7 +348,7 @@ function GroupRow({
         onClick={onSelect}
         className={`group block w-full px-3 py-2.5 pointer-coarse:min-h-11 text-left transition-colors ${
           selected
-            ? "bg-signal-50/75 shadow-[inset_2px_0_0_0_var(--color-signal-500)] dark:bg-signal-950/30"
+            ? "bg-signal-50/75 dark:bg-signal-950/30"
             : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
         }`}
       >

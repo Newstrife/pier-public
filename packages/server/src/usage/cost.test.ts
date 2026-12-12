@@ -42,7 +42,8 @@ describe("a price list", () => {
     }
     expect(normalizeModel("claude-haiku-4-5-20251001")).toBe("claude-haiku-4-5");
     expect(priceOf(CURRENT_PRICE_VERSION, "claude-haiku-4-5@20251001")).toBeDefined();
-    expect(priceOf(CURRENT_PRICE_VERSION, "gpt-6.2-astra")).toBeUndefined();
+    expect(priceOf("2026-12-07", "gpt-6.2-astra")).toBeUndefined();
+    expect(priceOf(CURRENT_PRICE_VERSION, "gpt-6.4-astra")).toBeUndefined();
     expect(priceOf(CURRENT_PRICE_VERSION, "constructor")).toBeUndefined();
     expect(priceOf("1999-01-01", OPUS)).toBeUndefined();
     expect(priceOf(null, OPUS)).toBeUndefined();
@@ -80,5 +81,66 @@ describe("sums", () => {
     expect(sumCosts([{ usd: 1, status: "complete" }, { usd: 2, status: "partial" }])).toEqual({ usd: 3, status: "partial" });
     expect(sumCosts([{ usd: 1, status: "complete" }, { usd: null, status: "unknown" }])).toEqual({ usd: 1, status: "partial" });
     expect(sumCosts([{ usd: null, status: "unknown" }, { usd: null, status: "unknown" }])).toEqual({ usd: null, status: "unknown" });
+  });
+});
+
+describe("the 2026-12-12 list", () => {
+  const ASTRA = "gpt-6.2-astra";
+  const astra = (cacheWrite: number | null): Spending => ({
+    counts: { input: 1_000_000, cacheRead: 600_000, cacheWrite, output: 100_000 },
+    byModel: [{ model: ASTRA, input: 1_000_000, cache_read: 600_000, cache_write: cacheWrite, output: 100_000 }],
+  });
+
+  it("leaves the list before it as published", () => {
+    expect(Object.keys(PRICE_LISTS["2026-12-07"]?.models ?? {})).toHaveLength(20);
+    expect(priceOf("2026-12-07", "gemini-4-neon")).toBeUndefined();
+    for (const [model, price] of Object.entries(PRICE_LISTS["2026-12-07"]?.models ?? {})) {
+      expect(priceOf("2026-12-12", model)).toBe(price);
+    }
+  });
+
+  it("knows a runtime's provider prefix only before that provider's own models", () => {
+    expect(normalizeModel("minimax/MiniMax-M3.1-Flash")).toBe("minimax-m3.1-flash");
+    expect(normalizeModel("google-ai-ultra/gemini-4-neon")).toBe("gemini-4-neon");
+    expect(normalizeModel("deepseek-official/deepseek-flash")).toBe("deepseek-flash");
+    expect(normalizeModel("gemini-4-carbon-high")).toBe("gemini-4-carbon");
+    expect(normalizeModel("google-ai-ultra/gemini-4-neon-low")).toBe("gemini-4-neon");
+    expect(normalizeModel("gemini-4-carbon-high-preview")).toBe("gemini-4-carbon-high-preview");
+    expect(priceOf(CURRENT_PRICE_VERSION, "minimax/MiniMax-M3.1-Flash")).toEqual({ input: 0.15, cacheWrite: 0.15, cacheRead: 0.015, output: 0.6 });
+    for (const spelling of ["other/claude-opus-5-5", "minimax/claude-opus-5-5", "google-ai-ultra/gpt-6.2-astra", "other/gemini-4-neon"]) {
+      expect(normalizeModel(spelling)).toBe(spelling);
+      expect(priceOf("2026-12-07", spelling)).toBeUndefined();
+      expect(priceOf(CURRENT_PRICE_VERSION, spelling)).toBeUndefined();
+    }
+  });
+
+  it("prices a model at one rate a token as complete, and one at its lowest tier as a lower bound", () => {
+    const neon: Spending = {
+      counts: { input: 1_000_000, cacheRead: 600_000, cacheWrite: 0, output: 100_000 },
+      byModel: [{ model: "gemini-4-neon", input: 1_000_000, cache_read: 600_000, cache_write: 0, output: 100_000 }],
+    };
+    // 0.4M new × $3 + 0.6M read × $0.15 + 0.1M out × $15.
+    expect(costOf(neon, CURRENT_PRICE_VERSION)).toEqual({ usd: expect.closeTo(1.2 + 0.09 + 1.5, 9), status: "complete" });
+    // 0.4M new × $8 + 0.6M read × $0.40 + 0.1M out × $40: requests over 272K input cost more.
+    expect(costOf(astra(0), CURRENT_PRICE_VERSION)).toEqual({ usd: expect.closeTo(7.44, 9), status: "partial" });
+    // 0.3M new × $8 + 0.1M written × $10 instead.
+    expect(costOf(astra(100_000), CURRENT_PRICE_VERSION)).toEqual({ usd: expect.closeTo(7.64, 9), status: "partial" });
+  });
+
+  it("prices input not told new or written at the cheaper rate, only when the reads are known", () => {
+    // The 0.4M not read: new at $8 or written at $10, so at least $8.
+    expect(costOf(astra(null), CURRENT_PRICE_VERSION)).toEqual({ usd: expect.closeTo(7.44, 9), status: "partial" });
+    const unknownReads: Spending = {
+      counts: { input: 1_000_000, cacheRead: null, cacheWrite: null, output: 100_000 },
+      byModel: [{ model: ASTRA, input: 1_000_000, cache_read: null, cache_write: null, output: 100_000 }],
+    };
+    expect(costOf(unknownReads, CURRENT_PRICE_VERSION)).toEqual({ usd: expect.closeTo(4, 9), status: "partial" });
+    // A list without it leaves that input out, as it always did.
+    const opusUnsplit: Spending = {
+      counts: { input: 1_000_000, cacheRead: 600_000, cacheWrite: null, output: 100_000 },
+      byModel: [{ model: OPUS, input: 1_000_000, cache_read: 600_000, cache_write: null, output: 100_000 }],
+    };
+    expect(costOf(opusUnsplit, "2026-12-07")).toEqual({ usd: expect.closeTo(0.12 + 2, 9), status: "partial" });
+    expect(costOf(opusUnsplit, CURRENT_PRICE_VERSION)).toEqual({ usd: expect.closeTo(0.12 + 2 + 1.6, 9), status: "partial" });
   });
 });

@@ -289,6 +289,20 @@ process.exit(1);
     expect(await oarDriver(missing).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not installed on this machine." });
   });
 
+  it("gives the runtime 45 s to list, and lets a failed listing throw so that the daemon keeps the list it had", async () => {
+    const asked: (number | undefined)[] = [];
+    const slow: Runtime = {
+      ...scriptedRuntime({ turn: () => {} }),
+      listModels: async (_installation, options) => {
+        asked.push(options?.timeoutMs);
+        throw new Error("Failed to list Claude models: timed out");
+      },
+    };
+
+    await expect(oarDriver(slow).listModels?.(process.cwd())).rejects.toThrow("Failed to list Claude models: timed out");
+    expect(asked).toEqual([45_000]);
+  });
+
   it("says how to get Pi's packages, and that pi is signed in nowhere when it lists no model", async () => {
     const scripted = scriptedRuntime({ turn: () => {} });
     const ok: Runtime = { ...scripted, id: "pi", listModels: async () => ({ kind: "ok", models: [] }) };

@@ -36,6 +36,14 @@ const taskAssignee = alias(actors, "task_assignee");
 const taskWaitingFor = alias(actors, "task_waiting_for");
 
 const convLastReadSql = sql`coalesce(${readStates.lastReadSeq}, 0)`;
+
+/**
+ * True for a message in `conversations` that is news to the actor as far as following goes: in a thread the actor
+ * does not follow, only one that mentions it, such as a person's `@all` (messages/mentionAll.ts); anywhere else,
+ * any. With `messages`, `conversations` and the actor's `readStates` row (left-joined) in scope.
+ */
+const isNewsWhereFollowedSql = (actorId: string): SQL =>
+  sql`(${conversations.kind} <> 'thread' OR coalesce(${readStates.following}, false) OR ${actorId} = ANY(${messages.mentions}))`;
 const docPageSeenSeqSql = sql`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${docRead.lastReadSeq}, 0))`;
 
 /**
@@ -48,6 +56,7 @@ const docPageSeenSeqSql = sql`GREATEST(coalesce(${readStates.lastReadSeq}, 0), c
  *   `UNREAD_COMMENTS` comment fetches never hide unread Doc messages from `pier inbox`.
  * - Pure readers who pinned a Doc without following it (`NOT following AND pinned_at IS NOT NULL`) see only updates
  *   created after `pinned_at`; existing followers keep all unreads after their cursor.
+ * - In a thread the actor does not follow, only what mentions it (`isNewsWhereFollowedSql`).
  */
 export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL {
   const docPageMatchSql =
@@ -61,6 +70,7 @@ export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL 
       ELSE ${messages.convSeq} > ${convLastReadSql}
     END)
     AND (${conversations.kind} <> 'doc' OR coalesce(${readStates.following}, false) OR (${readStates.pinnedAt} IS NOT NULL AND ${messages.createdAt} > ${readStates.pinnedAt}))
+    AND ${isNewsWhereFollowedSql(actor.id)}
     AND ${messages.countsUnread}
     AND ${notWrittenBy(actor.id)}`;
 }
@@ -199,12 +209,13 @@ async function hasUnreadOfKind(
 }
 
 /**
- * Uncapped unread count and `@mention` presence across all visible, unarchived threads the actor follows,
- * independent of the `entries` page size or cursor offset.
+ * Uncapped unread count and `@mention` presence across all visible, unarchived threads the actor follows, and the
+ * unread mentions of it in those it has a cursor in without following (`isNewsWhereFollowedSql`), independent of the
+ * `entries` page size or cursor offset.
  */
 async function getThreadsSummary(db: DbPool, actorId: string): Promise<InboxThreadsSummary> {
   const lastRead = sql`coalesce(${readStates.lastReadSeq}, 0)`;
-  const isUnread = sql`${messages.conversationId} = ${conversations.id} AND ${messages.convSeq} > ${lastRead} AND ${messages.countsUnread} AND ${notWrittenBy(actorId)}`;
+  const isUnread = sql`${messages.conversationId} = ${conversations.id} AND ${messages.convSeq} > ${lastRead} AND ${isNewsWhereFollowedSql(actorId)} AND ${messages.countsUnread} AND ${notWrittenBy(actorId)}`;
   const unreadRows = await db
     .select({
       unread: sql<number>`(SELECT count(*)::int FROM (SELECT 1 FROM ${messages} WHERE ${isUnread} LIMIT ${UNREAD_DISPLAY_CAP + 1}) AS counted)`,
@@ -214,12 +225,7 @@ async function getThreadsSummary(db: DbPool, actorId: string): Promise<InboxThre
     .innerJoin(root, isRootOfConversation)
     .innerJoin(
       readStates,
-      and(
-        eq(readStates.actorId, actorId),
-        eq(readStates.targetKind, "conv"),
-        eq(readStates.targetId, conversations.id),
-        eq(readStates.following, true),
-      ),
+      and(eq(readStates.actorId, actorId), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversations.id)),
     )
     .where(
       and(
@@ -250,12 +256,7 @@ async function getThreadsSummary(db: DbPool, actorId: string): Promise<InboxThre
       .innerJoin(root, isRootOfConversation)
       .innerJoin(
         readStates,
-        and(
-          eq(readStates.actorId, actorId),
-          eq(readStates.targetKind, "conv"),
-          eq(readStates.targetId, conversations.id),
-          eq(readStates.following, true),
-        ),
+        and(eq(readStates.actorId, actorId), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversations.id)),
       )
       .where(
         and(
@@ -411,7 +412,12 @@ async function getActivityPage(
         isNull(conversations.archivedAt),
         inArray(conversations.kind, ["thread", "task", "doc"]),
         or(sql`${conversations.kind} <> 'thread'`, isNull(root.archivedAt)),
-        or(eq(readStates.following, true), isTaskWaitingOnMe),
+        or(
+          eq(readStates.following, true),
+          isTaskWaitingOnMe,
+          // A thread it does not follow, while a mention of it there is unread (isNewsWhereFollowedSql).
+          and(eq(conversations.kind, "thread"), isNotNull(readStates.actorId), sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread})`),
+        ),
         visibleTo(actor.id),
         options.before === undefined
           ? undefined
@@ -659,6 +665,8 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
           or(
             isMember,
             and(inArray(conversations.kind, ["thread", "task"]), eq(readStates.following, true)),
+            // A thread it has a cursor in without following: only a mention of it there is news (isNewsWhereFollowedSql).
+            and(eq(conversations.kind, "thread"), isNotNull(readStates.actorId)),
             and(
               eq(conversations.kind, "doc"),
               or(eq(readStates.following, true), and(isNotNull(readStates.pinnedAt), ne(docs.status, "archived"))),

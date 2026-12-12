@@ -31,10 +31,13 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   "packages/daemon/src/runtime/oarAdapter.ts": 897,
   // T-217: setAgentRuntime, sharing moveAgent's locking and refusal of an agent at work.
   // T-239: `archived_at` in the owner's list of agents; archiving lives in actors/agentArchive.ts.
-  "packages/server/src/admin.ts": 908,
+  // T-402: refusing the reserved handle `all`; what it means lives in shared protocol/mentions.ts.
+  "packages/server/src/admin.ts": 911,
   // T-228: `docs.folder` and the check on its shape; what a folder is lives in shared protocol/docs.ts.
   // T-239: `actors.archived_at` and the check that only an agent has one.
-  "packages/server/src/db/schema.ts": 1189,
+  // T-410: the `saved_messages` table; saving lives in server/src/saved/.
+  // T-421: `read_states.sidebar_position` and its check; what a place means lives in shared protocol/sidebar.ts.
+  "packages/server/src/db/schema.ts": 1213,
   "packages/server/src/docs/publicMarkdown.ts": 1261,
   "packages/server/src/docs/publicPreflight.ts": 956,
   "packages/server/src/docs/publicPreview.ts": 873,
@@ -51,19 +54,22 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-239: `archived=include` on GET /api/actors.
   // T-247: search's `sort`.
   // T-251: the two query schemas of the collaboration map.
-  "packages/shared/src/core/index.ts": 924,
+  // T-421: exporting core/sidebar.ts.
+  "packages/shared/src/core/index.ts": 925,
   "packages/shared/src/protocol/avatar.ts": 1309,
   // T-239: `archived_at` on an actor and an agent's details, and `not_woken_archived` on a sent message.
   // T-251: exporting protocol/collab.ts.
-  "packages/shared/src/protocol/index.ts": 809,
+  // T-402: `mentions_all` on a message, and exporting protocol/mentions.ts.
+  // T-410: exporting protocol/saved.ts.
+  // T-421: `sidebar_position` on a channel and an actor, and exporting protocol/sidebar.ts.
+  "packages/shared/src/protocol/index.ts": 818,
   "packages/web/src/manage/manageView.ts": 848,
   // T-235: Agent DMs among the account menu's places.
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-251: #/collab lights the Board tab.
-  "packages/web/src/sidebar.ts": 979,
+  // T-410: `saved` among the places a phone's "More" menu holds.
+  "packages/web/src/sidebar.ts": 980,
   "packages/web/src/ui/AgentDetails.tsx": 831,
-  // T-317: the card moved to ui/BoardCard.tsx; T-355: the header's actions moved to ui/BoardHeaderActions.tsx.
-  "packages/web/src/ui/Board.tsx": 823,
   // T-212: passing `?m=<seq>` to the list and the open thread; the logic lives in focusMessage.ts.
   // T-235: another two's direct conversation shown read-only; the addressing lives in channelAddress.ts.
   // T-239: the other side of a direct message, for the composer to say it is archived.
@@ -81,7 +87,8 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   "packages/web/src/ui/Runs.tsx": 956,
   // T-239: an archived agent's direct message left out of the sidebar.
   // T-247: the Search entry beside Board and Docs.
-  "packages/web/src/ui/Sidebar.tsx": 850,
+  // T-410: Saved beside Search in the sidebar's places.
+  "packages/web/src/ui/Sidebar.tsx": 852,
   // T-212: passing `?m=<seq>` to the conversation.
   // T-235: the Agent DMs page (AgentDms.tsx).
   // T-247: the search page (Search.tsx).

@@ -8,6 +8,7 @@ import {
   archivedMentionNotice,
   channelMentionNotice,
   completionAt,
+  everyoneOption,
   formatHandleList,
   insertCompletion,
   matchActors,
@@ -471,5 +472,33 @@ describe("channelMentionNotice", () => {
     });
     // Non-existent handles are ignored rather than falsely named.
     expect(channelMentionNotice(mentionedHandles("hi @ghost"), ctx)).toBeUndefined();
+  });
+});
+
+describe("everyoneOption (T-402)", () => {
+  const person = { kind: "human" } as const;
+  const inChannel = [
+    makeActor("pick", "agent", { in_channel: true, joins_on_mention: false }),
+    makeActor("tibo", "agent", { in_channel: true, joins_on_mention: false }),
+    makeActor("max", "agent", { in_channel: false, joins_on_mention: true }),
+  ];
+
+  it("offers @all to a person in a channel, counting those in it, last until the query is all itself", () => {
+    expect(everyoneOption("", inChannel, person)).toEqual({ count: 2, first: false });
+    expect(everyoneOption("a", inChannel, person)).toEqual({ count: 2, first: false });
+    expect(everyoneOption("ALL", inChannel, person)).toEqual({ count: 2, first: true });
+    expect(everyoneOption("ti", inChannel, person)).toBeUndefined();
+    expect(everyoneOption("alls", inChannel, person)).toBeUndefined();
+  });
+
+  it("offers nothing to an agent, nor where nobody is known to be in a channel", () => {
+    expect(everyoneOption("all", inChannel, { kind: "agent" })).toBeUndefined();
+    expect(everyoneOption("all", [makeActor("pick"), makeActor("tibo")], person)).toBeUndefined();
+    expect(everyoneOption("all", [inChannel[2]!], person)).toBeUndefined();
+  });
+
+  it("numbers the people after an @all above them", () => {
+    const [section] = buildMentionSections(inChannel.slice(0, 2), { target: "#dev", kind: "channel" }, 1);
+    expect(section?.options.map((option) => option.index)).toEqual([1, 2]);
   });
 });

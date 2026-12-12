@@ -79,8 +79,11 @@ export interface UpgradePorts {
   removeService(): Promise<void>;
   readonly clock: { now(): number; sleep(ms: number): Promise<void> };
   print(line: string): void;
-  /** From here on the old daemon is stopped: being called off (Ctrl-C) would leave none running, so it no longer can be. */
-  beyondCallingOff(): void;
+  /**
+   * From here on the old daemon is stopped: being called off (Ctrl-C) would leave none running, so it no longer can be.
+   * False when it was called off already, before this: then nothing may be stopped, and the upgrade lifts its pause.
+   */
+  beyondCallingOff(): boolean;
 }
 
 export interface UpgradeLimits {
@@ -131,6 +134,13 @@ export type UpgradeOutcome =
    * finish for it: the new one was never started, and the old one is started again (`reconnected`, `restored` as above).
    */
   | { readonly kind: "held_back"; readonly open: readonly string[]; readonly reconnected: boolean; readonly restored: boolean };
+
+/** The upgrade was called off (Ctrl-C) before it stopped anything: its pause is lifted, and nothing changed. */
+class CalledOff extends Error {
+  constructor() {
+    super("Called off");
+  }
+}
 
 class Stop extends Error {
   readonly outcome: UpgradeOutcome;
@@ -318,7 +328,8 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     // --- 4. The old version goes; nothing it began may be left open on the server. ---
     // Each wait above ends on an answer from the server, which this starts from.
     baseline = gone.runner.connected_at;
-    ports.beyondCallingOff();
+    // Called off in the last poll of a wait, whose answers came all the same (T-419): nothing is stopped.
+    if (!ports.beyondCallingOff()) throw new CalledOff();
     if (service !== "none") {
       // Also when it went on its own: launchd would start it again.
       if (gone.runner.online) print("The daemon is at rest: stopping it.");
@@ -463,7 +474,10 @@ async function startWhereNothingRuns(
     if (previous !== undefined) await ports.pointCurrent(ports.versionDirectory(previous)).catch(() => {});
     if (ours) await liftPause(ports, pauseId, limits);
   };
-  ports.beyondCallingOff();
+  if (!ports.beyondCallingOff()) {
+    if (ours) await liftPause(ports, pauseId, limits);
+    throw new CalledOff();
+  }
   try {
     await ports.pointCurrent(versionDirectory);
     await ports.startService();

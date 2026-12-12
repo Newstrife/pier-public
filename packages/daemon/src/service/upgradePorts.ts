@@ -36,7 +36,8 @@ export interface RealPortsOptions {
   readonly writeService: () => Promise<void>;
   /** Aborts what the upgrade waits for, until `beyondCallingOff`. */
   readonly signal: AbortSignal;
-  readonly beyondCallingOff: () => void;
+  /** False when the signal was aborted already; otherwise it is not aborted from then on. */
+  readonly beyondCallingOff: () => boolean;
   readonly print: (line: string) => void;
 }
 

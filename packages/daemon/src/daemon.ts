@@ -39,7 +39,7 @@ import {
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
 import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
-import { listRuntimeModels, reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS } from "./runtimeModels.ts";
+import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } from "./runtimeModels.ts";
 import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 import { pierVersions } from "./release/pierVersions.ts";
 import { DebugLog } from "./runs/debugLog.ts";
@@ -327,7 +327,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
   /** What each runtime here offers: asked on each connection and every `runtimeModelsMs` (`runtimeModels.ts`). */
   const runtimeModels = reportRuntimeModels({
-    list: () => listRuntimeModels(options.loadDriver ?? loadRuntimeDriver, options.pierHome),
+    list: runtimeModelsLister(options.loadDriver ?? loadRuntimeDriver, options.pierHome),
     connected: () => linked && link.connected,
     send: (frame) => link.send(frame),
     everyMs: options.runtimeModelsMs ?? RUNTIME_MODELS_INTERVAL_MS,

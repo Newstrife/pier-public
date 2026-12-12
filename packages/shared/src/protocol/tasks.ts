@@ -263,6 +263,8 @@ export interface TaskDto {
    * older servers.
    */
   readonly merged_prs?: readonly TaskMergedPrDto[] | undefined;
+  /** Each PR last reported open has its owner/repo#number and most recent workroom event time. Older servers omit this. */
+  readonly watched_prs?: readonly { readonly pr: string; readonly last_event_at: string }[] | undefined;
   /** A Run at work in the Task's workroom right now, when there is one; absent from older servers. */
   readonly active_run?: TaskActiveRunDto | null | undefined;
   /** Its workroom needs an agent that has no Run there yet, and why; absent from older servers. */
@@ -457,6 +459,47 @@ export interface TaskFlowResponse {
   };
   readonly nodes: readonly TaskFlowNodeDto[];
   readonly stretches: readonly TaskFlowStretchDto[];
+}
+
+/** The longest span `GET /api/tasks/day` answers for: a calendar day, 25 hours on the day clocks go back. */
+export const TASK_DAY_MAX_HOURS = 25;
+/** At most this many Tasks are in one answer of `GET /api/tasks/day`, the latest active first. */
+export const TASK_DAY_LIMIT = 500;
+
+/**
+ * What a Task's day was, as `GET /api/tasks/day` reads it from its workroom: closed in the span (`done` or `canceled`,
+ * by the last change of status in it, if that left it closed at the span's end), or still open at the span's end
+ * (`moving`: in progress or waiting) with something said in its workroom in the span.
+ */
+export type TaskDayKind = "done" | "canceled" | "moving";
+
+export interface TaskDayEntryDto {
+  /** The Task as it is now. */
+  readonly task: TaskDto;
+  readonly kind: TaskDayKind;
+  /** When the event that closed it was said; for `moving`, the last thing said in its workroom in the span. */
+  readonly at: string;
+  /** Chat messages in its workroom in the span (events not counted). */
+  readonly messages: number;
+  /**
+   * The pull requests found merged when it was done in the span, each once, as `task.merged_prs` names them (with
+   * `deployed`). Empty for `moving` and `canceled`. When a pull request was merged on GitHub is not kept.
+   */
+  readonly merged_prs: readonly TaskMergedPrDto[];
+}
+
+/**
+ * `GET /api/tasks/day?since=&until=` (T-422): the Tasks the reader sees whose workroom had something said in the span,
+ * that the span closed or left moving; the latest first, at most `TASK_DAY_LIMIT`. Read when asked; nothing is stored.
+ */
+export interface TaskDayResponse {
+  readonly since: string;
+  readonly until: string;
+  readonly entries: readonly TaskDayEntryDto[];
+  /** True when more Tasks were active in the span than `entries` holds. */
+  readonly truncated: boolean;
+  /** As on `TasksResponse`: whether `merged_prs[].deployed` can say if a pull request is in this server's build. */
+  readonly release_tracked: boolean;
 }
 
 /** `GET /api/tasks`: newest first. */

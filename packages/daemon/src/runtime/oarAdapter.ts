@@ -429,37 +429,35 @@ function trackTask({ counted, unfinished }: TaskTally, event: Event): void {
 /** Why Pi offers no model: Pi lists only the providers it has credentials for. Exported for tests. */
 export const PI_SIGNED_OUT = "pi has no provider signed in on this machine: sign in with /login in pi.";
 
-/** Exported for tests, which pass OAR's scripted runtime; the daemon uses `loadRuntimeDriver`. */
-/** Asks the runtime what it would run now, in Pier's words. */
+/** OAR's own 15 s is too short for `claude` on a busy machine; the daemon stops waiting at 60 s (`runtimeModels.ts`). */
+const LIST_MODELS_TIMEOUT_MS = 45_000;
+
+/** Asks the runtime what it would run now, in Pier's words. A failure to ask throws: the daemon keeps its last list. */
 async function listModelsOf(runtime: Runtime, cwd: string): Promise<RuntimeCatalogDto> {
   const env = runtime.id === "claude" ? { CLAUDE_CODE_ENTRYPOINT: "pier" } : {};
-  try {
-    const installation = await runtime.installation?.({ env });
-    if (installation === undefined) return { status: "unavailable", reason: "It cannot report whether it is installed." };
-    if (installation.kind === "not_found") return { status: "unavailable", reason: "It is not installed on this machine." };
-    if (installation.kind !== "available") return { status: "unavailable", reason: installation.reason };
-    if (runtime.listModels === undefined) return { status: "unavailable", reason: "It cannot list its models." };
-    const listed = await runtime.listModels(installation, { cwd, env });
-    if (listed.kind === "unauthenticated") return { status: "unavailable", reason: "It is not logged in on this machine." };
-    if (listed.kind === "unsupported") return { status: "unavailable", reason: listed.reason };
-    // pi tells only the models it has credentials for, so none is how it says it is signed in nowhere.
-    if (runtime.id === "pi" && listed.models.length === 0) return { status: "unavailable", reason: PI_SIGNED_OUT };
-    return {
-      status: "ok",
-      models: listed.models
-        .filter((model) => model.disabled === undefined)
-        .map((model) => ({
-          id: model.id,
-          ...(model.displayName === undefined ? {} : { display_name: model.displayName }),
-          ...(model.effortLevels === undefined ? {} : { effort_levels: [...model.effortLevels] }),
-          ...(model.defaultEffort === undefined ? {} : { default_effort: model.defaultEffort }),
-          ...(model.default === true ? { default: true } : {}),
-        })),
-      ...(canAskSideQuestions(runtime, installation) ? { side_question: true } : {}),
-    };
-  } catch (error) {
-    return { status: "unavailable", reason: clip(error instanceof Error ? error.message : String(error)) };
-  }
+  const installation = await runtime.installation?.({ env });
+  if (installation === undefined) return { status: "unavailable", reason: "It cannot report whether it is installed." };
+  if (installation.kind === "not_found") return { status: "unavailable", reason: "It is not installed on this machine." };
+  if (installation.kind !== "available") return { status: "unavailable", reason: installation.reason };
+  if (runtime.listModels === undefined) return { status: "unavailable", reason: "It cannot list its models." };
+  const listed = await runtime.listModels(installation, { cwd, env, timeoutMs: LIST_MODELS_TIMEOUT_MS });
+  if (listed.kind === "unauthenticated") return { status: "unavailable", reason: "It is not logged in on this machine." };
+  if (listed.kind === "unsupported") return { status: "unavailable", reason: listed.reason };
+  // pi tells only the models it has credentials for, so none is how it says it is signed in nowhere.
+  if (runtime.id === "pi" && listed.models.length === 0) return { status: "unavailable", reason: PI_SIGNED_OUT };
+  return {
+    status: "ok",
+    models: listed.models
+      .filter((model) => model.disabled === undefined)
+      .map((model) => ({
+        id: model.id,
+        ...(model.displayName === undefined ? {} : { display_name: model.displayName }),
+        ...(model.effortLevels === undefined ? {} : { effort_levels: [...model.effortLevels] }),
+        ...(model.defaultEffort === undefined ? {} : { default_effort: model.defaultEffort }),
+        ...(model.default === true ? { default: true } : {}),
+      })),
+    ...(canAskSideQuestions(runtime, installation) ? { side_question: true } : {}),
+  };
 }
 
 type Installation = NonNullable<Awaited<ReturnType<NonNullable<Runtime["installation"]>>>>;

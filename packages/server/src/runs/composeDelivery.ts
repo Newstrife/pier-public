@@ -34,7 +34,7 @@ import { getInbox } from "../inbox/getInbox.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { ownWakesStillToCome } from "../wakes/wakes.ts";
 import { composeDocBlock } from "./docBlock.ts";
-import { composeTaskBlock } from "./taskBlock.ts";
+import { answeredInPassing, composeTaskBlock } from "./taskBlock.ts";
 import {
   isOwnWake,
   isWorkroomOfTaskAsking,
@@ -363,6 +363,8 @@ export async function composeDelivery(
     };
   }
 
+  // The person a Task of the agent's waits on may answer in a plain message, which ends no wait (T-397).
+  const passing = conversation.kind === "task" && conversation.ownTask ? await answeredInPassing(db, conversation.id, fitting) : "";
   const attributes = conversationAttributes(conversation, (await parentOf(db, agent.id, conversation))?.target);
   const block =
     fitting.length === 0 ? "" : `<pier-messages ${attributes}>\n${fitting.map((row) => shown(row, threadOf(conversation))).join("\n\n")}\n</pier-messages>`;
@@ -374,7 +376,7 @@ export async function composeDelivery(
   return {
     ...result,
     from: after,
-    text: [task?.text ?? doc ?? "", retried, earlier, why, ahead, role, block, more, elsewhere].filter((part) => part !== "").join("\n\n"),
+    text: [task?.text ?? doc ?? "", retried, earlier, why, ahead, role, block, passing, more, elsewhere].filter((part) => part !== "").join("\n\n"),
     seen: [
       {
         ...seenHere(fitting),

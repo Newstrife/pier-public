@@ -60,10 +60,10 @@ export function DocTopToc({
                   type="button"
                   aria-current={active ? "location" : undefined}
                   onClick={() => onSelect(item.slug)}
-                  className={`flex w-full items-center rounded-r-md border-l-2 py-1 pr-2.5 text-left text-[13px] leading-snug transition-colors ${TOC_INDENT_CLASS[item.indent]} ${
+                  className={`flex w-full items-center rounded-md py-1 pr-2.5 text-left text-[13px] leading-snug transition-colors ${TOC_INDENT_CLASS[item.indent]} ${
                     active
-                      ? "border-signal-500 bg-signal-50/70 font-semibold text-ink-950 dark:bg-ink-800/80 dark:text-white"
-                      : "border-transparent text-ink-600 hover:bg-ink-100/70 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800/60 dark:hover:text-white"
+                      ? "bg-ink-200/60 font-semibold text-ink-950 dark:bg-ink-800/80 dark:text-white"
+                      : "text-ink-600 hover:bg-ink-100/70 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800/60 dark:hover:text-white"
                   }`}
                 >
                   <span className="min-w-0 flex-1 break-words">
@@ -106,10 +106,10 @@ export function DocSideToc({
                 type="button"
                 aria-current={active ? "location" : undefined}
                 onClick={() => onSelect(item.slug)}
-                className={`flex w-full items-start rounded-r-md border-l-2 py-1 pr-2 text-left text-[13px] leading-snug transition-colors ${TOC_INDENT_CLASS[item.indent]} ${
+                className={`flex w-full items-start rounded-md py-1 pr-2 text-left text-[13px] leading-snug transition-colors ${TOC_INDENT_CLASS[item.indent]} ${
                   active
-                    ? "border-signal-500 bg-signal-50/70 font-semibold text-ink-950 dark:bg-ink-800/80 dark:text-white"
-                    : "border-transparent text-ink-600 hover:bg-ink-100/70 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800/50 dark:hover:text-ink-100"
+                    ? "bg-ink-200/60 font-semibold text-ink-950 dark:bg-ink-800/80 dark:text-white"
+                    : "text-ink-600 hover:bg-ink-100/70 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800/50 dark:hover:text-ink-100"
                 }`}
               >
                 <span className="min-w-0 flex-1 break-words">{item.text}</span>

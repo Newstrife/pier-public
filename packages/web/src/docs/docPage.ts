@@ -221,7 +221,7 @@ export interface DocCommentsToggleDescription {
 
 /**
  * Tooltip and badge for the Doc header's `Comments` sidebar toggle:
- * - Open threads show their count (highlighted in signal orange while collapsed so unresolved feedback is never missed).
+ * - Open threads show their count (highlighted in coral while collapsed so unresolved feedback is never missed).
  * - When all published threads are resolved, unpublished personal drafts show an amber count while collapsed.
  * - An unseen direct review notification (`hasUnseenActivity`) on a Doc whose threads were already resolved still surfaces `"new"` while collapsed.
  */

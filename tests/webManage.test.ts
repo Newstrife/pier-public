@@ -558,4 +558,143 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await context.close();
     }
   }, 45_000);
+
+  it("keeps Account limits' Refresh and Token usage's Reload still while Runs change (T-424)", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    // The page's event sockets, so the test can say "a Run changed" as the server does, many times over.
+    await page.addInitScript(`(() => {
+      const NativeWebSocket = window.WebSocket;
+      const sockets = [];
+      window.__pierManageTestSockets = sockets;
+      window.WebSocket = class extends NativeWebSocket {
+        constructor(url, protocols) {
+          super(url, protocols);
+          sockets.push(this);
+        }
+      };
+    })()`);
+    const runsChange = (): Promise<unknown> =>
+      page.evaluate(`(() => {
+        for (const ws of window.__pierManageTestSockets ?? []) {
+          if (ws.readyState === WebSocket.OPEN) ws.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run:status" }) }));
+        }
+      })()`);
+    // Records every change to the buttons labelled so: a flash is one, and there should be none.
+    const watchButtons = (label: string): Promise<unknown> =>
+      page.evaluate(`(() => {
+        const changes = [];
+        window.__pierButtonChanges = changes;
+        let watched = 0;
+        for (const button of document.querySelectorAll("button")) {
+          if (button.textContent !== ${JSON.stringify(label)}) continue;
+          watched += 1;
+          new MutationObserver(() => changes.push(button.disabled + " " + button.textContent)).observe(button, { attributes: true, childList: true, characterData: true, subtree: true });
+        }
+        return watched;
+      })()`);
+    const buttonChanges = (): Promise<unknown> => page.evaluate("window.__pierButtonChanges");
+
+    await page.route("**/api/runners", async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as { runners: Record<string, unknown>[] };
+      await route.fulfill({
+        response,
+        json: {
+          runners: json.runners.map((runner) => ({
+            ...runner,
+            online: true,
+            accepts_work: true,
+            runtimes: { codex: { status: "ok", models: [] }, antigravity: { status: "ok", models: [] } },
+          })),
+        },
+      });
+    });
+    // Slow answers, so that any read asked again would show on the page while it is under way.
+    const usageReads: string[] = [];
+    await page.route(
+      (url) => url.pathname.includes("/runtime-usage/"),
+      async (route) => {
+        const url = new URL(route.request().url());
+        usageReads.push(url.pathname + url.search);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const parts = url.pathname.split("/");
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          // No `limit` here: the card shows the account's wait for a limit from the Runs.
+          json: {
+            runner_id: parts[3],
+            runtime: parts[5],
+            read_at: new Date().toISOString(),
+            can_redeem: false,
+            usage: { status: "available", windows: [{ label: "5-hour window", used_ratio: 0.42 }] },
+          },
+        });
+      },
+    );
+    let workspaceReads = 0;
+    await page.route(
+      (url) => url.pathname === "/api/usage",
+      async (route) => {
+        workspaceReads += 1;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await route.fulfill({ response: await route.fetch() });
+      },
+    );
+
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await expect.poll(() => page.evaluate("(window.__pierManageTestSockets ?? []).some((ws) => ws.readyState === WebSocket.OPEN)")).toBe(true);
+
+      const computersSection = page.locator("section#manage-computers");
+      await computersSection.getByRole("button", { name: "Account limits on workstation-local" }).click();
+      const codexCard = computersSection.getByRole("article", { name: "Codex usage" });
+      const antigravityCard = computersSection.getByRole("article", { name: "Antigravity usage" });
+      await codexCard.getByText("5-hour window").waitFor();
+      await antigravityCard.getByText("5-hour window").waitFor();
+      expect((await antigravityCard.getByRole("status").first().textContent()) ?? "").toContain("Antigravity on workstation-local is rate limited for now.");
+      expect(usageReads).toHaveLength(2);
+
+      expect(await watchButtons("Refresh")).toBe(2);
+      for (let change = 0; change < 6; change += 1) {
+        await runsChange();
+        await page.waitForTimeout(150);
+      }
+      await page.waitForTimeout(600);
+      expect(await buttonChanges()).toEqual([]);
+      expect(usageReads).toHaveLength(2);
+      // The limit still shows: it came with the Runs read again.
+      expect((await antigravityCard.textContent()) ?? "").toContain("is rate limited for now");
+
+      // Refresh still reads the runtime again, and says so while it does.
+      await codexCard.getByRole("button", { name: "Refresh" }).click();
+      await codexCard.getByRole("button", { name: "Reading…" }).waitFor();
+      await codexCard.getByRole("button", { name: "Refresh" }).waitFor();
+      expect(usageReads.at(-1)).toMatch(/\/runtime-usage\/codex\?refresh=true$/);
+
+      // Token usage is read again with the Runs, unseen: Reload neither greys out nor says "Reading…".
+      await page.goto(`${server.url}/#/manage/usage`, { waitUntil: "networkidle" });
+      const reload = page.getByRole("button", { name: "Reload" });
+      await reload.waitFor();
+      await expect.poll(() => reload.isEnabled()).toBe(true);
+      const before = workspaceReads;
+      expect(await watchButtons("Reload")).toBe(1);
+      for (let change = 0; change < 4; change += 1) {
+        await runsChange();
+        await page.waitForTimeout(150);
+      }
+      await expect.poll(() => workspaceReads).toBeGreaterThan(before);
+      await page.waitForTimeout(600);
+      expect(await buttonChanges()).toEqual([]);
+
+      // Asked for, it says so.
+      await reload.click();
+      await page.getByRole("button", { name: "Reading…" }).waitFor();
+      await page.getByRole("button", { name: "Reload" }).waitFor();
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 });

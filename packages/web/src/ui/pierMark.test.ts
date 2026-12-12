@@ -6,10 +6,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { GATHER_PETALS } from "../pwa/beaconFavicon.ts";
 import { PierMark, Wordmark } from "./bits.tsx";
-
-const COVE_PIER_PATH =
-  "M 7.40 3.57 V 6.30 A 3.60 3.60 0 0 0 11.00 9.90 H 14.85 A 1.45 1.45 0 0 1 14.85 12.80 H 2.43 A 9.6 9.6 0 0 1 7.40 3.57 Z M 2.88 15.00 H 21.12 A 9.6 9.6 0 0 1 19.97 17.35 H 4.03 A 9.6 9.6 0 0 1 2.88 15.00 Z M 5.54 19.10 H 18.46 A 9.6 9.6 0 0 1 5.54 19.10 Z";
 
 interface DecodedPng {
   readonly width: number;
@@ -102,54 +100,56 @@ function decodePng(bytes: Uint8Array): DecodedPng {
 }
 
 describe("PierMark and static brand icons", () => {
-  it("renders the analytic 2D cove-and-pier path and signal beacon without clipPath IDs", () => {
+  it("renders the three petals and the round beacon without clipPath IDs", () => {
     const markHtml = renderToStaticMarkup(createElement(PierMark));
-    expect(markHtml).toContain('viewBox="0 0 24 24"');
-    expect(markHtml).toContain(`d="${COVE_PIER_PATH}"`);
+    expect(markHtml).toContain('viewBox="0 0 32 32"');
+    expect(markHtml).toContain(`d="${GATHER_PETALS}"`);
     expect(markHtml).toContain('fill="currentColor"');
-    expect(markHtml).toContain('cx="16.2"');
-    expect(markHtml).toContain('cy="6.22"');
-    expect(markHtml).toContain('r="2.45"');
-    expect(markHtml).toContain('class="fill-signal-500"');
+    expect(markHtml).toContain('cx="24"');
+    expect(markHtml).toContain('cy="8"');
+    expect(markHtml).toContain('r="7"');
+    expect(markHtml).toContain('class="fill-beacon"');
     expect(markHtml).not.toContain("clipPath");
     expect(markHtml).not.toContain(" id=");
 
     const wordmarkHtml = renderToStaticMarkup(createElement(Wordmark, { large: true }));
     expect(wordmarkHtml).toContain("Pier");
-    expect(wordmarkHtml).toContain(`d="${COVE_PIER_PATH}"`);
+    expect(wordmarkHtml).toContain("lowercase");
+    expect(wordmarkHtml).toContain('r="8" fill="transparent"');
+    expect(wordmarkHtml).toContain(`d="${GATHER_PETALS}"`);
     expect(wordmarkHtml).not.toContain("clipPath");
     expect(wordmarkHtml).not.toContain(" id=");
   });
 
-  it("renders Morse beacon phases inside the existing 24x24 viewBox without clipPath or IDs", () => {
+  it("renders Morse beacon phases inside the 32x32 viewBox without clipPath or IDs", () => {
     const onHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "on" }));
-    expect(onHtml).toContain('viewBox="0 0 24 24"');
+    expect(onHtml).toContain('viewBox="0 0 32 32"');
     expect(onHtml).toContain('data-beacon-phase="on"');
-    expect(onHtml).toContain('r="4.1"');
-    expect(onHtml).toContain('class="fill-signal-500"');
+    expect(onHtml).toContain('r="7" fill="none" stroke-width="2"');
+    expect(onHtml).toContain('class="fill-beacon"');
     expect(onHtml).not.toContain("clipPath");
     expect(onHtml).not.toContain(" id=");
 
     const offHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "off" }));
     expect(offHtml).toContain('data-beacon-phase="off"');
     expect(offHtml).toContain("opacity-20");
-    expect(offHtml).not.toContain('r="4.1"');
+    expect(offHtml).not.toContain('r="7" fill="none" stroke-width="2"');
 
     const ackHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "acknowledged" }));
     expect(ackHtml).toContain('data-beacon-phase="acknowledged"');
-    expect(ackHtml).toContain('r="4.1"');
-    expect(ackHtml).toContain('class="fill-signal-500"');
+    expect(ackHtml).toContain('r="7" fill="none" stroke-width="2"');
+    expect(ackHtml).toContain('class="fill-beacon"');
   });
 
-  it("keeps favicon.svg in lockstep with PierMark geometry on a 32x32 dark-ink tile", () => {
+  it("keeps favicon.svg in lockstep with PierMark geometry on a 32x32 peach tile", () => {
     const faviconPath = fileURLToPath(new URL("../../public/favicon.svg", import.meta.url));
     const faviconSvg = readFileSync(faviconPath, "utf8");
     expect(faviconSvg).toContain('viewBox="0 0 32 32"');
-    expect(faviconSvg).toContain('<rect width="32" height="32" rx="7" fill="#1b2029"/>');
-    expect(faviconSvg).toContain('transform="translate(4 4)"');
-    expect(faviconSvg).toContain(`d="${COVE_PIER_PATH}"`);
-    expect(faviconSvg).toContain('fill="#f6f3ee"');
-    expect(faviconSvg).toContain('<circle cx="16.2" cy="6.22" r="2.45" fill="#e8562a"/>');
+    expect(faviconSvg).toContain('<rect width="32" height="32" rx="7" fill="#ffcbc0"/>');
+    expect(faviconSvg).toContain('transform="translate(5 5) scale(0.6875)"');
+    expect(faviconSvg).toContain(`d="${GATHER_PETALS}"`);
+    expect(faviconSvg).toContain('fill="#4b213d"');
+    expect(faviconSvg).toContain('<circle cx="24" cy="8" r="7" fill="#e83c50"/>');
     expect(faviconSvg).not.toContain("clipPath");
   });
 
@@ -167,7 +167,7 @@ describe("PierMark and static brand icons", () => {
       expect([spec.file, png.width, png.height]).toEqual([spec.file, spec.size, spec.size]);
 
       let minAlpha = 255;
-      let hasWarmInk = false;
+      let hasPetals = false;
       let hasSignalBeacon = false;
       let maxForegroundRadius = 0;
       const center = (spec.size - 1) / 2;
@@ -183,20 +183,20 @@ describe("PierMark and static brand icons", () => {
             const a = row[base + 3] ?? 0;
             if (a < minAlpha) minAlpha = a;
           }
-          const isBackground = r === 0x1b && g === 0x20 && b === 0x29;
+          const isBackground = r === 0xff && g === 0xcb && b === 0xc0;
           if (!isBackground) {
             const distance = Math.hypot(x - center, y - center);
             if (distance > maxForegroundRadius) maxForegroundRadius = distance;
-            if (r > 235 && g > 230 && b > 225) hasWarmInk = true;
-            if (r > 220 && g > 75 && g < 100 && b < 60) hasSignalBeacon = true;
+            if (r === 0x4b && g === 0x21 && b === 0x3d) hasPetals = true;
+            if (r === 0xe8 && g === 0x3c && b === 0x50) hasSignalBeacon = true;
           }
         }
       }
 
       const topLeft = png.rows[0]!;
-      expect([spec.file, topLeft[0], topLeft[1], topLeft[2]]).toEqual([spec.file, 0x1b, 0x20, 0x29]);
+      expect([spec.file, topLeft[0], topLeft[1], topLeft[2]]).toEqual([spec.file, 0xff, 0xcb, 0xc0]);
       expect([spec.file, minAlpha]).toEqual([spec.file, 255]);
-      expect([spec.file, hasWarmInk, hasSignalBeacon]).toEqual([spec.file, true, true]);
+      expect([spec.file, hasPetals, hasSignalBeacon]).toEqual([spec.file, true, true]);
 
       if (spec.maskable) {
         const safeRadius = spec.size * 0.4;

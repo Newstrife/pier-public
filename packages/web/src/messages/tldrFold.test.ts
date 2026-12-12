@@ -15,6 +15,23 @@ describe("foldedTldr", () => {
     expect(foldedTldr(`> TL;DR: someone else's.\n\n${BODY}`)).toBeUndefined();
   });
 
+  it("carries the TL;DR on to the line where Markdown opened on it closes, so no mark is left open", () => {
+    const folded = foldedTldr(`TL;DR: the deploy **failed on\na missing migration**; please approve PR 81.\nNext line.\n\n${BODY}`);
+    expect(folded).toBe("TL;DR: the deploy **failed on\na missing migration**; please approve PR 81.");
+    const html = renderToStaticMarkup(createElement(Markdown, { text: folded ?? "" }));
+    expect(html).toContain("please approve");
+    expect(html).not.toContain("**");
+
+    const code = foldedTldr(`- TL;DR: run \`pier task\nanswer\` and \`pier wake\`\n  then wait.\n- detail\n\n${BODY}`);
+    expect(code).toBe("- TL;DR: run `pier task\nanswer` and `pier wake`");
+  });
+
+  it("folds lines written one under another, which make one paragraph, to the TL;DR line alone", () => {
+    expect(foldedTldr(`TL;DR: the deploy failed; approve PR 81.\nSource: T-403.\nWhere: tldrFold.ts.\n\n${BODY}`))
+      .toBe("TL;DR: the deploy failed; approve PR 81.");
+    expect(foldedTldr(`**TL;DR:** merged.\n**Next:** nothing.\n\n${BODY}`)).toBe("**TL;DR:** merged.");
+  });
+
   it("keeps the message's link definitions, so a reference link in the TL;DR line stays a link", () => {
     const text = `TL;DR: please approve [the change][pr].\n\n${BODY}\n\n[pr]: https://example.com/change\n  [ci]: https://example.com/ci "CI"`;
     const folded = foldedTldr(text);

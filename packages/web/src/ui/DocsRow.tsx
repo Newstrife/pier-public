@@ -21,12 +21,24 @@ const STATUS_TONE = {
 
 function rowSurfaceClass(row: DocIndexRowView): string {
   if (row.needsMe) {
-    return "border-l-amber-500 bg-amber-50/35 hover:bg-amber-50/70 dark:bg-amber-950/20 dark:hover:bg-amber-950/35";
+    return "bg-amber-50/70 hover:bg-amber-50 dark:bg-amber-950/30 dark:hover:bg-amber-950/45";
   }
   if (row.hasUnread) {
-    return "border-l-ink-300 bg-white dark:border-l-ink-600 hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
+    return "bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
   }
-  return "border-l-transparent bg-white hover:bg-ink-50/85 dark:bg-transparent dark:hover:bg-ink-800/45";
+  return "bg-white hover:bg-ink-50/85 dark:bg-transparent dark:hover:bg-ink-800/45";
+}
+
+/** The dot before a detail of the row: a fixed width, which the row's second line pulls out of sight (`-ml-3.5`). */
+function Dot() {
+  return (
+    <span
+      aria-hidden="true"
+      className="w-2 shrink-0 text-center font-sans text-ink-300 dark:text-ink-600"
+    >
+      ·
+    </span>
+  );
 }
 
 /** One Doc in `#/docs`: its number, title and status, then its Home, folder, version, author and comments. */
@@ -50,10 +62,10 @@ export function DocIndexRow({
         href={hashForDoc(doc.ref)}
         data-doc-row={doc.ref}
         onClick={onOpen}
-        className={`block min-h-11 border-l-[3px] px-3 py-2.5 transition-colors focus-visible:-outline-offset-2 ${rowSurfaceClass(row)}`}
+        className={`block min-h-11 px-3 py-2.5 transition-colors focus-visible:-outline-offset-2 ${rowSurfaceClass(row)}`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="w-13 shrink-0">
+          <span className="shrink-0 sm:w-13">
             <span className={REF}>{doc.ref}</span>
           </span>
           <span
@@ -78,85 +90,77 @@ export function DocIndexRow({
             <UnreadBadge unread={row.unread} />
           </span>
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-500 sm:pl-15.5 dark:text-ink-400">
-          {doc.home !== null ? (
-            <span className="inline-flex max-w-44 min-w-0 items-center gap-0.5">
-              <ChannelIcon
-                kind={row.isPrivateHome ? "private" : "channel"}
-                className="size-3 shrink-0 text-ink-400 dark:text-ink-500"
-              />
-              <span className="truncate">{row.homeLabel}</span>
-              {doc.home.archived_at != null && (
-                <span className="shrink-0 text-ink-400 dark:text-ink-500">
-                  (archived)
+        {/* Each detail leads with its dot; the line is pulled left by one dot and its gap and clipped, so a
+            line that wraps starts with a detail, not a dot (T-405). */}
+        <div className="mt-1 text-xs text-ink-500 sm:pl-15.5 dark:text-ink-400">
+          <div data-doc-row-details className="overflow-hidden">
+            <div className="-ml-3.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Dot />
+                {doc.home !== null ? (
+                  <span className="inline-flex max-w-44 min-w-0 items-center gap-0.5">
+                    <ChannelIcon
+                      kind={row.isPrivateHome ? "private" : "channel"}
+                      className="size-3 shrink-0 text-ink-400 dark:text-ink-500"
+                    />
+                    <span className="truncate">{row.homeLabel}</span>
+                    {doc.home.archived_at != null && (
+                      <span className="shrink-0 text-ink-400 dark:text-ink-500">
+                        (archived)
+                      </span>
+                    )}
+                    {row.isPrivateHome && (
+                      <span className="sr-only"> (private channel)</span>
+                    )}
+                  </span>
+                ) : (
+                  <span>Everyone</span>
+                )}
+              </span>
+              {doc.folder != null && doc.folder !== shownFolder && (
+                <span className="inline-flex max-w-52 min-w-0 items-center gap-1.5">
+                  <Dot />
+                  <Icon
+                    name="folder"
+                    className="size-3 shrink-0 text-ink-400 dark:text-ink-500"
+                  />
+                  <span className="sr-only">Folder </span>
+                  <span className="truncate">{doc.folder}</span>
                 </span>
               )}
-              {row.isPrivateHome && (
-                <span className="sr-only"> (private channel)</span>
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                <Dot />
+                <span>
+                  v{doc.version}
+                  {doc.status === "working" && doc.settled_version !== null
+                    ? ` (settled v${doc.settled_version})`
+                    : ""}
+                </span>
+              </span>
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Dot />
+                <span className="max-w-36 truncate">@{doc.created_by}</span>
+              </span>
+              {doc.open_comments > 0 && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Dot />
+                  <span
+                    className={
+                      row.needsMe
+                        ? "font-medium text-amber-700 dark:text-amber-400"
+                        : ""
+                    }
+                  >
+                    {doc.open_comments} open{" "}
+                    {doc.open_comments === 1 ? "comment" : "comments"}
+                  </span>
+                </span>
               )}
-            </span>
-          ) : (
-            <span>Everyone</span>
-          )}
-          {doc.folder != null && doc.folder !== shownFolder && (
-            <span className="inline-flex max-w-52 min-w-0 items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="text-ink-300 dark:text-ink-600"
-              >
-                ·
+              <span className="ml-auto shrink-0 font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
+                {formatTime(doc.updated_at)}
               </span>
-              <Icon
-                name="folder"
-                className="size-3 text-ink-400 dark:text-ink-500"
-              />
-              <span className="sr-only">Folder </span>
-              <span className="truncate">{doc.folder}</span>
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
-            <span
-              aria-hidden="true"
-              className="font-sans text-ink-300 dark:text-ink-600"
-            >
-              ·
-            </span>
-            <span>
-              v{doc.version}
-              {doc.status === "working" && doc.settled_version !== null
-                ? ` (settled v${doc.settled_version})`
-                : ""}
-            </span>
-          </span>
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            <span aria-hidden="true" className="text-ink-300 dark:text-ink-600">
-              ·
-            </span>
-            <span className="max-w-36 truncate">@{doc.created_by}</span>
-          </span>
-          {doc.open_comments > 0 && (
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="text-ink-300 dark:text-ink-600"
-              >
-                ·
-              </span>
-              <span
-                className={
-                  row.needsMe
-                    ? "font-medium text-amber-700 dark:text-amber-400"
-                    : ""
-                }
-              >
-                {doc.open_comments} open{" "}
-                {doc.open_comments === 1 ? "comment" : "comments"}
-              </span>
-            </span>
-          )}
-          <span className="ml-auto shrink-0 font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
-            {formatTime(doc.updated_at)}
-          </span>
+            </div>
+          </div>
         </div>
       </a>
     </li>

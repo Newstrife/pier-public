@@ -151,7 +151,7 @@ describe("Service Worker static shell routing and cache lifecycle", () => {
       "/index.html",
       "/manifest.webmanifest",
       "/assets/vendor-react-same.js",
-      "/assets/ibm-plex-sans-latin-wght-normal-same.woff2",
+      "/assets/nunito-sans-latin-wght-normal-same.woff2",
       "/assets/index-v1.js",
     ]);
     fetched.length = 0;
@@ -161,7 +161,7 @@ describe("Service Worker static shell routing and cache lifecycle", () => {
       "/index.html",
       "/manifest.webmanifest",
       "/assets/vendor-react-same.js",
-      "/assets/ibm-plex-sans-latin-wght-normal-same.woff2",
+      "/assets/nunito-sans-latin-wght-normal-same.woff2",
       "/assets/index-v2.js",
     ]);
 

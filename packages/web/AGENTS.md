@@ -23,6 +23,10 @@ Facts about the web client and its browser tests that CI or real devices enforce
 - Dates and times go through `src/time.ts`, which applies the display time zone. `tests/architecture.test.ts` fails on `Intl.DateTimeFormat`, `toLocaleDateString`, `toLocaleTimeString`, local `Date` getters such as `getHours`, and date `toLocaleString` anywhere else in `src/`, comments included.
 - An `Enter` or `Escape` handler on a text field uses `useCompositionTracker` from `src/ui/KeyboardShortcuts.tsx`, not only `event.nativeEvent.isComposing`: WebKit fires `compositionend` before the `keydown` that confirms an IME candidate.
 
+## Look
+
+- No colored bar on the left edge (`border-l-*` in a color, `shadow-[inset_Npx_0_…]`) to mark a selected, unread, waiting or highlighted row or card: the owner reads it as generated-UI filler. Show the state with the surface (fill, a raised white row, a hairline ring), the weight or color of the text, an icon or a badge. A thin gray left rule stays for what is quoted or nested: Markdown block quotes, quoted replies, indented sub-lists.
+
 ## Tailwind v4
 
 - `.inline-flex` overrides `.hidden`. To hide a button built from an `inline-flex` preset in `src/ui/bits.tsx` below a breakpoint, use `max-md:hidden` / `max-lg:hidden`, not `hidden md:inline-flex`.

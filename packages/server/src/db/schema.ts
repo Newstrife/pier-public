@@ -307,6 +307,8 @@ export const readStates = pgTable(
      * their pins stay in the order they chose across devices.
      */
     pinnedAt: timestamp("pinned_at", { withTimezone: true }),
+    /** Where the actor put the conversation in the sidebar section it is in now; null until placed (protocol/sidebar.ts). */
+    sidebarPosition: integer("sidebar_position"),
     /** Until when `pier read` showed what refers to a Task, Doc or thread; `-infinity` before (refs/withRead.ts only). */
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(sql`'-infinity'`),
   },
@@ -314,6 +316,7 @@ export const readStates = pgTable(
     primaryKey({ columns: [table.actorId, table.targetKind, table.targetId] }),
     check("read_states_target_kind_check", isOneOf(table.targetKind, READ_TARGET_KINDS)),
     check("read_states_pinned_target_check", sql`${table.pinnedAt} IS NULL OR ${table.targetKind} = 'conv'`),
+    check("read_states_sidebar_position_target_check", sql`${table.sidebarPosition} IS NULL OR ${table.targetKind} = 'conv'`),
   ],
 );
 
@@ -375,6 +378,27 @@ export const messageReceipts = pgTable(
   (table) => [
     primaryKey({ columns: [table.messageId, table.actorId] }),
     index("idx_message_receipts_unread").on(table.actorId).where(sql`${table.readAt} IS NULL`),
+  ],
+);
+
+/**
+ * The messages an actor saved to come back to (T-410), shown newest first in the web page's Saved. Saving the
+ * root message of a thread saves the thread. A row outlives its message (`message_id` set to null) and the
+ * actor's sight of it, so it can still be listed as no longer visible and removed by its own `id`.
+ */
+export const savedMessages = pgTable(
+  "saved_messages",
+  {
+    id: id(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    messageId: uuid("message_id").references(() => messages.id, { onDelete: "set null" }),
+    savedAt: timestamp("saved_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("saved_messages_actor_id_message_id_key").on(table.actorId, table.messageId),
+    index("idx_saved_messages_actor_saved_at").on(table.actorId, table.savedAt.desc(), table.id.desc()),
   ],
 );
 

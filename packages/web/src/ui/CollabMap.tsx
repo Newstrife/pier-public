@@ -1,9 +1,9 @@
-import { useMemo } from "react";
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { CollabEdgeDto, CollabResponse } from "@pier/shared/protocol";
 
 import { compactCount, exactCount } from "../agents/agentDetails.ts";
-import { dealingsOf, describeCounts, layout, lineOpacity, MAP_SIZE, MAP_WIDTH, ringLabels, totalOf } from "../collab/graph.ts";
+import { dealingsOf, describeCounts, LABEL_SIZE, labelSize, layout, lineOpacity, MAP_HEIGHT, MAP_SIZE, MAP_WIDTH, ringLabels, totalOf } from "../collab/graph.ts";
 import { Icon } from "./bits.tsx";
 import { Select } from "./kit.tsx";
 
@@ -14,7 +14,25 @@ export const sameEdge = (selected: Selected | undefined, edge: Pick<CollabEdgeDt
 
 const BLUE = "text-sky-700 dark:text-sky-400";
 const TEAL = "text-teal-600 dark:text-teal-400";
-const ORANGE = "text-signal-600 dark:text-signal-400";
+const SIGNAL = "text-signal-600 dark:text-signal-400";
+
+/** The names' size for the map as it is drawn now: larger in the SVG's units when the map is drawn small, as on a phone. */
+function useLabelSize(svgRef: RefObject<SVGSVGElement | null>): number {
+  const [size, setSize] = useState(LABEL_SIZE);
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (svg === null) return;
+    const measure = (): void => {
+      const { width, height } = svg.getBoundingClientRect();
+      setSize(labelSize(width, height));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, [svgRef]);
+  return size;
+}
 
 export function CollabMap({
   data,
@@ -35,7 +53,9 @@ export function CollabMap({
   const actor = focus?.kind === "actor" ? focus.handle : undefined;
   const line = focus === undefined ? paths[0] : paths.find(({ edge }) => sameEdge(focus, edge));
   const priority = actor !== undefined ? [actor] : line ? [line.edge.from, line.edge.to] : [];
-  const labels = ringLabels(nodes, priority);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const size = useLabelSize(svgRef);
+  const labels = ringLabels(nodes, priority, size);
   const center = MAP_SIZE / 2;
   const person = nodes.find((node) => node.actor.handle === actor);
   const sent = person && exactCount(totalOf(dealingsOf(person.actor.handle, data.edges).out));
@@ -58,7 +78,8 @@ export function CollabMap({
         />
       </div>
       <svg
-        viewBox={`${center - MAP_WIDTH / 2} -12 ${MAP_WIDTH} ${MAP_SIZE + 24}`}
+        ref={svgRef}
+        viewBox={`${center - MAP_WIDTH / 2} -12 ${MAP_WIDTH} ${MAP_HEIGHT}`}
         role="img"
         aria-label={`Who reached whom. ${paths.length} connections between ${nodes.length} participants. Use the list or participant picker to inspect them.`}
         className="mx-auto block max-h-[60dvh] w-full max-w-[680px] touch-manipulation select-none"
@@ -73,7 +94,7 @@ export function CollabMap({
           const outgoing = actor === edge.from;
           const related = outgoing || actor === edge.to;
           const base = lineOpacity(total, paths[0]?.total ?? 1, paths.length);
-          const tone = highlight ? ORANGE : related && !outgoing ? TEAL : BLUE;
+          const tone = highlight ? SIGNAL : related && !outgoing ? TEAL : BLUE;
           const opacity = highlight || related ? 1 : focus ? Math.min(0.07, base / 4) : base;
           const target: Selected = { kind: "edge", from: edge.from, to: edge.to };
           return (
@@ -95,7 +116,7 @@ export function CollabMap({
         })}
         {/* Paint the focused arrow above crossings without moving its pointer target. */}
         {line && (
-          <g pointerEvents="none" className={ORANGE}>
+          <g pointerEvents="none" className={SIGNAL}>
             <path d={line.d} fill="none" stroke="currentColor" strokeWidth={Math.max(2.5, line.width)} />
             <polygon points={line.head} fill="currentColor" />
             {focus && line.fitsCount && (
@@ -135,7 +156,7 @@ export function CollabMap({
                 </text>
               )}
               {label && (
-                <text x={label.x} y={label.y} dominantBaseline="central" className={`font-mono text-[18px] ${lit ? "fill-signal-700 font-semibold dark:fill-signal-300" : "fill-ink-700 dark:fill-ink-200"}`}>
+                <text x={label.x} y={label.y} dominantBaseline="central" fontSize={size} className={`font-mono ${lit ? "fill-signal-700 font-semibold dark:fill-signal-300" : "fill-ink-700 dark:fill-ink-200"}`}>
                   {label.text}
                 </text>
               )}
@@ -147,7 +168,7 @@ export function CollabMap({
         {line ? (
           <button type="button" onClick={() => onSelect({ kind: "edge", from: line.edge.from, to: line.edge.to })}
             className="flex w-full items-center gap-2 text-left">
-            <span className={`shrink-0 font-medium ${ORANGE}`}>{focus ? "Connection" : "Busiest"}</span>
+            <span className={`shrink-0 font-medium ${SIGNAL}`}>{focus ? "Connection" : "Busiest"}</span>
             <span className="min-w-0 flex-1 wrap-anywhere text-sm font-semibold text-ink-900 dark:text-ink-100">@{line.edge.from} → @{line.edge.to}</span>
             <span className="text-sm font-semibold tabular-nums">{exactCount(totalOf(line.edge))}</span>
             <Icon name="next" />

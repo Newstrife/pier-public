@@ -38,8 +38,9 @@ export interface UsageTokens {
  * An estimate in US dollars at the API's list prices, whatever the account actually pays (a subscription pays
  * none of it per token). `partial` leaves out what could not be priced: tokens of a model the price list does not
  * have or that no model was named for, such as sub-agents', and input not known to be new or a cache write. Cache
- * writes are priced at the 5-minute rate (`estimate.cache_write_rate`); writes kept for an hour cost more, so a
- * cost with cache writes in it is a lower bound and `partial` as well.
+ * writes are priced at the shortest-lived rate a model's list has (`estimate.cache_write_rate`), and a model priced
+ * request by request (by its length or the time of day) at its lowest tier; writes kept longer, and requests in a
+ * higher tier, cost more, so a cost with either in it is a lower bound and `partial` as well.
  */
 export interface UsageCost {
   readonly usd: number | null;
@@ -144,13 +145,14 @@ export interface AgentUsageResponse {
   /** The earliest start of a Run counted; null for `all`. */
   readonly since: string | null;
   /**
-   * Costs are always estimates at the API's list prices, of the price list named, with every cache write priced at
-   * the 5-minute rate as the lower bound.
+   * Costs are always estimates at the API's standard list prices, each Run's with the list current when it started
+   * (`current_price_version` is the one Runs start with now), with every cache write priced at the shortest-lived
+   * rate of its model (Anthropic and Kimi: 5 minutes; OpenAI: 30 minutes; others: the input rate) as the lower bound.
    */
   readonly estimate: {
     readonly basis: "api_list_price";
     readonly current_price_version: string;
-    readonly cache_write_rate: "5m";
+    readonly cache_write_rate: "shortest";
   };
   /** Every Run of the agent that started in the period. */
   readonly total: UsageSummaryDto;

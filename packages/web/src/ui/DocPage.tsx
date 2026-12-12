@@ -1583,7 +1583,7 @@ function Comments({
           (activeQuote.ok ? (
             <div
               data-doc-attached-quote
-              className="flex items-start gap-1.5 rounded-md border border-ink-200/80 border-l-2 border-l-signal-500 bg-white px-2.5 py-1.5 text-xs text-ink-700 dark:border-ink-800 dark:border-l-signal-400 dark:bg-ink-900 dark:text-ink-300"
+              className="flex items-start gap-1.5 rounded-md border border-ink-200/80 bg-white px-2.5 py-1.5 text-xs text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300"
             >
               <p className="min-w-0 flex-1 line-clamp-2 break-words">{activeQuote.quote}</p>
               <button
@@ -1705,7 +1705,7 @@ function ThreadView({
       className={`scroll-mt-4 rounded-lg border p-2.5 ${cardSurface}`}
     >
       {anchor !== null && resolvedAnchor !== null && (
-        <div className="mb-2 rounded-r-md border-l-2 border-signal-400 bg-ink-50/80 px-2 py-1 text-xs break-words text-ink-600 dark:bg-ink-800/60 dark:text-ink-300">
+        <div className="mb-2 border-l-2 border-ink-300 px-2 py-0.5 text-xs break-words text-ink-600 dark:border-ink-600 dark:text-ink-300">
           {!editing && resolvedAnchor.kind === "quote" ? (
             <button
               type="button"

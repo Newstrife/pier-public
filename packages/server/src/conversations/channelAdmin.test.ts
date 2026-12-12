@@ -324,7 +324,7 @@ async function git(caller: { readonly token: string }, handle: string): Promise<
 }
 
 describe("what being an admin gives an agent besides channels", () => {
-  it("is nothing: on every check that lets an owner or admin through, an admin agent fares as a member agent", async () => {
+  it("is nothing more: on every other check that lets an owner or admin through, an admin agent fares as a member agent", async () => {
     const member = await database.db.transaction((tx) => createActor(tx, "agent"));
     const run = await database.db.transaction((tx) => startRun(tx, workspace));
     const task = await api.createTask(workspace.owner, { title: "Deploy it", assignee: workspace.agent.handle });
@@ -337,7 +337,6 @@ describe("what being an admin gives an agent besides channels", () => {
       ["stop a Run", (caller) => api.call(caller.token, "POST", `/api/runs/${run.id}/stop`)],
       ["read a Run's transcript", (caller) => api.call(caller.token, "GET", `/api/runs/${run.id}/logs`)],
       ["ask a side question", (caller) => api.call(caller.token, "POST", `/api/runs/${run.id}/side-questions`, { body: { question: "Hi?" } })],
-      ["read runtime usage", (caller) => api.call(caller.token, "GET", `/api/runners/${workspace.runnerId}/runtime-usage/codex`)],
       ["spend a limit reset", (caller) => api.call(caller.token, "POST", `/api/runners/${workspace.runnerId}/runtime-usage/codex/limit-reset`, { body: { idempotency_key: randomUUID() } })],
       ["approve a Task", (caller) => api.decideTask(caller, ref, "approve")],
       ["read another agent's memory", (caller) => api.call(caller.token, "GET", `/api/agents/${workspace.agent.handle}/memory`)],
@@ -360,7 +359,7 @@ describe("what being an admin gives an agent besides channels", () => {
 });
 
 describe("one admin agent, from what it may do to what it may not (D-40 C)", () => {
-  it("lists machines, manages a channel it sees and asks for a change, but decides, reads and spends nothing of the owner's", async () => {
+  it("lists machines and reads their usage, manages a channel it sees and asks for a change, but decides, reads and spends nothing else of the owner's", async () => {
     const run = await database.db.transaction((tx) => startRun(tx, workspace));
     const [runner] = await database.db.select({ name: runners.name }).from(runners).where(eq(runners.id, workspace.runnerId));
 
@@ -383,6 +382,13 @@ describe("one admin agent, from what it may do to what it may not (D-40 C)", () 
     expect(asked.status, JSON.stringify(asked.body)).toBe(200);
     const request: TaskDto = asked.body.task;
     expect(request.waiting_action).toMatchObject({ kind: "create_agent" });
+
+    // It reads the machine's runtime usage, as it lists the machines (T-407): past the check, to a daemon that never answers.
+    const usage = await api.call(admin.token, "GET", `/api/runners/${workspace.runnerId}/runtime-usage/codex`);
+    expect(usage.error?.code).not.toBe("FORBIDDEN");
+    expect(usage.error?.message).toMatch(/did not report Codex's usage in time/);
+    const byMember = await api.call(workspace.agent.token, "GET", `/api/runners/${workspace.runnerId}/runtime-usage/codex`);
+    expect([byMember.status, byMember.error?.code]).toEqual([403, "FORBIDDEN"]);
 
     // What it may not: decide the request, read a Run's transcript, spend a limit reset, read another agent's memory.
     const seen = { waiting_event_id: request.waiting_event_id };

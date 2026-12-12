@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEventHandl
 
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
-import { COVE_PIER_PATH } from "../pwa/beaconFavicon.ts";
+import { GATHER_PETALS } from "../pwa/beaconFavicon.ts";
 import {
   createWordmarkMorseController,
   type MorseBeaconPhase,
@@ -211,7 +211,7 @@ export function ActionBadge({
   return (
     <span
       aria-label={`${indicator.count}${indicator.capped ? " or more" : ""} ${indicator.count === 1 ? "item needs" : "items need"} your attention`}
-      className={`inline-flex min-w-4.5 shrink-0 items-center justify-center rounded-md bg-amber-100 px-1 py-px text-center text-[11px] leading-4 font-semibold text-amber-900 tabular-nums dark:bg-amber-400/20 dark:text-amber-200 ${className}`}
+      className={`inline-flex min-w-4.5 shrink-0 items-center justify-center rounded-md bg-signal-100 px-1 py-px text-center text-[11px] leading-4 font-semibold text-signal-900 tabular-nums dark:bg-signal-400/20 dark:text-signal-200 ${className}`}
     >
       {indicator.count}
       {indicator.capped ? "+" : ""}
@@ -223,9 +223,9 @@ export function ActionBadge({
 export function Working({ label }: { readonly label: string }) {
   return (
     <span role="status" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-0.5">
-      <span className="size-1.5 rounded-full bg-signal-500 motion-safe:animate-pulse" />
-      <span className="size-1.5 rounded-full bg-signal-500 motion-safe:animate-pulse [animation-delay:200ms]" />
-      <span className="size-1.5 rounded-full bg-signal-500 motion-safe:animate-pulse [animation-delay:400ms]" />
+      <span className="size-1.5 rounded-full bg-working motion-safe:animate-pulse" />
+      <span className="size-1.5 rounded-full bg-working motion-safe:animate-pulse [animation-delay:200ms]" />
+      <span className="size-1.5 rounded-full bg-working motion-safe:animate-pulse [animation-delay:400ms]" />
     </span>
   );
 }
@@ -256,7 +256,7 @@ export const ICON_BUTTON_SM =
 /** Inputs, selects and text areas. Add the width. */
 export const FIELD =
   "min-w-0 rounded-md border border-ink-200 bg-white px-2.5 py-1 text-base leading-5 sm:text-sm shadow-xs outline-none transition-[border-color,box-shadow] placeholder:text-ink-400 focus:border-ink-400 focus:ring-3 focus:ring-ink-900/[0.06] dark:focus:border-ink-500 dark:focus:ring-white/[0.06] disabled:opacity-60 dark:border-ink-700 dark:bg-ink-950 dark:placeholder:text-ink-500";
-/** Ink, underlined in signal orange: a link without a second colour. */
+/** An underline in coral distinguishes links from body text. */
 export const LINK =
   "font-medium text-ink-900 underline decoration-signal-400 underline-offset-[3px] hover:decoration-2 dark:text-ink-50 dark:decoration-signal-500";
 export const ALERT = "text-sm break-words text-red-700 dark:text-red-400";
@@ -265,6 +265,7 @@ export const ALERT = "text-sm break-words text-red-700 dark:text-red-400";
 export const CHIP = "inline-flex items-center rounded-md px-1.5 py-px text-[11px] font-medium ring-1 ring-inset";
 export const TONE = {
   neutral: "bg-ink-50 text-ink-600 ring-ink-500/20 dark:bg-ink-800/60 dark:text-ink-300 dark:ring-ink-400/20",
+  signal: "bg-signal-50 text-signal-800 ring-signal-600/25 dark:bg-signal-950/60 dark:text-signal-300 dark:ring-signal-400/30",
   /** In motion: harbour blue. */
   sea: "bg-sky-50 text-sky-800 ring-sky-700/20 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-400/30",
   amber: "bg-amber-50 text-amber-800 ring-amber-600/25 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-400/30",
@@ -276,7 +277,7 @@ export const TONE = {
 export const REF =
   "inline-flex shrink-0 items-center rounded-sm border border-ink-300/80 px-1 font-mono text-[11px] leading-4 font-medium text-ink-500 tabular-nums dark:border-ink-700 dark:text-ink-400";
 
-/** A headland curves through a sheltered cove into a pier over water reflections, with a signal beacon above. */
+/** Three petals surround the person, whose dot also serves as the beacon. */
 export function PierMark({
   className = "size-5",
   beaconPhase = "idle",
@@ -286,35 +287,36 @@ export function PierMark({
   readonly beaconPhase?: MorseBeaconPhase | undefined;
   onBeaconClick?(): void;
 }) {
+  const showRing = beaconPhase === "on" || beaconPhase === "acknowledged";
   const beaconClass =
     beaconPhase === "off"
-      ? "fill-signal-500 opacity-20 transition-opacity duration-75"
-      : "fill-signal-500";
+      ? "fill-beacon opacity-20 transition-opacity duration-75"
+      : "fill-beacon";
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 24 24"
+      viewBox="0 0 32 32"
       fill="none"
       data-beacon-phase={beaconPhase === "idle" ? undefined : beaconPhase}
       className={`shrink-0 ${className}`}
     >
-      {(beaconPhase === "on" || beaconPhase === "acknowledged") && (
+      {showRing && (
         <circle
-          cx={16.2}
-          cy={6.22}
-          r={4.1}
+          cx={24}
+          cy={8}
+          r={7}
           fill="none"
-          strokeWidth={beaconPhase === "on" ? 1.15 : 1.1}
+          strokeWidth={2}
           className={beaconPhase === "on" ? "stroke-signal-400/85" : "stroke-signal-500/55"}
         />
       )}
-      <path d={COVE_PIER_PATH} fill="currentColor" />
-      <circle cx={16.2} cy={6.22} r={2.45} className={beaconClass} />
+      <path d={GATHER_PETALS} fill="currentColor" />
+      <circle cx={24} cy={8} r={showRing ? 4 : 7} className={beaconClass} />
       {onBeaconClick !== undefined && (
         <circle
-          cx={16.2}
-          cy={6.22}
-          r={4.4}
+          cx={24}
+          cy={8}
+          r={8}
           fill="transparent"
           className="cursor-pointer"
           onClick={(event) => {
@@ -327,7 +329,7 @@ export function PierMark({
   );
 }
 
-/** The mark and the name, set in the reading face. Clicking the beacon dot flashes `PIER` in Morse code. */
+/** The lowercase name is set in Fraunces. Clicking the beacon dot flashes `PIER` in Morse code. */
 export function Wordmark({ large = false }: { readonly large?: boolean }) {
   const [beaconPhase, setBeaconPhase] = useState<MorseBeaconPhase>("idle");
   const mountedRef = useRef(true);
@@ -352,9 +354,9 @@ export function Wordmark({ large = false }: { readonly large?: boolean }) {
   }, []);
 
   return (
-    <span className={`flex items-center font-serif leading-none font-semibold tracking-[-0.01em] ${large ? "gap-2.5 text-[28px]" : "gap-2 text-[19px]"}`}>
+    <span className={`flex items-center gap-[0.16em] font-serif leading-none font-[710] tracking-[-0.035em] text-petal lowercase ${large ? "text-[32px]" : "text-[24px]"}`}>
       <PierMark
-        className={`text-ink-900 dark:text-ink-100 ${large ? "size-8" : "size-[22px]"}`}
+        className="size-[0.8em]"
         beaconPhase={beaconPhase}
         onBeaconClick={handleBeaconClick}
       />
@@ -411,6 +413,8 @@ const ICONS = {
   download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14",
   send: "M12 19V5M5 12l7-7 7 7",
   updown: "M8 9l4-4 4 4M8 15l4 4 4-4",
+  /** Two bars: a handle to drag a row by. */
+  grip: "M5 9.5h14M5 14.5h14",
   check: "M5 12.5l4.5 4.5L19 7.5",
   /** Two sheets, one over the other: copy. */
   copy: "M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM16 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3",
@@ -420,6 +424,7 @@ const ICONS = {
   chevronDown: "M6 9l6 6 6-6",
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   toc: "M4 7h16M4 12h10M4 17h13",
+  saved: "M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.35-4.35",
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M18 6L6 18",

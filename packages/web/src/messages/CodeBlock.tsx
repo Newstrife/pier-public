@@ -20,8 +20,8 @@ export interface CodeFold {
 
 export const CodeFoldContext = createContext<CodeFold | undefined>(undefined);
 
-/** A folded block's height: its first lines, and the room above them for the language and Copy (`pt-7`, `pb-3`). */
-const FOLDED_STYLE = { maxHeight: `calc(${CODE_FOLD_SHOWN_LINES}lh + 2.5rem)` } as const;
+/** A folded block's height: its first lines and the padding around them (`--code-block-pad-y` in index.css). */
+const FOLDED_STYLE = { maxHeight: `calc(${CODE_FOLD_SHOWN_LINES}lh + var(--code-block-pad-y, 2.5rem))` } as const;
 
 type Highlight = typeof import("./highlight.ts").highlight;
 
@@ -47,7 +47,8 @@ function loadHighlight(): Promise<Highlight | undefined> {
 
 /**
  * A block of code: the language its author gave and a Copy button above the
- * code, outside what scrolls sideways, so neither ever covers it. The code is
+ * code, outside what scrolls sideways, so neither ever covers it (on a phone,
+ * Copy alone, in the corner; see index.css). The code is
  * shown as written at once and coloured once the grammars have arrived. The
  * language is drawn by CSS from `data-lang` and the button cannot be selected:
  * selecting the code, and quoting it in a Doc comment, takes only the code.
@@ -142,7 +143,8 @@ function CopyButton({ source }: { readonly source: string }) {
       title={copied ? "Copied" : "Copy code"}
     >
       <Icon name={copied ? "check" : "copy"} className="size-3.5" />
-      {copied && <span>Copied</span>}
+      {/* On a phone the tick alone: the word would widen the button past the room kept for it at the code's right. */}
+      {copied && <span className="max-sm:hidden">Copied</span>}
     </button>
   );
 }

@@ -57,6 +57,7 @@ export async function findDocs(db: DbPool, actorId: string, where: SQL | undefin
       homeId: conversations.parentConversationId,
       conversationId: docs.conversationId,
       pinnedAt: readStates.pinnedAt,
+      sidebarPosition: readStates.sidebarPosition,
       createdAt: docs.createdAt,
       updatedAt: docs.updatedAt,
     })
@@ -117,6 +118,7 @@ export async function findDocs(db: DbPool, actorId: string, where: SQL | undefin
     open_comments: row.openComments,
     public_preview_active: row.publicPreviewActive,
     pinned_at: row.status === "archived" || row.pinnedAt === null ? null : row.pinnedAt.toISOString(),
+    sidebar_position: row.status === "archived" || row.pinnedAt === null ? null : row.sidebarPosition,
     created_by: row.createdBy,
     home: row.homeId === null ? null : (homeById.get(row.homeId) ?? null),
     conversation_id: row.conversationId,

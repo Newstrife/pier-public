@@ -82,7 +82,7 @@ describe("folding a long block of code in a message (T-321)", () => {
     expect(long).toContain('data-code-fold="folded"');
     expect(long).toContain('data-code-fold-toggle="expand"');
     expect(long).toContain("Show all 21 lines");
-    expect(long).toMatch(/<pre style="max-height:calc\(12lh \+ 2\.5rem\)">/);
+    expect(long).toMatch(/<pre style="max-height:calc\(12lh \+ var\(--code-block-pad-y, 2\.5rem\)\)">/);
     // All of it is still on the page: Copy and the browser's search take every line.
     expect(long).toContain("line 21");
 

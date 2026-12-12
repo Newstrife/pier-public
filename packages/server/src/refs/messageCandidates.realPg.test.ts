@@ -4,9 +4,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../db/client.ts";
 import { messages } from "../db/schema.ts";
 import { createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "../db/testing.ts";
-import { messageContainsAny } from "./refs.ts";
+import { containsAny, messageContainsAny, unspelled } from "./refs.ts";
 
-/** Freeze the pre-index SQL independently so a change to the normalization or index cannot change the oracle. */
+/**
+ * Freeze the pre-index SQL independently so a change to the normalization or index cannot change the oracle. It
+ * admits `T-20` and `T-2:7` for `T-2`, which `linesReferring` then left out after the limit (T-412); `holds` is that
+ * check, written again here.
+ */
 function originalContainsAny(forms: readonly string[]): SQL {
   const column = sql`${messages.content}`;
   const plain = sql`regexp_replace(regexp_replace(regexp_replace(regexp_replace(
@@ -17,6 +21,17 @@ function originalContainsAny(forms: readonly string[]): SQL {
     '&#0*43;|&#[xX]0*2[bB];|&plus;', '+', 'g')`;
   const contains = (text: SQL) => or(...forms.map((form) => sql`strpos(${text}, ${form}) > 0`));
   return or(contains(column), and(or(sql`strpos(${column}, ${"\\"}) > 0`, sql`strpos(${column}, '&') > 0`), contains(plain))) as SQL;
+}
+
+/** True when `content` holds one of `forms` not followed by a digit or by `:` and a digit, as the page reads it. */
+function holds(content: string, forms: readonly string[]): boolean {
+  const plain = unspelled(content);
+  return forms.some((form) => {
+    for (let at = plain.indexOf(form); at !== -1; at = plain.indexOf(form, at + 1)) {
+      if (!/^(?:\d|:\d)/.test(plain.slice(at + form.length))) return true;
+    }
+    return false;
+  });
 }
 
 describe("indexed back-reference candidates against the original substring query", () => {
@@ -36,7 +51,14 @@ describe("indexed back-reference candidates against the original substring query
   const candidates = (predicate: SQL) => database.db.select({ seq: messages.convSeq }).from(messages)
     .where(and(eq(messages.kind, "chat"), predicate)).orderBy(desc(messages.convSeq)).limit(2_000);
 
-  it("preserves every candidate before Markdown parsing for each spelling, alias and reference kind", async () => {
+  /** What the original query admits that `holds` keeps, the first 2,000 of them: the candidates as they should be. */
+  const expectedCandidates = async (forms: readonly string[]) => {
+    const all = await database.db.select({ seq: messages.convSeq, content: messages.content }).from(messages)
+      .where(and(eq(messages.kind, "chat"), originalContainsAny(forms))).orderBy(desc(messages.convSeq));
+    return { admitted: all.length, kept: all.filter((row) => holds(row.content, forms)).slice(0, 2_000).map(({ seq }) => ({ seq })) };
+  };
+
+  it("keeps every text that holds the reference, and no longer number, for each spelling, alias and reference kind", async () => {
     const forms = [
       "T-2", "T-2:7", "D-2", "D-2:7", "#dev:1", "#dev:1:3", "#old_name-2:1",
       "#123:9", "#dm:1", "dm:1+b:2", "dm:a+b:2", "dm:a+b:2:3",
@@ -58,22 +80,28 @@ describe("indexed back-reference candidates against the original substring query
       conversationId: channelId, senderId, convSeq: index + 1, kind: "chat" as const, content,
     })));
     for (const alternatives of [...forms.map((form) => [form]), ["#dev:1", "#old_name-2:1"]]) {
-      const expected = await candidates(originalContainsAny(alternatives));
-      expect(expected.length).toBeGreaterThan(0);
-      expect(await candidates(messageContainsAny(new Set(alternatives))), alternatives.join(", ")).toEqual(expected);
+      const { admitted, kept } = await expectedCandidates(alternatives);
+      expect(kept.length, alternatives.join(", ")).toBeGreaterThan(0);
+      expect(kept.length, alternatives.join(", ")).toBeLessThan(admitted);
+      expect(await candidates(messageContainsAny(new Set(alternatives))), alternatives.join(", ")).toEqual(kept);
+      // The same check without the index, as Docs are found.
+      expect(await candidates(containsAny(sql`${messages.content}`, new Set(alternatives))), alternatives.join(", ")).toEqual(kept);
     }
   });
 
-  it("rechecks the full DM before the 2,000-candidate limit and keeps longer number prefixes inside it", async () => {
+  it("rechecks the full DM and the whole number before the 2,000-candidate limit, so newer look-alikes crowd out nothing", async () => {
     await database.db.execute(sql`INSERT INTO messages (conversation_id, sender_id, conv_seq, kind, content)
       SELECT ${channelId}::uuid, ${senderId}::uuid, n + 10000, 'chat',
-        CASE WHEN n > 2002 THEN 'dm:other+z:42' WHEN n > 2 THEN 'dm:a+z:420' ELSE 'dm:a+z:42' END
-      FROM generate_series(1, 4004) AS n`);
-    const forms = ["dm:a+z:42"];
-    const original = await candidates(originalContainsAny(forms));
-    expect(original).toHaveLength(2_000);
-    expect(original.at(-1)?.seq).toBe(10003);
-    expect(await candidates(messageContainsAny(new Set(forms)))).toEqual(original);
+        CASE WHEN n > 4004 THEN 'T-' || (10 + n % 10) || ' and T-1:' || n WHEN n > 2002 THEN 'dm:other+z:42' WHEN n > 2 THEN 'dm:a+z:420' ELSE 'dm:a+z:42 for T-1' END
+      FROM generate_series(1, 6006) AS n`);
+    for (const forms of [["dm:a+z:42"], ["T-1"]]) {
+      // The original query fills its 2,000 with look-alikes newer than the two that refer.
+      expect(await candidates(originalContainsAny(forms))).not.toContainEqual({ seq: 10001 });
+      const { kept } = await expectedCandidates(forms);
+      expect(kept).toEqual([{ seq: 10002 }, { seq: 10001 }]);
+      expect(await candidates(messageContainsAny(new Set(forms))), forms[0]).toEqual(kept);
+      expect(await candidates(containsAny(sql`${messages.content}`, new Set(forms))), forms[0]).toEqual(kept);
+    }
 
     // A selective lookup should use the expression index with PostgreSQL's ordinary planner settings.
     await database.db.execute(sql`VACUUM ANALYZE messages`);

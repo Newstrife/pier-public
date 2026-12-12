@@ -227,13 +227,13 @@ describe("daily aggregation across models, agents, runtimes, and computers", () 
       runnerId: workspace.runnerId,
       startedAt: new Date("2026-12-08T09:00:00.000Z"),
       runtime: "codex",
-      model: "gpt-6.2-astra",
+      model: "gpt-9-unlisted",
       inputTokens: 50_000,
       inputNewTokens: 10_000,
       cacheReadTokens: 40_000,
       cacheWriteTokens: null,
       outputTokens: 2_000,
-      usageByModel: [modelPart("gpt-6.2-astra", { input: 50_000, cacheRead: 40_000, cacheWrite: null, output: 2_000 })],
+      usageByModel: [modelPart("gpt-9-unlisted", { input: 50_000, cacheRead: 40_000, cacheWrite: null, output: 2_000 })],
     });
 
     await insertFinishedRun({
@@ -241,13 +241,13 @@ describe("daily aggregation across models, agents, runtimes, and computers", () 
       runnerId: secondRunnerId,
       startedAt: new Date("2026-12-08T14:00:00.000Z"),
       runtime: "antigravity",
-      model: "gemini-4-carbon-high",
+      model: "gemini-9-unlisted-high",
       inputTokens: 10_000,
       inputNewTokens: 10_000,
       cacheReadTokens: null,
       cacheWriteTokens: null,
       outputTokens: 800,
-      usageByModel: [modelPart("gemini-4-carbon-high", { input: 10_000, cacheRead: null, cacheWrite: null, output: 800 })],
+      usageByModel: [modelPart("gemini-9-unlisted-high", { input: 10_000, cacheRead: null, cacheWrite: null, output: 800 })],
     });
 
     const res = await api.workspaceUsage(workspace.owner, "?period=7d&tz=UTC");
@@ -295,8 +295,8 @@ describe("daily aggregation across models, agents, runtimes, and computers", () 
 
     // Models are ranked by total tokens descending, so high-volume unpriced models rank first!
     expect(body.by_model.map((m) => [m.key, m.model, m.summary.runs, m.summary.tokens.input.value, m.summary.tokens.output.value])).toEqual([
-      ["model:gpt-6.2-astra", "gpt-6.2-astra", 1, 50_000, 2_000],
-      ["model:gemini-4-carbon-high", "gemini-4-carbon-high", 1, 10_000, 800],
+      ["model:gpt-9-unlisted", "gpt-9-unlisted", 1, 50_000, 2_000],
+      ["model:gemini-9-unlisted-high", "gemini-9-unlisted-high", 1, 10_000, 800],
       // Two Opus spellings in the same Run collapsed into 1 Run with combined counts (700+500=1200, 50+30=80).
       [`model:${OPUS}`, OPUS, 1, 1_200, 80],
       [`model:${SONNET}`, SONNET, 1, 900, 50],
@@ -367,7 +367,7 @@ describe("daily aggregation across models, agents, runtimes, and computers", () 
       outputTokens: 0,
       usageByModel: [
         modelPart(OPUS, { input: 100, cacheRead: 80, cacheWrite: 0, output: 0 }),
-        modelPart("gpt-6.2-astra", { input: 100, cacheRead: null, cacheWrite: null, output: 0 }),
+        modelPart("gpt-9-unlisted", { input: 100, cacheRead: null, cacheWrite: null, output: 0 }),
       ],
     });
 

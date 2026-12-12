@@ -1,4 +1,4 @@
-import { HANDLE_PATTERN } from "@pier/shared/protocol";
+import { HANDLE_PATTERN, isReservedHandle, reservedHandleRefusal } from "@pier/shared/protocol";
 
 import { generateToken, hashToken, issueActorToken } from "./auth/tokens.ts";
 import type { DbTx } from "./db/client.ts";
@@ -39,6 +39,7 @@ export async function bootstrapWorkspace(tx: DbTx, options: BootstrapOptions): P
         `"${handle}" is not a valid handle. Use 1 to 32 lower-case letters, digits, "-" or "_", starting with a letter or digit.`,
       );
     }
+    if (isReservedHandle(handle)) throw new InvalidRequestError(reservedHandleRefusal(handle));
   }
   if (options.ownerHandle === options.agentHandle) {
     throw new InvalidRequestError("The owner and the agent need different handles.");

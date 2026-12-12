@@ -9,7 +9,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 
-import type { MessageDto, ReceiptDto, SendMessageResponse } from "@pier/shared/protocol";
+import type { MessageDto, ReceiptDto, SendMessageResponse, TasksResponse } from "@pier/shared/protocol";
 
 import { ApiError, type Api } from "../api/client.ts";
 import { threadOf } from "../routes.ts";
@@ -431,9 +431,10 @@ export async function applyChange(api: Api, queries: QueryClient, event: ChangeE
     // Runs, account usage limits, and any open channel rosters showing agents' limit/pause flags change together; so do
     // the computers on the Manage page and the agents listed with the computer each is on, as a computer's name,
     // pause or Task slots change with this too (`onRunnerChanged`, http/app.ts).
+    // Not `runtime-usage` (T-424): what a runtime reported changes only on Refresh, and the account's wait for a limit
+    // comes with the Runs, so its cards read that from there. Asked again on each of these, they flashed.
     return Promise.all([
       queries.invalidateQueries({ queryKey: ["runs"] }),
-      queries.invalidateQueries({ queryKey: ["runtime-usage"] }),
       queries.invalidateQueries({ queryKey: ["manage", "members"] }),
       queries.invalidateQueries({ queryKey: ["manage", "runners"] }),
       queries.invalidateQueries({ queryKey: ["manage", "agents"] }),
@@ -515,7 +516,13 @@ export async function applyChange(api: Api, queries: QueryClient, event: ChangeE
     return;
   }
   if (event.type === "conv:updated") {
+    // A PR watch starts and ends with a workroom event, without a change to the Task itself; and what a day did
+    // (T-422) counts what was said in the workrooms of open Tasks.
+    const open = queries.getQueryData<TasksResponse>(["tasks", "open"]);
+    const workroom = open?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id);
     await Promise.all([
+      workroom ? queries.invalidateQueries({ queryKey: ["tasks", "open"] }) : undefined,
+      workroom ? queries.invalidateQueries({ queryKey: ["tasks", "day"] }) : undefined,
       queries.invalidateQueries({ queryKey: ["inbox"] }),
       // A new message may refer to a Task, a Doc or a message whose "Referenced in" or References is open (T-212).
       queries.invalidateQueries({ queryKey: ["refs"] }),

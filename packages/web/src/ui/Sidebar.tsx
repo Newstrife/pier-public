@@ -14,20 +14,18 @@ import {
   DOCS_HASH,
   hashForDoc,
   hashForTarget,
+  SAVED_HASH,
   SEARCH_HASH,
   streamOf,
   type Place,
 } from "../routes.ts";
-import { isArchived } from "../agents/archived.ts";
 import { buildDmWorkingLabels, type MobileInboxLookupEntry } from "../mobileSidebar.ts";
 import {
   activeSidebarFooterPlace,
   buildChannelWorkingLabels,
   buildDmInboxSummaryByTarget,
-  buildPinnedSidebarEntries,
   channelBareName,
   sidebarFooterPlaces,
-  splitSidebarChannels,
   summarizeCollapsedSection,
   type CollapsedSectionSummary,
   type SidebarFooterPlaceItem,
@@ -50,15 +48,14 @@ import {
 } from "./bits.tsx";
 import { cliFileName } from "../manage/cliInstall.ts";
 import { saveBlobAs } from "./ImagePreview.tsx";
+import type { SortableItemProps } from "./useSortableList.ts";
 import { MENU_ITEM, POP, reportFailure, SURFACE } from "./kit.tsx";
 import { MobileConversationList } from "./MobileConversationList.tsx";
 import { StaleReleaseBanner, useReleaseState } from "./ReleaseInfo.tsx";
+import { SORTABLE_ROW, SortableRows, useSidebarSections } from "./SidebarOrder.tsx";
 import {
   messageOf,
-  useChannelPins,
   useDesktopSidebarLayout,
-  useDmPins,
-  useDocPins,
   useInbox,
   useRuns,
   useSession,
@@ -72,6 +69,7 @@ export const LIVENESS: Record<Liveness, { readonly label: string; readonly dot: 
 };
 
 type ListedChannel = ChannelsResponse["channels"][number];
+const REORDER_KEYS = "Meta+Shift+ArrowUp Meta+Shift+ArrowDown Control+Shift+ArrowUp Control+Shift+ArrowDown";
 
 const unreadOf = (
   entry: Pick<InboxEntry, "unread" | "unread_capped" | "mentioned"> | undefined,
@@ -82,8 +80,8 @@ const unreadOf = (
 
 const rowTone = (open: boolean, hasAttention: boolean, quiet = false): string =>
   open
-    ? "bg-white font-semibold text-ink-950 shadow-[inset_3px_0_var(--color-signal-500)] dark:bg-ink-800 dark:text-white"
-    : `hover:bg-ink-200/60 hover:text-ink-900 dark:hover:bg-ink-800/60 dark:hover:text-white ${
+    ? "bg-white font-medium text-ink-950 shadow-xs ring-1 ring-ink-950/5 dark:bg-ink-800 dark:text-white dark:shadow-none dark:ring-white/5"
+    : `hover:bg-ink-200/60 hover:text-ink-900 dark:hover:bg-ink-900 dark:hover:text-white ${
         hasAttention
           ? "font-semibold text-ink-900 dark:text-white"
           : quiet
@@ -94,7 +92,7 @@ const rowTone = (open: boolean, hasAttention: boolean, quiet = false): string =>
 interface NavItemProps {
   readonly href: string;
   readonly open: boolean;
-  readonly sigil: "activity" | "board" | "docs" | "search";
+  readonly sigil: "activity" | "board" | "docs" | "saved" | "search";
   readonly label: string;
   readonly action?: SidebarActionIndicator | undefined;
 }
@@ -108,7 +106,7 @@ function NavItem({ href, open, sigil, label, action }: NavItemProps) {
         aria-current={open ? "page" : undefined}
         className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 pointer-coarse:min-h-11 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
-        <Icon name={sigil} className={`size-4 shrink-0 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-500 dark:text-ink-400"}`} />
+        <Icon name={sigil} className={`size-4 shrink-0 ${open ? "text-signal-700 dark:text-signal-300" : "text-ink-500 dark:text-ink-400"}`} />
         <span className="truncate">{label}</span>
         <ActionBadge indicator={action} className="ml-auto" />
       </a>
@@ -123,6 +121,7 @@ function ChannelSidebarItem({
   pinned,
   working,
   unread: all,
+  sortable,
   onTogglePin,
 }: {
   readonly channel: ListedChannel;
@@ -131,6 +130,7 @@ function ChannelSidebarItem({
   readonly pinned: boolean;
   readonly working?: string | undefined;
   readonly unread?: Unread | undefined;
+  readonly sortable?: SortableItemProps | undefined;
   onTogglePin(channel: ListedChannel): void;
 }) {
   // The open conversation is being read: its count would only flash.
@@ -139,15 +139,16 @@ function ChannelSidebarItem({
   const kind: ChannelVisibilityKind = channel.kind === "private" ? "private" : "channel";
   const label = channelBareName(channel);
   return (
-    <li className="group relative flex items-center">
+    <li {...sortable} className={`group relative flex items-center ${sortable === undefined ? "" : SORTABLE_ROW}`}>
       <a
         href={hashForTarget(channel.target)}
         aria-current={current ? "page" : undefined}
+        aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
         className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention, !channel.member)}`}
       >
         <ChannelIcon
           kind={kind}
-          className={`size-4 shrink-0 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-500 dark:text-ink-400"}`}
+          className={`size-4 shrink-0 ${open ? "text-ink-800 dark:text-ink-100" : "text-ink-500 dark:text-ink-400"}`}
         />
         <span className="truncate">{label}</span>
         {kind === "private" && <span className="sr-only"> (private channel)</span>}
@@ -175,6 +176,7 @@ function DocSidebarItem({
   discussionCurrent,
   working,
   unread: all,
+  sortable,
   onUnpin,
 }: {
   readonly doc: DocDto;
@@ -183,6 +185,7 @@ function DocSidebarItem({
   readonly discussionCurrent: boolean;
   readonly working?: string | undefined;
   readonly unread?: Unread | undefined;
+  readonly sortable?: SortableItemProps | undefined;
   onUnpin(doc: DocDto): void;
 }) {
   // Unlike a channel, opening `DocPage` (`#/d/D-34`) only clears Doc body/comment activity; any remaining
@@ -191,14 +194,15 @@ function DocSidebarItem({
   const hasAttention = (unread?.count ?? 0) > 0;
   const isPrivateHome = doc.home?.kind === "private";
   return (
-    <li className="group relative flex items-center">
+    <li {...sortable} className={`group relative flex items-center ${sortable === undefined ? "" : SORTABLE_ROW}`}>
       <a
         href={hashForDoc(doc.ref)}
         title={`${doc.ref} · ${doc.title}`}
         aria-current={current ? "page" : undefined}
+        aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
         className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
-        <Icon name="docs" className={`size-4 shrink-0 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-500 dark:text-ink-400"}`} />
+        <Icon name="docs" className={`size-4 shrink-0 ${open ? "text-ink-800 dark:text-ink-100" : "text-ink-500 dark:text-ink-400"}`} />
         <span className="sr-only">{doc.ref} </span>
         <span className="truncate">{doc.title}</span>
         {isPrivateHome && <span className="sr-only"> (private channel)</span>}
@@ -226,6 +230,7 @@ function DirectMessageSidebarItem({
   pinned,
   working,
   unread,
+  sortable,
   onTogglePin,
 }: {
   readonly actor: ActorDto;
@@ -234,15 +239,17 @@ function DirectMessageSidebarItem({
   readonly pinned: boolean;
   readonly working: string | undefined;
   readonly unread: Unread | undefined;
+  readonly sortable?: SortableItemProps | undefined;
   onTogglePin(actor: ActorDto): void;
 }) {
   const hasAttention = (unread?.count ?? 0) > 0;
   const isAgent = actor.kind === "agent";
   return (
-    <li className="group relative flex items-center">
+    <li {...sortable} className={`group relative flex items-center ${sortable === undefined ? "" : SORTABLE_ROW}`}>
       <a
         href={hashForTarget(`@${actor.handle}`)}
         aria-current={current ? "page" : undefined}
+        aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
         className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg ${pinned ? "py-1.5" : "py-1"} pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
         <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon" : "tiny"} seed={actor.avatar_seed} />
@@ -499,27 +506,13 @@ export function Sidebar({
   const { me } = useSession();
   const desktopSidebar = useDesktopSidebarLayout();
   const { collapsed, toggle: toggleSection } = useSidebarCollapsed();
-  const { effectiveChannels, pinnedIds, isPinned, togglePin } = useChannelPins();
-  const { effectiveDocs, pinnedDocRefSet } = useDocPins();
-  const { effectiveOthers: everyOther, pinnedActorIds, isDmPinned } = useDmPins();
-  // An archived agent's direct message is left out, pinned or not; its pin, and links to it, stay.
-  const effectiveOthers = useMemo(() => everyOther.filter((actor) => !isArchived(actor)), [everyOther]);
+  const sections = useSidebarSections();
+  const { effectiveChannels, effectiveOthers, pinnedDocRefSet, isPinned, isDmPinned, togglePin } = sections;
+  const { pinnedEntries, unpinnedChannels, unpinnedOthers } = sections;
   const navRef = useRef<HTMLElement>(null);
   const handingFocusToDialogRef = useRef(false);
   const pendingFocusPinRef = useRef<{ readonly id: string; readonly kind: "channel" | "doc" | "dm" } | undefined>(undefined);
 
-  const pinnedEntries = useMemo(
-    () => buildPinnedSidebarEntries(effectiveChannels, effectiveDocs, effectiveOthers),
-    [effectiveChannels, effectiveDocs, effectiveOthers],
-  );
-  const { unpinned: unpinnedChannels } = useMemo(
-    () => splitSidebarChannels(effectiveChannels, pinnedIds),
-    [effectiveChannels, pinnedIds],
-  );
-  const { unpinned: unpinnedOthers } = useMemo(
-    () => splitSidebarChannels(effectiveOthers, pinnedActorIds),
-    [effectiveOthers, pinnedActorIds],
-  );
   const inboxResponse = useInbox().data;
   const inbox = useMemo(
     () => new Map(inboxResponse?.entries.map((entry) => [entry.conversation.target, entry])),
@@ -539,7 +532,7 @@ export function Sidebar({
   const openDocRef = place?.kind === "doc" ? place.ref.toUpperCase() : undefined;
   const openPinnedDoc = openDocRef !== undefined && pinnedDocRefSet.has(openDocRef);
   const activityOpen = place?.kind === "activity";
-  const boardOpen = place?.kind === "board";
+  const boardOpen = place?.kind === "board" || place?.kind === "today";
   const docsOpen = place?.kind === "docs" || (place?.kind === "doc" && !openPinnedDoc);
   const activityAction = sidebarActivityIndicator(inboxResponse);
   const boardAction = sidebarActionIndicator(inboxResponse?.board, { open: boardOpen });
@@ -674,6 +667,7 @@ export function Sidebar({
           dmWorking={dmWorking}
           workingHandles={working}
           dmsSummary={mobileDmsSummary}
+          sections={sections}
           onToggleSection={toggleSection}
         />
       ) : (
@@ -686,6 +680,7 @@ export function Sidebar({
               <NavItem href={ACTIVITY_HASH} open={activityOpen} sigil="activity" label="Activity" action={activityAction} />
               <NavItem href={BOARD_HASH} open={boardOpen} sigil="board" label="Board" action={boardAction} />
               <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />
+              <NavItem href={SAVED_HASH} open={place?.kind === "saved"} sigil="saved" label="Saved" />
               <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
             </ul>
             {pinnedEntries.length > 0 && (
@@ -696,8 +691,8 @@ export function Sidebar({
                 summary={pinnedSummary}
                 onToggle={toggleSection}
               >
-                <ul className="space-y-0.5">
-                  {pinnedEntries.map((entry) =>
+                <SortableRows section="pinned" rows={sections.rows.pinned} enabled={sections.ready.pinned} grab="row" reorder={sections.reorder}>
+                  {({ itemProps }) => pinnedEntries.map((entry) =>
                     entry.kind === "channel" ? (
                       <ChannelSidebarItem
                         key={entry.key}
@@ -708,6 +703,7 @@ export function Sidebar({
                         working={channelWorking.get(entry.channel.id)}
                         unread={unreadOf(inbox.get(entry.channel.target))}
                         onTogglePin={handleToggleChannelPinFromRow}
+                        sortable={itemProps(entry.key)}
                       />
                     ) : entry.kind === "doc" ? (
                       <DocSidebarItem
@@ -719,6 +715,7 @@ export function Sidebar({
                         working={channelWorking.get(entry.doc.conversation_id)}
                         unread={unreadOf(inbox.get(entry.doc.ref))}
                         onUnpin={handleUnpinDocFromRow}
+                        sortable={itemProps(entry.key)}
                       />
                     ) : (
                       <DirectMessageSidebarItem
@@ -730,10 +727,11 @@ export function Sidebar({
                         working={working.has(entry.actor.handle) ? `@${entry.actor.handle} is working` : undefined}
                         unread={unreadOf(dmInboxByTarget.get(`@${entry.actor.handle}`))}
                         onTogglePin={handleToggleDmPinFromRow}
+                        sortable={itemProps(entry.key)}
                       />
                     ),
                   )}
-                </ul>
+                </SortableRows>
               </SidebarSection>
             )}
             {(unpinnedChannels.length > 0 || effectiveChannels.length === 0) && (
@@ -744,8 +742,8 @@ export function Sidebar({
                 summary={channelsSummary}
                 onToggle={toggleSection}
               >
-                <ul className="space-y-0.5">
-                  {unpinnedChannels.map((channel) => (
+                <SortableRows section="channels" rows={sections.rows.channels} enabled={sections.ready.channels} grab="row" reorder={sections.reorder}>
+                  {({ itemProps }) => unpinnedChannels.map((channel) => (
                     <ChannelSidebarItem
                       key={channel.id}
                       channel={channel}
@@ -755,9 +753,10 @@ export function Sidebar({
                       working={channelWorking.get(channel.id)}
                       unread={unreadOf(inbox.get(channel.target))}
                       onTogglePin={handleToggleChannelPinFromRow}
+                      sortable={itemProps(channel.id)}
                     />
                   ))}
-                </ul>
+                </SortableRows>
               </SidebarSection>
             )}
             {(unpinnedOthers.length > 0 || effectiveOthers.length === 0) && (
@@ -768,8 +767,8 @@ export function Sidebar({
                 summary={dmsSummary}
                 onToggle={toggleSection}
               >
-                <ul className="space-y-0.5">
-                  {unpinnedOthers.map((actor) => (
+                <SortableRows section="dms" rows={sections.rows.dms} enabled={sections.ready.dms} grab="row" reorder={sections.reorder}>
+                  {({ itemProps }) => unpinnedOthers.map((actor) => (
                     <DirectMessageSidebarItem
                       key={actor.id}
                       actor={actor}
@@ -779,9 +778,10 @@ export function Sidebar({
                       working={working.has(actor.handle) ? `@${actor.handle} is working` : undefined}
                       unread={unreadOf(dmInboxByTarget.get(`@${actor.handle}`))}
                       onTogglePin={handleToggleDmPinFromRow}
+                      sortable={itemProps(actor.id)}
                     />
                   ))}
-                </ul>
+                </SortableRows>
               </SidebarSection>
             )}
           </div>

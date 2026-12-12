@@ -23,17 +23,20 @@ import { activeRunForTask, queuedWakeForTask, type ShownTaskQueuedWake } from ".
 import { sortWakesSoonestFirst } from "../runs/wakesSummary.ts";
 import { isArchived } from "../agents/archived.ts";
 
-/**
- * Left to right. Done and canceled Tasks share the last column. `back_later` is no status of its own: it holds the
- * Tasks that are in progress (or ask another agent) but that nobody works on until a pending `pier wake` comes due.
- * It sits after Waiting, so the Tasks being worked on and those waiting for someone are side by side.
- */
-export const BOARD_COLUMNS = [
-  { id: "backlog", title: "Backlog" },
-  { id: "todo", title: "To do" },
-  { id: "in_progress", title: "In progress" },
+/** In display order on both the Board and Activity. A group is never written back to the Task. */
+export const LIVE_GROUPS = [
+  { id: "requests", title: "Waiting on you" },
+  { id: "running", title: "Running" },
   { id: "waiting", title: "Waiting" },
-  { id: "back_later", title: "Back later" },
+  { id: "unattended", title: "Unattended" },
+] as const;
+export type LiveGroup = (typeof LIVE_GROUPS)[number]["id"];
+
+export const BOARD_COLUMNS = [
+  ...LIVE_GROUPS,
+  { id: "in_progress", title: "In progress" },
+  { id: "todo", title: "To do" },
+  { id: "backlog", title: "Backlog" },
   { id: "closed", title: "Closed" },
 ] as const;
 export type BoardColumnId = (typeof BOARD_COLUMNS)[number]["id"];
@@ -52,11 +55,11 @@ export interface TaskCard {
   readonly activeRun: RunDto | undefined;
   /** Its workroom needs an agent that has no Run there yet, and why; only while none is at work on it. */
   readonly queued: ShownTaskQueuedWake | undefined;
-  /** Pending `pier wake` entries in this Task's workroom, soonest first; empty for closed Tasks or while working/queued. */
+  /** Pending wakes with the assignee's next return first; empty for closed Tasks or while working/queued. */
   readonly scheduledWakes: readonly WakeDto[];
   /**
    * True only for an agent-assigned `in_progress` Task with no unfinished dependencies when a human viewer has fresh
-   * live data confirming there is no active Run, no queued wake, and no pending `pier wake` in its workroom.
+   * live data confirming there is no active Run, queued wake, scheduled return or open PR in its workroom.
    */
   readonly unattended: boolean;
   /** The Tasks it needs first that are not done, by reference. Empty for a closed Task. */
@@ -101,8 +104,6 @@ export interface BoardSources {
   readonly tasksFresh?: boolean | undefined;
   /** Handle of the signed-in person, so Tasks waiting on them are pinned and highlighted in Waiting. */
   readonly me?: string | undefined;
-  /** The time the board is arranged for, so a wake that comes due moves its card back to In progress. */
-  readonly now?: number | undefined;
 }
 
 /** `"all"`, `"none"` (unassigned), or `"@<handle>"`. */
@@ -123,11 +124,7 @@ export type BoardDirection = "up" | "down" | "left" | "right";
 
 const isClosed = (status: TaskStatus): boolean => status === "done" || status === "canceled";
 
-/**
- * The Task waits for another agent's answer. It is stored as waiting, but between agents it is still
- * being worked on: the board shows it in progress, and keeps the Waiting column and its amber for what
- * waits for a person or for something outside Pier.
- */
+/** Agent questions use a quieter prompt and have no answer buttons for the viewer. */
 export const asksAnAgent = (task: Pick<TaskDto, "status" | "waiting_for_kind">): boolean =>
   task.status === "waiting" && task.waiting_for_kind === "agent";
 
@@ -147,10 +144,19 @@ export const mayDecideApproval = (
   task: Pick<TaskDto, "status" | "waiting_on">,
 ): boolean => task.status === "waiting" && task.waiting_on === "approval";
 
-/** The column a Task is in by its status alone; `arrangeBoard` may move an in-progress one to `back_later`. */
-export function columnOf(task: Pick<TaskDto, "status" | "waiting_for_kind">): Exclude<BoardColumnId, "back_later"> {
+/** A check-in never takes a question away from the person or agent who still owes the answer. */
+export function columnOf(card: TaskCard): BoardColumnId {
+  const { task } = card;
   if (task.status === "done" || task.status === "canceled") return "closed";
-  return asksAnAgent(task) ? "in_progress" : task.status;
+  if (card.waitsOnMe) return "requests";
+  if (task.status === "waiting") return "waiting";
+  if (card.working) return "running";
+  if (card.queued || card.scheduledWakes.length) return "waiting";
+  if (task.status === "backlog") return "backlog";
+  if (task.watched_prs?.length || card.heldUpBy.length) return "waiting";
+  if (card.unattended) return "unattended";
+  // A human assignee or incomplete live data is no evidence of an unattended Task.
+  return task.status;
 }
 
 /** The Tasks an open Task needs first that are not done. A closed Task needs nothing any more. */
@@ -194,13 +200,13 @@ export function matchesBoardFilters(
 export interface ShownScheduledWake {
   /** Compact chip text: `Back in 3h`, `Back in 1h 30m`, `Back in 15m`, `Back in <1m`, or `Due now`. */
   readonly label: string;
-  /** Number of further pending wakes in the same workroom beyond the soonest one. */
+  /** Number of further pending wakes in the same workroom beyond the primary one. */
   readonly extraCount: number;
-  /** Soonest wake's collapsed single-line reason, or null when blank. */
+  /** Primary wake's collapsed single-line reason, or null when blank. */
   readonly reason: string | null;
-  /** Handle of the agent returning soonest. */
+  /** Handle of the agent making the primary check-in. */
   readonly agentHandle: string;
-  /** True when the soonest wake belongs to an agent other than the Task's assignee. */
+  /** True when the primary wake belongs to an agent other than the Task's assignee. */
   readonly byOtherAgent: boolean;
   /** Full hover tooltip with exact local time, relative countdown, full reason, and any further wakes. */
   readonly title: string;
@@ -225,7 +231,15 @@ export function formatWakeCountdown(dueAtIso: string, nowMs: number = Date.now()
   return remHours === 0 ? `Back in ${days}d` : `Back in ${days}d ${remHours}h`;
 }
 
-/** Describes a Task workroom's pending `pier wake` entries for a Board card, soonest first. */
+/** A bystander's earlier reminder must not replace the assignee's next check-in. */
+function taskWakes(wakes: readonly WakeDto[], assignee: string | null): WakeDto[] {
+  const ordered = sortWakesSoonestFirst(wakes);
+  const owner = ordered.findIndex((wake) => wake.agent_handle === assignee);
+  if (owner > 0) ordered.unshift(...ordered.splice(owner, 1));
+  return ordered;
+}
+
+/** The primary check-in appears on the card. The tooltip includes every other scheduled return. */
 export function describeScheduledTaskWake(
   wakes: readonly WakeDto[],
   assignee: string | null,
@@ -233,21 +247,21 @@ export function describeScheduledTaskWake(
   formatAt: (iso: string) => string,
 ): ShownScheduledWake | null {
   if (wakes.length === 0) return null;
-  const ordered = sortWakesSoonestFirst(wakes);
-  const soonest = ordered[0];
-  if (soonest === undefined) return null;
+  const ordered = taskWakes(wakes, assignee);
+  const primary = ordered[0];
+  if (primary === undefined) return null;
 
-  const label = formatWakeCountdown(soonest.due_at, nowMs);
-  const cleanReason = soonest.reason.replace(/\s+/g, " ").trim();
+  const label = formatWakeCountdown(primary.due_at, nowMs);
+  const cleanReason = primary.reason.replace(/\s+/g, " ").trim();
   const reason = cleanReason === "" ? null : cleanReason;
   const extraCount = ordered.length - 1;
-  const byOtherAgent = soonest.agent_handle !== assignee;
-  const soonestAt = formatAt(soonest.due_at);
+  const byOtherAgent = primary.agent_handle !== assignee;
+  const primaryAt = formatAt(primary.due_at);
   const timing = label === "Due now" ? "due now" : label.startsWith("Back ") ? label.slice(5) : null;
   const headline =
     timing === null
-      ? `@${soonest.agent_handle} comes back at ${soonestAt}`
-      : `@${soonest.agent_handle} comes back at ${soonestAt} (${timing})`;
+      ? `@${primary.agent_handle} comes back at ${primaryAt}`
+      : `@${primary.agent_handle} comes back at ${primaryAt} (${timing})`;
   const firstLine = reason === null ? headline : `${headline} — ${reason}`;
   const title =
     extraCount === 0
@@ -261,7 +275,7 @@ export function describeScheduledTaskWake(
     label,
     extraCount,
     reason,
-    agentHandle: soonest.agent_handle,
+    agentHandle: primary.agent_handle,
     byOtherAgent,
     title,
   };
@@ -282,9 +296,7 @@ export function cardFor(
   const queuedWake = !working && !closed ? queuedWakeForTask(task, runs, queued) : undefined;
   const scheduledWakes =
     !working && !closed && queuedWake === undefined && live?.wakes !== undefined
-      ? sortWakesSoonestFirst(
-          live.wakes.filter((wake) => wake.conversation.id === task.workroom_conversation_id),
-        )
+      ? taskWakes(live.wakes.filter((wake) => wake.conversation.id === task.workroom_conversation_id), task.assignee)
       : [];
   const heldUpBy = stillNeededBy(task).map((needed) => needed.ref);
   // Older servers may omit both `RunsResponse.queued` and `TaskDto.queued_wake`; without either, queue state is unknown.
@@ -297,6 +309,7 @@ export function cardFor(
     live.agents !== undefined &&
     live.agents.has(task.assignee) &&
     heldUpBy.length === 0 &&
+    task.watched_prs?.length === 0 &&
     runs !== undefined &&
     live.wakes !== undefined &&
     hasQueueSignal &&
@@ -317,34 +330,7 @@ export function cardFor(
   };
 }
 
-/**
- * When the in-progress Task on `card` comes back, in epoch ms, if it belongs in `back_later`: a person's board
- * knows there is no Run at work on it and none queued (live, or from the Task's snapshot), and its soonest pending
- * `pier wake` is still to come. Otherwise undefined, and the card stays in In progress. An agent's board sees only
- * its own wakes, so it never moves a card here.
- */
-export function backLaterAt(
-  card: TaskCard,
-  sources: Pick<BoardSources, "runs" | "queued" | "viewerKind">,
-  now: number,
-): number | undefined {
-  if (sources.viewerKind !== "human" || columnOf(card.task) !== "in_progress") return undefined;
-  if (card.working || card.queued !== undefined) return undefined;
-  const knowsRuns = sources.runs !== undefined || card.task.active_run !== undefined;
-  const knowsQueue = sources.queued !== undefined || card.task.queued_wake !== undefined;
-  if (!knowsRuns || !knowsQueue) return undefined;
-  const soonest = card.scheduledWakes[0];
-  if (soonest === undefined) return undefined;
-  const dueMs = Date.parse(soonest.due_at);
-  return Number.isNaN(dueMs) || dueMs <= now ? undefined : dueMs;
-}
-
-/**
- * The board's columns with their cards. Open Tasks keep the server's order, newest first,
- * except in `Back later`, ordered by who comes back soonest, and in `Waiting`, where Tasks
- * waiting on `me` are stably pinned to the top; closed Tasks are ordered by when they were
- * last changed, the latest first.
- */
+/** Keep the server order within each group. Closed Tasks are ordered by their last change. */
 export function arrangeBoard({
   open,
   closed,
@@ -356,7 +342,6 @@ export function arrangeBoard({
   viewerKind,
   tasksFresh,
   me,
-  now = Date.now(),
 }: BoardSources): BoardColumn[] {
   const lastChangedFirst = closed.toSorted((one, other) => Date.parse(other.updated_at) - Date.parse(one.updated_at));
   let wakesByConversation: Map<string, WakeDto[]> | undefined;
@@ -377,48 +362,28 @@ export function arrangeBoard({
     });
 
   const byColumn = new Map<BoardColumnId, TaskCard[]>(BOARD_COLUMNS.map(({ id }) => [id, []]));
-  const backAt = new Map<TaskCard, number>();
+  const seen = new Set<string>();
   for (const task of open) {
-    const column = columnOf(task);
-    if (column === "closed") continue;
+    if (isClosed(task.status) || seen.has(task.id)) continue;
+    seen.add(task.id);
     const card = toCard(task);
-    const at = backLaterAt(card, { runs, queued, viewerKind }, now);
-    if (at !== undefined) backAt.set(card, at);
-    byColumn.get(at === undefined ? column : "back_later")?.push(card);
+    byColumn.get(columnOf(card))?.push(card);
   }
-  byColumn.set("closed", lastChangedFirst.map(toCard));
-
-  return BOARD_COLUMNS.map(({ id, title }) => {
-    const cards = byColumn.get(id) ?? [];
-    return {
-      id,
-      title,
-      cards:
-        id === "waiting"
-          ? cards.toSorted((one, other) => Number(other.waitsOnMe) - Number(one.waitsOnMe))
-          : id === "back_later"
-            ? cards.toSorted((one, other) => (backAt.get(one) ?? 0) - (backAt.get(other) ?? 0))
-            : cards,
-    };
-  });
+  byColumn.set("closed", lastChangedFirst.filter((task) => !seen.has(task.id)).map(toCard));
+  return BOARD_COLUMNS.map(({ id, title }) => ({ id, title, cards: byColumn.get(id) ?? [] }));
 }
 
-/**
- * Columns rendered on the board:
- * - all six normally (`focus === "all"`),
- * - only non-empty columns (falling back to `Waiting`) while `Waiting on me` is on,
- * - only `Closed` while `Not listed in this build` is on (`status=done&undeployed=true`).
- */
-export function visibleBoardColumns(columns: readonly BoardColumn[], focus: BoardFocus): readonly BoardColumn[] {
-  if (focus === "all") return columns;
-  if (focus === "not_in_build") {
-    const closed = columns.filter((column) => column.id === "closed");
-    return closed.length > 0 ? closed : columns;
-  }
-  const nonEmpty = columns.filter((column) => column.cards.length > 0);
-  if (nonEmpty.length > 0) return nonEmpty;
-  const waiting = columns.filter((column) => column.id === "waiting");
-  return waiting.length > 0 ? waiting : columns;
+/** Keep hidden cards out of keyboard navigation. A focused view still has a home when it is empty. */
+export function visibleBoardColumns(
+  columns: readonly BoardColumn[],
+  focus: BoardFocus,
+  showBacklog = false,
+): readonly BoardColumn[] {
+  if (focus === "not_in_build") return columns.filter(({ id }) => id === "closed");
+  if (focus === "waiting_on_me") return columns.filter(({ id }) => id === "requests");
+  return columns.filter(({ id, cards }) =>
+    (id !== "backlog" || showBacklog) && (cards.length > 0 || id === "closed" || id === "todo"),
+  );
 }
 
 /** The first Task card visible on the board across left-to-right columns, or `undefined` when empty. */

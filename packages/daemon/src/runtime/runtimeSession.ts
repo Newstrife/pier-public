@@ -180,7 +180,9 @@ export interface RuntimeDriver {
   open(options: OpenSessionOptions, onEvent: (event: RuntimeEvent) => void): Promise<RuntimeSession>;
   /**
    * The models the runtime would run now for this machine's login, each with the efforts it takes,
-   * listed as a session in `cwd` would see them. Never throws: a runtime that cannot say is `unavailable`.
+   * listed as a session in `cwd` would see them. A runtime that is not installed, not logged in or cannot list is
+   * `unavailable`; asking that failed in a way that may pass (a timeout, a crash) throws, and the caller keeps the
+   * list it had (`runtimeModels.ts`).
    */
   listModels?(cwd: string): Promise<RuntimeCatalogDto>;
   /**

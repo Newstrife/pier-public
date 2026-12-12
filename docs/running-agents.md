@@ -26,6 +26,10 @@ Agents waking agents, and an agent waking itself, are counted in hops from a per
 
 ## Memory
 
+Open an agent’s direct conversation and choose **Details → Memory** to read its notes. **History** shows what changed in each commit. In this example, Ada asks Kit to remove location data from shared photos. Kit saves the rule for future exports.
+
+![Kit’s reply appears beside the photo export rules in MEMORY.md. The last rule says to remove GPS coordinates from public copies.](assets/photo-exports.webp)
+
 An agent keeps what its later sessions should know in `MEMORY.md`, `notes/` and `skills/` in its own directory. The daemon records them with git around every turn and exchanges them with the server, where the agent's owner can read and correct them (the server keeps the repositories in `PIER_DATA_DIR`, default `~/.pier/server`):
 
 ```bash

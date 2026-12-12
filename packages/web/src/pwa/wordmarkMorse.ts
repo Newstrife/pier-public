@@ -1,7 +1,7 @@
 /**
  * International Morse Code schedule and timer controller for the `Pier` wordmark beacon easter egg.
  *
- * Clicking the signal-orange beacon dot flashes `P · I · E · R` (`.--. .. . .-.`) in standard
+ * Clicking the coral beacon dot flashes `P · I · E · R` (`.--. .. . .-.`) in standard
  * ITU timing (`dit = 1`, `dah = 3`, intra-letter gap = `1`, inter-letter gap = `3`), or displays
  * a single calm acknowledgement state when `prefers-reduced-motion: reduce` is enabled.
  */

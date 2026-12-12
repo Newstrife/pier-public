@@ -179,7 +179,7 @@ describe("manageView helpers", () => {
       time_zone: "UTC",
       since: "2026-11-25T00:00:00.000Z",
       until: "2026-12-09T00:00:00.000Z",
-      estimate: { basis: "api_list_price", current_price_version: "2026-12", cache_write_rate: "5m" },
+      estimate: { basis: "api_list_price", current_price_version: "2026-12", cache_write_rate: "shortest" },
       total: {
         runs: 42,
         tokens: {

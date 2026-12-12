@@ -17,6 +17,7 @@ import {
   REF_SKIP_NODE_TYPES,
   refOfMatch,
   type ActorDto,
+  type MessageDto,
 } from "@pier/shared/protocol";
 
 import { hashForRef, hashForTarget, splitHashQuery, targetFromHash } from "../routeHash.ts";
@@ -77,6 +78,22 @@ export function mentionedActorsForMessage(
     });
   }
   return byHandle.size > 0 ? byHandle : undefined;
+}
+
+/** A person's `@all` in a message (T-402): how many it reached, and whether the reader is among them. */
+export interface EveryoneMention {
+  readonly count: number;
+  readonly me: boolean;
+}
+
+/** The message's `@all`, when the server worked one out for it; older messages and anyone else's `@all` have none. */
+export function everyoneMentionOf(message: Pick<MessageDto, "mentions" | "mentions_all">, myId: string): EveryoneMention | undefined {
+  return message.mentions_all === undefined ? undefined : { count: message.mentions_all, me: message.mentions.includes(myId) };
+}
+
+/** Hover text of an `@all` that reached `count`. */
+export function everyoneMentionTitle(count: number): string {
+  return `Everyone in this channel: ${count} ${count === 1 ? "member" : "members"}`;
 }
 
 /** Accessible hover text for a clickable `@handle` mention link to another actor's direct conversation. */

@@ -156,6 +156,29 @@ describe("archiving an agent", () => {
     expect(members.map((member) => member.actorId)).toEqual([workspace.ownerId]);
   });
 
+  it("says nothing of it where the mention would not have reached it anyway: a direct conversation of two others, an agent's mention in a private channel it is not in", async () => {
+    const hidden = await database.db.transaction((tx) => createConversation(tx, { kind: "private" }, [workspace.agent.id, workspace.ownerId]));
+    const beforeDirect = await api.send(workspace.owner, `@${workspace.agent.handle}`, { content: `ask @${magpie.handle} later`, force: true });
+    expect(beforeDirect.body.not_woken_archived).toBeUndefined();
+    await archive();
+
+    // Mentions in a direct conversation reach only its two (docs/DESIGN.md §4.1): archived or not, nobody else is woken.
+    const direct = await api.send(workspace.owner, `@${workspace.agent.handle}`, { content: `ask @${magpie.handle} later`, force: true });
+    expect(direct.status).toBe(201);
+    expect(direct.body.not_woken_archived).toBeUndefined();
+    expect(await lines(direct.body.message.conversation_id)).toEqual([`[1] chat ask @${magpie.handle} later`, `[2] chat ask @${magpie.handle} later`]);
+
+    // An agent's mention puts nobody in a private channel, so it never reached one outside it.
+    const inPrivate = await api.send(workspace.agent, `#${hidden.name}`, { content: `@${magpie.handle} knows`, force: true });
+    expect(inPrivate.status).toBe(201);
+    expect(inPrivate.body.not_woken_archived).toBeUndefined();
+    expect(await lines(hidden.id)).toEqual([`[1] chat @${magpie.handle} knows`]);
+
+    // Where it would have been woken, the agent is still told: a channel the archived one sees.
+    const inChannel = await api.send(workspace.agent, channel, { content: `@${magpie.handle} knows`, force: true });
+    expect(inChannel.body.not_woken_archived).toEqual([magpie.handle]);
+  });
+
   it("lists it for a conversation too when asked to include archived agents, and says no mention puts it there", async () => {
     const elsewhere = await database.db.transaction((tx) => createConversation(tx, { kind: "channel" }, [workspace.ownerId]));
     await archive();

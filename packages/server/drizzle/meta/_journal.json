@@ -295,6 +295,20 @@
       "when": 1797011890177,
       "tag": "0041_message_ref_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797087832735,
+      "tag": "0042_saved_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797090125538,
+      "tag": "0043_sidebar_position",
+      "breakpoints": true
     }
   ]
 }

@@ -225,6 +225,7 @@ function world(
     },
     beyondCallingOff() {
       firmAt ??= now;
+      return true;
     },
     clock: {
       now: () => now,
@@ -268,6 +269,41 @@ function world(
       advance();
       return connection !== null && pause === null ? connection.version : undefined;
     },
+  };
+}
+
+const aborted = (): Error => new DOMException("This operation was aborted", "AbortError");
+
+/**
+ * The machine's ports as realPorts behaves once Ctrl-C aborted its signal: every request to the server but `resume`
+ * fails from then on, and so does the clock's sleep. Ctrl-C lands as the server answers the pause (`pause`), or as
+ * the drain record is read at that time or later.
+ */
+function callingOff(machine: ReturnType<typeof world>, at: "pause" | number): UpgradePorts {
+  const { describe: asked, pause, readDrainStatus: read, beyondCallingOff: firm, clock } = machine.ports;
+  let calledOff = false;
+  return {
+    ...machine.ports,
+    describe: async () => {
+      if (calledOff) throw aborted();
+      return asked();
+    },
+    pause: async (id, reason) => {
+      if (at === "pause") calledOff = true;
+      return pause(id, reason);
+    },
+    readDrainStatus: async () => {
+      if (at !== "pause" && machine.now >= at) calledOff = true;
+      return read();
+    },
+    clock: {
+      now: clock.now,
+      sleep: async (ms) => {
+        if (calledOff) throw aborted();
+        await clock.sleep(ms);
+      },
+    },
+    beyondCallingOff: () => !calledOff && firm(),
   };
 }
 
@@ -462,6 +498,29 @@ describe("pier daemon upgrade", () => {
     expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
     expect(machine.firmAt).toBeLessThanOrEqual(machine.stoppedAt ?? Number.NaN);
     expect(machine.message()).toBe(NEW);
+  });
+
+  it("stops nothing and lifts its pause when called off in the last poll of the wait, after the server answered", async () => {
+    // T-419: Ctrl-C lands while the last poll reads the drain record of a daemon from before drains, which the server
+    // shows quiet. From then on, as with realPorts' aborted signal, every request but `resume` fails, and so does sleep.
+    const machine = world({ drains: false, idleStopsAfterMs: MINUTE, newConnectsAfterMs: 5_000 });
+    await expect(upgrade(callingOff(machine, T0 + MINUTE + UPGRADE_LIMITS.quietFromServerMs))).rejects.toThrow("Called off");
+
+    expect(machine.events).toEqual(["pause", "resume"]);
+    expect(machine.stoppedAt).toBeUndefined();
+    expect(machine.firmAt).toBeUndefined();
+    expect(machine.pause).toBeNull();
+    expect(machine.message()).toBe(OLD);
+  });
+
+  it("starts nothing and lifts its pause when called off as it pauses a computer where no daemon runs", async () => {
+    const machine = world({ nothingRuns: true, service: "none", newConnectsAfterMs: 5_000 });
+
+    await expect(upgrade(callingOff(machine, "pause"))).rejects.toThrow("Called off");
+
+    expect(machine.events).toEqual(["pause", "resume"]);
+    expect(machine.current).toBeUndefined();
+    expect(machine.pause).toBeNull();
   });
 
   it("keeps waiting when one request times out in each wait before the switch", async () => {

@@ -47,3 +47,5 @@ When a Task waits for a person, the message it came from (with `--from-msg`) als
 ## While it waits
 
 A message someone else writes in the workroom still wakes you. Task changes (a new brief, a dependency) wake you only once it can be worked on again. To stop waiting without an answer, move it yourself: `pier task update T-n --status in_progress`.
+
+A person often answers in a plain message instead of with the answer button. That is not an answer to Pier: the Task still shows as waiting on them, and your pull request's checks and reviews are recorded in the workroom but wake nobody (`pier manual wakes`). Pier points this out below their message whenever it is given to you. If it lets you go on, move the Task back to in progress before you go on: results you have not read yet then wake you; ones you already read are not sent again. If it asks you something, reply and leave it waiting.

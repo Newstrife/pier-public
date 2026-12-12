@@ -57,8 +57,9 @@ export const refsQuerySchema = z.strictObject({
 type RefsQuery = z.infer<typeof refsQuerySchema>;
 
 /**
- * At most this many candidate messages, and Docs, are parsed for one request, newest first. A single owner's
- * workspace refers to one thing far fewer times; past it the oldest are left out.
+ * At most this many candidate messages, and Docs, are parsed for one request, newest first. A candidate already holds
+ * one of the forms as itself (`containsAny`), so texts naming `T-12` or `T-1:5` take no room from `T-1`'s (T-412). A
+ * single owner's workspace refers to one thing far fewer times; past it the oldest are left out.
  */
 const MAX_CANDIDATES = 2_000;
 
@@ -82,30 +83,28 @@ export function unspelled(text: string): string {
 }
 
 /**
- * True when `column` contains one of `forms`. The grammar writes each one way only (`T-` and `D-` in capitals,
- * channel names and handles in lowercase), so `strpos` is exact; a text with an escape or a character reference
- * is looked at again with those written out (`unspelled`).
+ * True when `column`, with escapes and character references written out (`unspelled`), holds one of `forms` as itself,
+ * as `linesReferring` first checks: not followed by a digit or by `:` and a digit, which would make it another reference
+ * (`T-1` in `T-12` or `T-1:5`). It is decided here, before any limit, so that texts naming longer numbers cannot crowd out
+ * the ones that refer (T-412). The grammar writes each form one way only (`T-` and `D-` in capitals, channel names and
+ * handles in lowercase), so the match is case-sensitive.
  */
-const containsAny = (column: SQL, forms: ReadonlySet<string>): SQL => {
-  const each = (text: SQL): SQL => or(...[...forms].map((form) => sql`strpos(${text}, ${form}) > 0`)) as SQL;
-  return or(
-    each(column),
-    and(or(sql`strpos(${column}, ${"\\"}) > 0`, sql`strpos(${column}, '&') > 0`), each(sql`pier_ref_plain(${column})`)),
-  ) as SQL;
-};
+export const containsAny = (column: SQL, forms: ReadonlySet<string>): SQL => sql`pier_ref_plain(${column}) ~ ${loosePattern(forms)}`;
 
 /**
- * The GIN index stores reference-shaped substrings of chat messages. Prefixes admit the same longer numbers
- * as strpos. DM keys begin at the plus so overlapping strings can be indexed in one pass. Recheck the whole
- * form before the limit, including the first DM handle and any former channel names.
+ * The GIN index stores reference-shaped substrings of chat messages, each as long as its number and replies go, so
+ * one key equal to a form's (`T-1`, not `T-12` or `T-1:5`) is where the text holds it as itself. DM keys begin at the
+ * plus so overlapping strings can be indexed in one pass. Recheck the whole form before the limit, including the
+ * first DM handle and any former channel names. (Migration 0041 looked keys up by prefix to admit what `strpos` did;
+ * those longer numbers then filled the limit, T-412.)
  */
 export function messageContainsAny(forms: ReadonlySet<string>): SQL {
   const content = sql`${messages.content}`;
-  const prefixes = [...forms].map((form) => {
+  const keys = [...forms].map((form) => {
     const key = form.startsWith("dm:") ? form.slice(form.indexOf("+")) : form;
-    return sql`pier_ref_keys(${content}) @@ (quote_literal(${key}::text) || ':*')::tsquery`;
+    return sql`pier_ref_keys(${content}) @@ quote_literal(${key}::text)::tsquery`;
   });
-  return and(or(...prefixes), containsAny(content, forms)) as SQL;
+  return and(or(...keys), containsAny(content, forms)) as SQL;
 }
 
 export async function findRefs(db: DbPool, reader: Actor, query: RefsQuery): Promise<RefsResponse> {
@@ -414,14 +413,21 @@ export function lineReferring(content: string, forms: ReadonlySet<string>): stri
   return linesReferring(content, forms)[0]?.text;
 }
 
+/**
+ * A pattern for one of `forms` not followed by a digit or by `:` and a digit, which would make it another reference.
+ * JavaScript and PostgreSQL read it the same: each escaped character is itself, and `[0-9]` is ASCII digits in both.
+ */
+export function loosePattern(forms: ReadonlySet<string>): string {
+  const escaped = [...forms].map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return `(?:${escaped.join("|")})(?![0-9]|:[0-9])`;
+}
+
 const looseMatchers = new WeakMap<ReadonlySet<string>, RegExp>();
 
-/** Matches one of `forms` not followed by a digit or by `:` and a digit, which would make it another reference. */
 function looseMatcher(forms: ReadonlySet<string>): RegExp {
   let matcher = looseMatchers.get(forms);
   if (matcher === undefined) {
-    const escaped = [...forms].map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    matcher = new RegExp(`(?:${escaped.join("|")})(?!\\d|:\\d)`);
+    matcher = new RegExp(loosePattern(forms));
     looseMatchers.set(forms, matcher);
   }
   return matcher;

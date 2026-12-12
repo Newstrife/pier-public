@@ -2,12 +2,12 @@
  * End-to-end WebKit verification for live Task states on the Board (`#/board`, T-201):
  * - Fetches `GET /api/wakes` once (no `?conversation=`), grouping strictly by `workroom_conversation_id`
  *   so a wake on one Task or channel never leaks onto another Task of the same agent.
- * - Walks one Task card through: scheduled wake (`Back in …` + reason + `+N`) -> `Due now` ->
+ * - Walks one Task card through: scheduled wake (`Back HH:mm` + reason + `+N`) -> `Due now` ->
  *   queued on full task slots (`Waiting for a slot`) -> active Run (`Working` + activity).
- * - Flags only agent-assigned `in_progress` Tasks with `No active Run or wake` when all live signals
- *   are confirmed empty; never flags `Asking @agent` (`waiting` projected into In progress), human-assigned
+ * - Flags only agent-assigned `in_progress` Tasks with `No follow-up scheduled` when all live signals
+ *   are confirmed empty; never flags `Asking @agent` (`waiting`), human-assigned
  *   Tasks, older-server payloads omitting queue state, or stale cached empty arrays after a query failure.
- * - Puts a Task nobody works on until its wake in the Back later column, and back in In progress once due (T-254).
+ * - Puts a Task nobody works on until its wake in Waiting, including when the wake is due.
  */
 
 import { expect } from "vitest";
@@ -99,7 +99,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     let runsMode: "ok" | "fail" | "omit-queued" = "ok";
     let runsPayload: RunsResponse = {
       runs: [
-        // Idle process on taskB: must NOT count as active work, so taskB still shows `No active Run or wake`.
+        // Idle process on taskB: must NOT count as active work, so taskB still shows `No follow-up scheduled`.
         {
           id: "00000000-0000-4000-8000-000000000202",
           agent_handle: workspace.agent.handle,
@@ -118,6 +118,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       limits: [],
       queued: [],
     };
+    let hasPr = false;
     let taskQueuedWakeMode: "server" | "null" | "omit" = "server";
 
     const context = await browser.newContext({
@@ -167,14 +168,15 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
 
       await page.route("**/api/tasks?*", async (route) => {
         const response = await route.fetch();
-        if (taskQueuedWakeMode === "server") {
+        if (taskQueuedWakeMode === "server" && !hasPr) {
           await route.fulfill({ response });
           return;
         }
         const json = (await response.json()) as { tasks: Record<string, unknown>[]; truncated: boolean };
         for (const row of json.tasks) {
           if (taskQueuedWakeMode === "omit") delete row.queued_wake;
-          else row.queued_wake = null;
+          else if (taskQueuedWakeMode === "null") row.queued_wake = null;
+          if (hasPr && row.ref === taskB.ref) row.watched_prs = [{ pr: "org/pier#274", last_event_at: isoOffset(-2 * 60 * 60_000) }];
         }
         await route.fulfill({
           status: response.status(),
@@ -192,35 +194,44 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const liveSlot = (ref: string) => card(ref).locator("[data-task-live-state]");
 
       // Step 1: A clean Board load only requests /api/wakes with no conversation filter (never per-card queries).
-      await expect.poll(async () => (await liveSlot(taskA.ref).textContent()) ?? "").toContain("Back in 3h");
+      await expect.poll(async () => (await liveSlot(taskA.ref).textContent()) ?? "").toContain("Back ");
       expect(wakesRequests.length).toBeGreaterThanOrEqual(1);
       expect(new Set(wakesRequests.map((url) => new URL(url).pathname + new URL(url).search))).toEqual(new Set(["/api/wakes"]));
 
       // taskA shows soonest wake countdown, extra count, and reason; taskB (same agent) does NOT inherit taskA's or channel's wake.
       await expect.poll(async () => (await liveSlot(taskA.ref).getAttribute("data-task-live-state")) ?? "").toBe("scheduled");
       const cardAText = (await card(taskA.ref).textContent()) ?? "";
-      expect(cardAText).toContain("Back in 3h");
+      expect(cardAText).toContain("Back ");
       expect(cardAText).toContain("+1");
       expect(cardAText).toContain("Check PR CI and Codex review");
-      expect(cardAText).not.toContain("No active Run or wake");
-      // Nobody works on taskA until its wake: it sits in Back later (T-254); taskB stays In progress.
+      expect(cardAText).not.toContain("No follow-up scheduled");
+      // Only the Task with a scheduled return goes to Waiting.
       const cardIn = (column: string, ref: string) =>
         page.locator(`section[aria-labelledby="board-column-${column}"] [data-task-card="${ref}"]`);
-      await expect.poll(async () => cardIn("back_later", taskA.ref).count()).toBe(1);
-      expect(await cardIn("in_progress", taskB.ref).count()).toBe(1);
+      await expect.poll(async () => cardIn("waiting", taskA.ref).count()).toBe(1);
+      expect(await cardIn("unattended", taskB.ref).count()).toBe(1);
 
       await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("unattended");
-      expect((await card(taskB.ref).textContent()) ?? "").toContain("No active Run or wake");
-      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Back in");
+      expect((await card(taskB.ref).textContent()) ?? "").toContain("No follow-up scheduled");
+      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Back ");
 
-      // Asking @agent is projected into In progress column, but never triggers the rose unattended alert.
-      const inProgressColumn = page.locator('section[aria-labelledby="board-column-in_progress"]');
-      await expect.poll(async () => (await inProgressColumn.textContent()) ?? "").toContain(taskAsking.ref);
+      // A question belongs to Waiting and never triggers the unattended alert.
+      const waitingColumn = page.locator('section[aria-labelledby="board-column-waiting"]');
+      await expect.poll(async () => (await waitingColumn.textContent()) ?? "").toContain(taskAsking.ref);
       expect(await liveSlot(taskAsking.ref).count()).toBe(0);
-      expect((await card(taskAsking.ref).textContent()) ?? "").not.toContain("No active Run or wake");
+      expect((await card(taskAsking.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
 
       // Human-assigned in_progress Task never triggers the unattended alert.
       expect(await liveSlot(taskHuman.ref).count()).toBe(0);
+
+      // The workroom changes while the Board is open. A PR event has no corresponding Task status change.
+      hasPr = true;
+      await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh PR evidence." });
+      await expect.poll(() => cardIn("waiting", taskB.ref).count()).toBe(1);
+      expect(await card(taskB.ref).textContent()).toContain("PR #274 · Last event 2h ago");
+      hasPr = false;
+      await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh after closing." });
+      await expect.poll(() => cardIn("unattended", taskB.ref).count()).toBe(1);
 
       // Step 2: taskA's wake becomes due -> shows `Due now`.
       wakesPayload = {
@@ -241,9 +252,9 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
         idempotency_key: "t201-refresh-1",
       });
       await expect.poll(async () => (await liveSlot(taskA.ref).textContent()) ?? "").toContain("Due now");
-      // A due wake moves the card back to In progress without a reload.
-      expect(await cardIn("in_progress", taskA.ref).count()).toBe(1);
-      expect(await cardIn("back_later", taskA.ref).count()).toBe(0);
+      // Due is still waiting until a Run starts.
+      expect(await cardIn("running", taskA.ref).count()).toBe(0);
+      expect(await cardIn("waiting", taskA.ref).count()).toBe(1);
 
       // Step 3: Wake fired and queued because task slots are full -> shows `Waiting for a slot`.
       wakesPayload = { wakes: [] };
@@ -268,7 +279,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await page.reload({ waitUntil: "networkidle" });
       await expect.poll(async () => (await liveSlot(taskA.ref).getAttribute("data-task-live-state")) ?? "").toBe("queued");
       expect((await card(taskA.ref).textContent()) ?? "").toContain("Waiting for a slot");
-      expect((await card(taskA.ref).textContent()) ?? "").not.toContain("No active Run or wake");
+      expect((await card(taskA.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
 
       // Step 4: taskA gets an active running Run -> shows pulsing Working beacon + activity text.
       runsPayload = {
@@ -299,14 +310,14 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       // taskB is still unattended (even with an idle Run).
       await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("unattended");
 
-      // Step 5a: Query failure on /api/wakes while stale empty `{ wakes: [] }` is cached must suppress `No active Run or wake`.
+      // Step 5a: Query failure on /api/wakes while stale empty `{ wakes: [] }` is cached must suppress `No follow-up scheduled`.
       wakesMode = "fail";
       await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {
         content: "trigger wakes refetch failure",
         idempotency_key: "t201-refresh-2",
       });
       await expect.poll(async () => await liveSlot(taskB.ref).count(), { timeout: 10_000 }).toBe(0);
-      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No active Run or wake");
+      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
 
       // Recover wakes -> unattended returns.
       wakesMode = "ok";
@@ -318,7 +329,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
         "unattended",
       );
 
-      // Step 5b: Query failure on /api/runs while stale empty `{ runs: [], queued: [] }` is cached must also suppress `No active Run or wake`
+      // Step 5b: Query failure on /api/runs while stale empty `{ runs: [], queued: [] }` is cached must also suppress `No follow-up scheduled`
       // even when TaskDto itself says `queued_wake: null`.
       taskQueuedWakeMode = "null";
       runsPayload = { runs: [], limits: [], queued: [] };
@@ -328,9 +339,9 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       // Trigger live invalidation of ["runs"] via a real runner update (run:status WebSocket frame).
       await api("PATCH", `/api/runners/${workspace.runnerId}`, { task_slots: 4 });
       await expect.poll(async () => await liveSlot(taskB.ref).count(), { timeout: 10_000 }).toBe(0);
-      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No active Run or wake");
+      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
 
-      // Step 5c: Older server omitting both `RunsResponse.queued` and `TaskDto.queued_wake` must not raise `No active Run or wake`.
+      // Step 5c: Older server omitting both `RunsResponse.queued` and `TaskDto.queued_wake` must not raise `No follow-up scheduled`.
       runsMode = "omit-queued";
       runsPayload = {
         runs: [
@@ -356,7 +367,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await page.reload({ waitUntil: "networkidle" });
       await expect.poll(async () => (await liveSlot(taskA.ref).getAttribute("data-task-live-state")) ?? "").toBe("working");
       expect(await liveSlot(taskB.ref).count()).toBe(0);
-      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No active Run or wake");
+      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
     } finally {
       // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
       await page.unrouteAll({ behavior: "ignoreErrors" });

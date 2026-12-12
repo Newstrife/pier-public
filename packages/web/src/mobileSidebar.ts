@@ -13,6 +13,7 @@ import type {
 
 import { dmParentOfThread, hashForDoc, hashForTarget, isDmThreadConversation } from "./routes.ts";
 import { channelBareName, type PinnedSidebarEntry } from "./sidebar.ts";
+import { compareSidebarPlaces } from "./sidebarOrder.ts";
 import { formatCompactSidebarTime } from "./time.ts";
 
 export { formatCompactSidebarTime };
@@ -56,6 +57,7 @@ export interface MobileActorCandidate {
   readonly display_name: string;
   readonly avatar_seed?: string | null | undefined;
   readonly pinned_at?: string | null | undefined;
+  readonly sidebar_position?: number | null | undefined;
 }
 
 export type MobileInboxLookupEntry = Pick<
@@ -263,7 +265,10 @@ function compareDmRailItems<TActor extends MobileActorCandidate>(
 ): number {
   const tierDiff = dmRailTier(a) - dmRailTier(b);
   if (tierDiff !== 0) return tierDiff;
-  if (tierDiff === 0 && (a.unread !== undefined || b.unread !== undefined)) {
+  // Within a tier, the owner's order (Reorder) first; unplaced ones as before.
+  const placeDiff = compareSidebarPlaces(a.actor.sidebar_position, b.actor.sidebar_position);
+  if (placeDiff !== 0) return placeDiff;
+  if (a.unread !== undefined || b.unread !== undefined) {
     const timeDiff = epochMs(b.lastChatAt) - epochMs(a.lastChatAt);
     if (timeDiff !== 0) return timeDiff;
   }

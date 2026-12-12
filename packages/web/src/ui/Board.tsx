@@ -11,14 +11,7 @@ import {
   type FormEvent,
 } from "react";
 
-import {
-  MAX_TASK_TITLE_LENGTH,
-  type ActorDto,
-  type ChannelsResponse,
-  type MeResponse,
-  type MessageDto,
-  type RunDto,
-} from "@pier/shared/protocol";
+import { MAX_TASK_TITLE_LENGTH, type ActorDto, type ChannelsResponse, type MessageDto } from "@pier/shared/protocol";
 
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { BOARD_HASH, hashForBoard, navigateHash } from "../routes.ts";
@@ -29,20 +22,18 @@ import {
   directionForBoardKey,
   hasBoardCard,
   matchesBoardFilters,
-  mergeTasksById,
   newTaskAssigneeOptions,
   newTaskHomeOptions,
   OPEN_TASKS_FETCHED,
   resolveBoardKeyTarget,
   resolveNewTaskChoice,
   stepBoardCard,
-  visibleBoardColumns,
   type AssigneeFilterValue,
-  type BoardColumn,
   type BoardColumnId,
   type BoardFocus,
   type HomeFilterValue,
 } from "../tasks/board.ts";
+import { BOOKMARK_SIDE, columnHolding, foldedTaskCount, isBookmarkColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import {
   ALERT,
@@ -57,125 +48,38 @@ import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import {
   messageOf,
-  useActors,
   useChannels,
   useDisplayTimeZone,
-  useInbox,
   useNow,
-  useRuns,
   useSession,
   useTasks,
   useTasksUndeployed,
-  useTasksWaitingOnMe,
-  useWakes,
 } from "./session.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
-import { Card } from "./BoardCard.tsx";
+import { BoardBookmarkStrip, focusBookmark, useBoardBookmarks, useWideBoard } from "./BoardBookmarks.tsx";
+import { Column } from "./BoardColumn.tsx";
 import { BoardHeaderActions } from "./BoardHeaderActions.tsx";
+import { BoardViewSwitch } from "./BoardViewSwitch.tsx";
+import { useLiveWork } from "./useLiveWork.ts";
 import { useBoardPaneScroll } from "./useBoardPaneScroll.ts";
-import { boardColumnClasses, boardColumnLayout } from "./boardColumnClasses.ts";
 import { isArchived } from "../agents/archived.ts";
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
 
-/** Each column's color, as a dot by its title. */
-const COLUMN_DOT: Record<BoardColumn["id"], string> = {
-  backlog: "border border-dashed border-ink-400",
-  todo: "border-[1.5px] border-ink-400",
-  in_progress: "bg-sky-600",
-  back_later: "border-[1.5px] border-sky-600",
-  waiting: "bg-amber-500",
-  closed: "bg-emerald-500",
-};
-
-function Column({
-  column,
-  singleColumn,
-  me,
-  agents,
-  runs,
-  now,
-  displayTimeZone,
-  selectedTaskRef,
-  note,
-  onRegisterList,
-  onColumnScroll,
-  onRegisterCard,
-  onSelectCard,
-  onOpenReply,
-}: {
-  readonly column: BoardColumn;
-  readonly singleColumn: boolean;
-  readonly me: MeResponse["actor"];
-  readonly agents: ReadonlySet<string>;
-  readonly runs: readonly RunDto[] | undefined;
-  readonly now: number;
-  readonly displayTimeZone: string;
-  readonly selectedTaskRef: string | undefined;
-  readonly note?: string | undefined;
-  onRegisterList(columnId: BoardColumnId, element: HTMLUListElement | null): void;
-  onColumnScroll(columnId: BoardColumnId, element: HTMLUListElement): void;
-  onRegisterCard(ref: string, element: HTMLAnchorElement | null): void;
-  onSelectCard(ref: string): void;
-  onOpenReply(ref: string, choice: TaskReplyChoice, request: string | null): void;
-}) {
-  const titleId = `board-column-${column.id}`;
-  const layout = boardColumnLayout({ id: column.id, singleColumn, empty: column.cards.length === 0, hasNote: note !== undefined });
-  const classes = boardColumnClasses(layout);
-  return (
-    <section
-      aria-labelledby={titleId}
-      className={`flex max-h-full shrink-0 snap-start flex-col rounded-xl bg-ink-100/70 dark:bg-ink-950/60 ${classes.section}`}
-    >
-      <h2 id={titleId} className={`flex items-center gap-2 pt-3 text-[13px] font-medium text-ink-700 dark:text-ink-300 ${classes.heading}`}>
-        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${COLUMN_DOT[column.id]}`} />
-        <span className={classes.title}>{column.title}</span>
-        <span className="font-normal text-ink-400 tabular-nums">{column.cards.length}</span>
-      </h2>
-      <ul
-        ref={(element) => onRegisterList(column.id, element)}
-        onScroll={(event) => onColumnScroll(column.id, event.currentTarget)}
-        className={`min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2 ${classes.list}`}
-      >
-        {column.cards.map((card) => (
-          <Card
-            key={card.task.id}
-            card={card}
-            compact={layout === "compact"}
-            me={me}
-            agents={agents}
-            runs={runs}
-            now={now}
-            displayTimeZone={displayTimeZone}
-            selected={selectedTaskRef === card.task.ref}
-            onRegisterCard={onRegisterCard}
-            onSelectCard={onSelectCard}
-            onOpenReply={onOpenReply}
-          />
-        ))}
-        {column.cards.length === 0 && (
-          <li className="rounded-lg border border-dashed border-ink-200 py-6 text-center text-xs text-ink-400 dark:border-ink-800">
-            Nothing here
-          </li>
-        )}
-      </ul>
-      {note !== undefined && <p className="px-3 pb-2.5 text-xs text-ink-400">{note}</p>}
-    </section>
-  );
-}
-
 /** A Task is made with a title and, if wanted, someone to have it and a Home channel that scopes who sees it. */
 function NewTaskDialog({
   open,
   onClose,
+  onCreated,
   finalFocus,
   actors,
   channels,
 }: {
   readonly open: boolean;
   onClose(): void;
+  onCreated(ref: string): void;
   readonly finalFocus: Dialog.Popup.Props["finalFocus"];
   readonly actors: readonly ActorDto[];
   readonly channels: ChannelsResponse["channels"];
@@ -213,7 +117,8 @@ function NewTaskDialog({
     setAdding(true);
     setProblem(undefined);
     try {
-      await api.createTask(requestBody);
+      const { task } = await api.createTask(requestBody);
+      onCreated(task.ref);
       setTitle("");
       onClose();
       void queries.invalidateQueries({ queryKey: ["tasks"] });
@@ -319,11 +224,10 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   const [maximized, setMaximized] = useState(false);
   if (!hasRightPane && maximized) setMaximized(false);
 
-  const open = useTasks("open");
+  const { sources, open, inbox: inboxResponse, actors: actorsQuery, agents, waiting } = useLiveWork();
+  const { runs } = sources;
   const closed = useTasks("closed");
   const channels = useChannels().data?.channels ?? [];
-  const inboxResponse = useInbox().data;
-  const inbox = inboxResponse?.entries ?? [];
   const hasUnreadTasks = inboxResponse?.board?.has_unread === true;
   const [markingAllRead, setMarkingAllRead] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
@@ -341,22 +245,10 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
       setMarkingAllRead(false);
     }
   };
-  const runsQuery = useRuns();
-  const runs = runsQuery.isError ? undefined : runsQuery.data?.runs;
-  const queued = runsQuery.isError ? undefined : runsQuery.data?.queued;
-  const wakesQuery = useWakes();
-  const wakes = wakesQuery.isError ? undefined : wakesQuery.data?.wakes;
   const { effective: displayTimeZone } = useDisplayTimeZone();
-  const hasTimedState =
-    (runs?.some((run) => run.status !== "idle" && run.last_activity_at != null) ?? false) ||
-    (wakes?.some((wake) => wake.conversation.kind === "task") ?? false);
-  const now = useNow(hasTimedState);
-  const actorsQuery = useActors();
+  const now = useNow(true);
   const actors = actorsQuery.data?.actors ?? [];
-  const agents = useMemo(() => new Set(actors.filter((actor) => actor.kind === "agent").map((actor) => actor.handle)), [actors]);
-  const knownAgents = actorsQuery.isError || actorsQuery.data === undefined ? undefined : agents;
-  // What waits for the user's answer or approval, however old: the open list holds only the newest.
-  const waitingOnMe = useTasksWaitingOnMe().data?.tasks ?? [];
+  const waitingOnMe = waiting.data?.tasks ?? [];
   const undeployed = useTasksUndeployed();
   const releaseTracked = undeployed.data?.release_tracked === true;
   const undeployedTasks = undeployed.data?.tasks ?? [];
@@ -367,10 +259,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   const onlyNotInBuild = effectiveFocus === "not_in_build";
   const failure = open.error ?? closed.error ?? (onlyNotInBuild ? undeployed.error : null);
 
-  const allOpenTasks = useMemo(
-    () => (open.data === undefined ? undefined : mergeTasksById(open.data.tasks, waitingOnMe)),
-    [open.data, waitingOnMe],
-  );
+  const allOpenTasks = sources.open;
 
   const assigneeOptions = useMemo<readonly SelectOption<AssigneeFilterValue>[]>(() => {
     const seen = new Set<string>([me.handle]);
@@ -388,7 +277,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
         label: `@${actor.handle}${actor.kind === "agent" ? " (agent)" : ""}`,
       });
     }
-    for (const task of [...(allOpenTasks ?? []), ...(closed.data?.tasks ?? []), ...undeployedTasks]) {
+    for (const task of [...allOpenTasks, ...(closed.data?.tasks ?? []), ...undeployedTasks]) {
       if (task.assignee !== null && !seen.has(task.assignee)) {
         seen.add(task.assignee);
         list.push({ value: `@${task.assignee}`, label: `@${task.assignee}` });
@@ -406,7 +295,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
         list.push({ value: channel.target as `#${string}`, label: channel.target });
       }
     }
-    for (const task of [...(allOpenTasks ?? []), ...(closed.data?.tasks ?? []), ...undeployedTasks]) {
+    for (const task of [...allOpenTasks, ...(closed.data?.tasks ?? []), ...undeployedTasks]) {
       const target = task.home?.target;
       if (target !== undefined && target.startsWith("#") && !seen.has(target)) {
         seen.add(target);
@@ -418,7 +307,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   }, [channels, allOpenTasks, closed.data?.tasks, undeployedTasks]);
 
   const columns = useMemo(() => {
-    if (allOpenTasks === undefined || closed.data === undefined || awaitingUndeployed) return undefined;
+    if (open.data === undefined || closed.data === undefined || awaitingUndeployed) return undefined;
     const filters = { assignee, home };
     const sourceOpen = (onlyNotInBuild ? [] : onlyMine ? waitingOnMe : allOpenTasks).filter((task) =>
       matchesBoardFilters(task, filters),
@@ -426,44 +315,35 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
     const sourceClosed = (onlyMine ? [] : onlyNotInBuild ? undeployedTasks : closed.data.tasks).filter((task) =>
       matchesBoardFilters(task, filters),
     );
-    return arrangeBoard({
-      open: sourceOpen,
-      closed: sourceClosed,
-      inbox,
-      runs,
-      queued,
-      wakes,
-      agents: knownAgents,
-      viewerKind: me.kind,
-      tasksFresh: !open.isError,
-      me: me.handle,
-      now,
-    });
-  }, [
-    allOpenTasks,
-    closed.data,
-    awaitingUndeployed,
-    onlyMine,
-    onlyNotInBuild,
-    waitingOnMe,
-    undeployedTasks,
-    assignee,
-    home,
-    inbox,
-    runs,
-    queued,
-    wakes,
-    knownAgents,
-    me.kind,
-    open.isError,
-    me.handle,
-    now,
-  ]);
+    return arrangeBoard({ ...sources, open: sourceOpen, closed: sourceClosed });
+  }, [open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waitingOnMe, undeployedTasks, assignee, home]);
 
-  const displayedColumns = useMemo(
-    () => (columns === undefined ? undefined : visibleBoardColumns(columns, effectiveFocus)),
-    [columns, effectiveFocus],
+  const wide = useWideBoard();
+  const bookmarks = useBoardBookmarks({ actorId: me.id, escapable: wide && effectiveFocus === "all" && !hasRightPane });
+  const { out, reveal } = bookmarks;
+  const layout = useMemo(
+    () => (columns === undefined ? undefined : layOutBoard(columns, effectiveFocus, { wide, out })),
+    [columns, effectiveFocus, wide, out],
   );
+  const displayedColumns = layout?.columns;
+  const backlog = columns?.find((column) => column.id === "backlog")?.cards;
+  // The open Task's column shows, found where the Board put it; once per Task and column, so folding it by hand sticks.
+  const openHolding = columns === undefined || openTaskRef === undefined ? undefined : columnHolding(columns, openTaskRef);
+  const revealedFor = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const key = effectiveFocus !== "all" || openHolding === undefined ? undefined : `${openTaskRef}:${openHolding}`;
+    if (key === revealedFor.current) return;
+    revealedFor.current = key;
+    if (key !== undefined && openHolding !== undefined && isBookmarkColumn(openHolding)) reveal(openHolding, false);
+  }, [effectiveFocus, openTaskRef, openHolding, reveal]);
+  // A Task just made shows where it landed.
+  const [made, setMade] = useState<string>();
+  const madeHolding = columns === undefined || made === undefined ? undefined : columnHolding(columns, made);
+  useLayoutEffect(() => {
+    if (madeHolding === undefined) return;
+    setMade(undefined);
+    if (effectiveFocus === "all" && isBookmarkColumn(madeHolding)) reveal(madeHolding, true);
+  }, [madeHolding, effectiveFocus, reveal]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const primaryPaneRef = useRef<HTMLDivElement>(null);
@@ -538,18 +418,20 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
     else cardElements.current.set(key, element);
   }, []);
 
-  const focusCard = useCallback((ref: string | undefined) => {
-    if (ref === undefined) return;
+  /** False when the card is not on screen. */
+  const focusCard = useCallback((ref: string | undefined): boolean => {
     const scroller = boardScroller.current;
-    if (scroller === null || scroller.clientHeight === 0) return;
-    const card = cardElements.current.get(ref.toUpperCase());
-    if (card === undefined) return;
+    const card = ref === undefined ? undefined : cardElements.current.get(ref.toUpperCase());
+    if (scroller === null || scroller.clientHeight === 0 || card === undefined) return false;
     card.focus({ preventScroll: true });
     card.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return true;
   }, []);
 
   const lastScrollLeft = useCallback(() => boardView.getHorizontalScroll(), [boardView]);
-  useBoardPaneScroll({ scroller: boardScroller, cards: cardElements, openTaskRef, ready: columns !== undefined, lastScrollLeft });
+  // Ready once the open Task's card is drawn: a column shown for it comes a render after the columns.
+  const paneCardShown = openTaskRef === undefined || (displayedColumns !== undefined && hasBoardCard(displayedColumns, openTaskRef));
+  useBoardPaneScroll({ scroller: boardScroller, cards: cardElements, openTaskRef, ready: displayedColumns !== undefined && paneCardShown, lastScrollLeft });
 
   const openCardFromClick = useCallback((ref: string) => {
     setDebugTarget(undefined);
@@ -580,7 +462,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
     if (openTaskRef !== undefined || pendingFocusCardRef.current === undefined) return;
     const closingRef = pendingFocusCardRef.current;
     pendingFocusCardRef.current = undefined;
-    focusCard(closingRef);
+    if (!focusCard(closingRef) && columns !== undefined) focusBookmark(columnHolding(columns, closingRef));
   }, [openTaskRef, columns, focusCard]);
 
   const closeDebugPane = useCallback(() => {
@@ -676,6 +558,17 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   );
 
   const hasDropdownFilters = assignee !== "all" || home !== "all";
+  const closedNote = onlyNotInBuild
+    ? undeployed.data?.truncated === true ? `Only the ${OPEN_TASKS_FETCHED} newest matching Tasks are shown.` : undefined
+    : closed.data?.truncated === true ? `Only the ${CLOSED_TASKS_FETCHED} newest closed Tasks are shown.` : undefined;
+  const folded = layout === undefined ? 0 : foldedTaskCount(layout, out);
+  const emptyBoard =
+    folded > 0
+      ? `Nothing here needs attention. ${folded === 1 ? "1 Task is" : `${folded} Tasks are`} in the folded columns on the ${BOOKMARK_SIDE}.`
+      : hasDropdownFilters ? "No Task matches these filters." : "No Tasks yet.";
+  const strip = layout !== undefined && layout.bookmarks.length > 0 && (
+    <BoardBookmarkStrip bookmarks={layout.bookmarks} out={out} side={BOOKMARK_SIDE} closedNote={closedNote} onToggle={bookmarks.toggle} />
+  );
 
   return (
     <div ref={rootRef} className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -683,7 +576,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
         <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
           <header className={`${HEADER} max-sm:gap-y-0 max-sm:py-0`}>
             <BackLink />
-            <h1 className="text-[15px] font-semibold">Board</h1>
+            <BoardViewSwitch current="board" />
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:order-last max-sm:basis-full max-sm:flex-nowrap max-sm:pb-2">
               <Select
                 label="Filter Tasks by assignee"
@@ -699,6 +592,16 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
                 onChange={(next) => boardView.update({ home: next })}
                 className="max-w-full border-ink-200 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 shadow-xs hover:bg-ink-50 hover:text-ink-900 dark:border-ink-700 dark:bg-ink-800/60 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-white"
               />
+              {effectiveFocus === "all" && !wide && backlog !== undefined && backlog.length > 0 && (
+                <button
+                  type="button"
+                  aria-expanded={out.has("backlog")}
+                  onClick={() => bookmarks.toggle("backlog")}
+                  className={`${QUIET_BUTTON} shrink-0 text-xs tabular-nums`}
+                >
+                  <span aria-hidden="true">{out.has("backlog") ? "▾" : "▸"}</span> Backlog {backlog.length}
+                </button>
+              )}
               {hasDropdownFilters && (
                 <button
                   type="button"
@@ -724,56 +627,53 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
               newTaskButtonRef={newTaskButtonRef}
             />
             {open.data?.truncated === true && (
-              <p className="text-xs text-ink-500 max-sm:order-last max-sm:pb-2">Only the {OPEN_TASKS_FETCHED} newest open Tasks are shown.</p>
+              <p className="text-xs text-ink-500 max-sm:order-last max-sm:pb-2">Only the {open.data.tasks.length} newest open Tasks are shown.</p>
             )}
           </header>
           <NewTaskDialog
             open={creatingTask}
             onClose={() => setCreatingTask(false)}
+            onCreated={setMade}
             finalFocus={newTaskButtonRef}
             actors={actors}
             channels={channels}
           />
-          {displayedColumns !== undefined && closed.data !== undefined ? (
+          {layout !== undefined && closed.data !== undefined ? (
             <TaskSidebarContext value={openCardFromClick}>
-              <div
-                ref={boardScroller}
-                onScroll={(event) => {
-                  if (event.currentTarget.clientHeight > 0) {
-                    boardView.setHorizontalScroll(event.currentTarget.scrollLeft);
-                  }
-                }}
-                className="flex min-h-0 flex-1 snap-x items-start gap-3 overflow-x-auto p-4 [scroll-padding:1rem] max-sm:snap-mandatory lg:snap-none"
-              >
-                {displayedColumns.map((column) => (
-                  <Column
-                    key={column.id}
-                    column={column}
-                    singleColumn={displayedColumns.length === 1}
-                    me={me}
-                    agents={agents}
-                    runs={runs}
-                    now={now}
-                    displayTimeZone={displayTimeZone}
-                    selectedTaskRef={openTaskRef}
-                    note={
-                      column.id === "closed"
-                        ? onlyNotInBuild
-                          ? undeployed.data?.truncated === true
-                            ? `Only the ${OPEN_TASKS_FETCHED} newest matching Tasks are shown.`
-                            : undefined
-                          : closed.data.truncated
-                            ? `Only the ${CLOSED_TASKS_FETCHED} newest closed Tasks are shown.`
-                            : undefined
-                        : undefined
+              <div className="flex min-h-0 flex-1">
+                {BOOKMARK_SIDE === "left" && strip}
+                <div
+                  ref={boardScroller}
+                  onScroll={(event) => {
+                    if (event.currentTarget.clientHeight > 0) {
+                      boardView.setHorizontalScroll(event.currentTarget.scrollLeft);
                     }
-                    onRegisterList={registerColumnList}
-                    onColumnScroll={onColumnScroll}
-                    onRegisterCard={registerCard}
-                    onSelectCard={openCardFromClick}
-                    onOpenReply={openCardReply}
-                  />
-                ))}
+                  }}
+                  className="flex min-h-0 min-w-0 flex-1 snap-x items-start gap-3 overflow-x-auto p-4 [scroll-padding:1rem] max-sm:snap-mandatory lg:snap-none"
+                >
+                  {layout.columns.map((column) => (
+                    <Column
+                      key={column.id}
+                      column={column}
+                      singleColumn={layout.columns.length === 1 && layout.bookmarks.length === 0}
+                      pulled={layout.bookmarks.length > 0}
+                      me={me}
+                      agents={agents}
+                      runs={runs}
+                      now={now}
+                      displayTimeZone={displayTimeZone}
+                      selectedTaskRef={openTaskRef}
+                      note={column.id === "closed" ? closedNote : undefined}
+                      onRegisterList={registerColumnList}
+                      onColumnScroll={onColumnScroll}
+                      onRegisterCard={registerCard}
+                      onSelectCard={openCardFromClick}
+                      onOpenReply={openCardReply}
+                    />
+                  ))}
+                  {layout.columns.length === 0 && <p className="m-auto max-w-sm text-center text-sm text-ink-500">{emptyBoard}</p>}
+                </div>
+                {BOOKMARK_SIDE === "right" && strip}
               </div>
             </TaskSidebarContext>
           ) : failure === null ? (

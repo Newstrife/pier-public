@@ -14,6 +14,7 @@ import {
   statusLabel,
   type TaskCard,
 } from "../tasks/board.ts";
+import { prLabel, returnLabel, waitAge, waitLabel } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
@@ -99,7 +100,9 @@ export function Card({
     () => (isWaiting ? splitWaitingPrompt(task.waiting_note, { whole }) : { headline: null, full: null, hasMore: false }),
     [isWaiting, task.waiting_note, whole],
   );
-  const heading = isWaiting ? waitingHeading(task) : "";
+  const heading = isWaiting ? (asking ? waitLabel(task, false) : waitingHeading(task)) : "";
+  const age = waitAge(task, now);
+  const prs = prLabel(task.watched_prs, now);
   const shownPrompt = expanded ? prompt.full : prompt.headline;
   // A request the server carries out on approval is always shown whole where it can be approved (DESIGN.md §4.5).
   const clamp = !expanded && !whole;
@@ -121,7 +124,7 @@ export function Card({
   const borderTone = selected
     ? "border-signal-500 bg-signal-50/40 ring-2 ring-signal-500/25 dark:border-signal-400 dark:bg-signal-950/25 dark:ring-signal-400/25"
     : waitsOnMe
-      ? "border-amber-400 bg-amber-50/35 ring-1 ring-amber-400/35 hover:border-amber-500 hover:shadow-sm dark:border-amber-500/70 dark:bg-amber-950/20 dark:ring-amber-500/30 dark:hover:border-amber-400"
+      ? "border-signal-400 bg-signal-50/35 ring-1 ring-signal-400/35 hover:border-signal-500 hover:shadow-sm dark:border-signal-500/70 dark:bg-signal-950/20 dark:ring-signal-500/30 dark:hover:border-signal-400"
       : "border-ink-200 bg-white hover:border-ink-300 hover:shadow-sm dark:border-ink-800 dark:bg-ink-900 dark:hover:border-ink-700";
 
   const nonBusyTitle =
@@ -129,7 +132,7 @@ export function Card({
       ? `@${queued.agent_handle}: ${formatWakeWait(queued, queued.heldBy, (iso) => formatTime(iso, new Date(now), displayTimeZone))}`
       : undefined;
   const unattendedTitle = unattended
-    ? "In progress with no active Run, queued wake, or scheduled return"
+    ? "No Run, queue, scheduled return or open PR is recorded."
     : undefined;
   const cardTitle = nonBusyTitle ?? scheduledWake?.title ?? unattendedTitle;
   const activityText =
@@ -175,17 +178,17 @@ export function Card({
             className={`mt-2 rounded-md px-2.5 py-2 ring-1 ring-inset ${
               asking
                 ? "bg-ink-50 ring-ink-200 dark:bg-ink-800/50 dark:ring-ink-700/60"
-                : "bg-amber-50/90 ring-amber-500/25 dark:bg-amber-950/45 dark:ring-amber-400/25"
+                : "bg-signal-50/90 ring-signal-500/25 dark:bg-signal-950/45 dark:ring-signal-400/25"
             }`}
           >
-            <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-amber-950 dark:text-amber-100"}`}>
-              {heading}
+            <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-950 dark:text-signal-100"}`}>
+              {heading}{age && <span className="font-normal opacity-75"> · {age}</span>}
             </p>
             {shownPrompt !== null && (
               <div
                 ref={promptRef}
                 className={`mt-0.5 min-w-0 break-words text-xs [&_a]:relative [&_a]:z-10 ${clamp ? "line-clamp-2" : ""} ${
-                  asking ? "text-ink-700 dark:text-ink-200" : "text-amber-950 dark:text-amber-50"
+                  asking ? "text-ink-700 dark:text-ink-200" : "text-signal-950 dark:text-signal-50"
                 }`}
               >
                 <Markdown text={shortenPullRequestLinks(shownPrompt)} deferMedia />
@@ -282,7 +285,7 @@ export function Card({
             <p className="flex min-w-0 items-center gap-1.5">
               <span className={`${CHIP} max-w-full gap-1 ${TONE.sea}`}>
                 <Icon name="clock" className="size-3" />
-                <span className="truncate">{scheduledWake.label}</span>
+                <span className="truncate">{returnLabel(scheduledWakes[0]!, now, displayTimeZone)}</span>
                 {scheduledWake.extraCount > 0 && (
                   <span className="shrink-0 opacity-75 tabular-nums">+{scheduledWake.extraCount}</span>
                 )}
@@ -300,11 +303,11 @@ export function Card({
         {unattended && (
           <p
             data-task-live-state="unattended"
-            className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-rose-700 dark:text-rose-400"
+            className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
             title={unattendedTitle}
           >
             <Icon name="alert" className="size-3 shrink-0" />
-            <span>No active Run or wake</span>
+            <span>No follow-up scheduled</span>
           </p>
         )}
         {/* Card metadata and status chips: reference, assignee, Home, blockers, and the pull requests a done Task merged. */}
@@ -334,8 +337,11 @@ export function Card({
               {task.home.kind === "private" && <span className="sr-only"> (private channel)</span>}
             </span>
           )}
+          {prs !== undefined && (
+            <span className={`${CHIP} max-w-full break-all ${TONE.sea}`} title={prs.title}>{prs.label}</span>
+          )}
           {isWaiting && !showWaitingBox && (
-            <span className={`${CHIP} max-w-full truncate ${asking ? CHIP_TONE.asking : CHIP_TONE.waiting}`}>{statusLabel(task)}</span>
+            <span className={`${CHIP} max-w-full truncate ${asking ? CHIP_TONE.asking : CHIP_TONE.waiting}`}>{waitLabel(task, waitsOnMe)}{age && ` · ${age}`}</span>
           )}
           {heldUpBy.length > 0 && <span className={`${CHIP} max-w-full break-words ${CHIP_TONE.heldUp}`}>Needs {heldUpBy.join(", ")} first</span>}
           {task.status === "canceled" && <span className={`${CHIP} ${CHIP_TONE.canceled}`}>{statusLabel(task)}</span>}

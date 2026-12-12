@@ -1,61 +1,60 @@
 @import "tailwindcss";
 
 /*
- * Pier's look, in one place. A pier is timber over water: the page is paper, the text is ink, and one
- * colour, signal orange (the orange of buoys and lifebelts), marks what needs the eye: the beacon, the
- * focus, the selection, the underline under a link. Everything else is ink; states get muted tones.
- *
- * Type: IBM Plex Sans for the instruments, IBM Plex Mono for refs and codes (T-2, D-1, run ids), Source
- * Serif 4 for the wordmark. Docs are read in Plex Sans with PingFang SC right behind it (--font-reading): most
- * Docs are Chinese, and a Latin serif sends every Han character to Songti, thin and pale on screen (T-240).
- * All self-hosted: the page loads nothing from elsewhere.
+ * In Pier's Gather mark, the person is a circle and the agents are three square petals.
+ * Coral calls for attention. Violet marks work in progress. All three fonts are self-hosted.
  */
 @theme {
   --font-sans:
-    "IBM Plex Sans Variable", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Nunito Sans Variable", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Noto Sans CJK SC", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --font-serif: "Source Serif 4 Variable", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", serif;
+  --font-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-serif: "Fraunces Variable", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", serif;
   /* As --font-sans, but Han characters always take simplified Chinese forms, whatever the system's languages. */
   --font-reading:
-    "IBM Plex Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei",
+    "Nunito Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei",
     ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-reading-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
+  --font-reading-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
 
-  /* Ink: warm paper at the light end, blue-black ink at the dark end. Every neutral in the page. */
-  --color-ink-50: oklch(98.5% 0.004 85);
-  --color-ink-100: oklch(96.3% 0.006 84);
-  --color-ink-200: oklch(91.9% 0.008 80);
-  --color-ink-300: oklch(85.6% 0.01 75);
-  --color-ink-400: oklch(70.6% 0.012 70);
-  --color-ink-500: oklch(55.4% 0.012 60);
-  --color-ink-600: oklch(44.6% 0.012 255);
-  --color-ink-700: oklch(37.2% 0.014 255);
-  --color-ink-800: oklch(27.6% 0.016 255);
-  --color-ink-900: oklch(21.6% 0.017 255);
-  --color-ink-950: oklch(16.4% 0.016 255);
+  --font-weight-medium: 595;
+  --font-weight-semibold: 735;
+  --font-weight-bold: 800;
 
-  /* Signal orange: sparingly. */
-  --color-signal-50: oklch(97.2% 0.018 50);
-  --color-signal-100: oklch(94.2% 0.042 48);
-  --color-signal-200: oklch(88.4% 0.08 45);
-  --color-signal-300: oklch(80.4% 0.13 42);
-  --color-signal-400: oklch(71.6% 0.178 39);
-  --color-signal-500: oklch(64.2% 0.2 37);
-  --color-signal-600: oklch(57.6% 0.195 35);
-  --color-signal-700: oklch(49.6% 0.168 34);
-  --color-signal-800: oklch(41.8% 0.138 33);
-  --color-signal-900: oklch(35.4% 0.11 33);
-  --color-signal-950: oklch(25% 0.07 33);
+  /* Plum ink on warm paper. */
+  --color-ink-50: #fff9f6;
+  --color-ink-100: #f8eceb;
+  --color-ink-200: #eadadc;
+  --color-ink-300: #d2bfc5;
+  --color-ink-400: #806676;
+  --color-ink-500: #735d6b;
+  --color-ink-600: #5e4859;
+  --color-ink-700: #4f394a;
+  --color-ink-800: #422839;
+  --color-ink-900: #2c1a2a;
+  --color-ink-950: #1e111e;
 
-  /* Tighter corners and hairline shadows: built, not inflated. */
-  --radius-sm: 0.1875rem;
-  --radius-md: 0.3125rem;
-  --radius-lg: 0.4375rem;
-  --radius-xl: 0.5625rem;
-  --radius-2xl: 0.75rem;
-  --shadow-xs: 0 1px 0 0 oklch(21.6% 0.017 255 / 0.05);
-  --shadow-sm: 0 1px 2px 0 oklch(21.6% 0.017 255 / 0.06), 0 1px 0 0 oklch(21.6% 0.017 255 / 0.04);
+  --color-signal-50: #ffe4e4;
+  --color-signal-100: #ffd2d7;
+  --color-signal-200: #ffb0b2;
+  --color-signal-300: #ff9c9f;
+  --color-signal-400: #ff8389;
+  --color-signal-500: #e34558;
+  --color-signal-600: #cf3049;
+  --color-signal-700: #b32140;
+  --color-signal-800: #911837;
+  --color-signal-900: #7f1f3d;
+  --color-signal-950: #752838;
+  --color-working: #7340a1;
+  --color-petal: #4b213d;
+  --color-beacon: #ef4552;
+
+  --radius-sm: 0.3125rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1rem;
+  --shadow-xs: 0 1px 0 0 rgb(44 26 42 / 0.05);
+  --shadow-sm: 0 1px 2px 0 rgb(44 26 42 / 0.06), 0 1px 0 0 rgb(44 26 42 / 0.04);
 }
 
 @layer base {
@@ -109,6 +108,14 @@
     scrollbar-color: var(--color-ink-300) transparent;
   }
   @media (prefers-color-scheme: dark) {
+    :root {
+      /* Time stamps and other secondary text can use either midtone on both surfaces. */
+      --color-ink-400: #c4b1bd;
+      --color-ink-500: #b29bad;
+      --color-working: #ceabff;
+      --color-petal: #ffe9e0;
+      --color-beacon: #ff868b;
+    }
     * {
       scrollbar-color: var(--color-ink-700) transparent;
     }
@@ -121,7 +128,7 @@
   font-size: 0.9375rem;
 }
 .message-prose .markdown blockquote {
-  @apply w-fit max-w-full rounded-r-md border-l-[3px] bg-ink-200/40 px-3 py-1.5 text-sm dark:bg-ink-800/70 dark:text-ink-300;
+  @apply w-fit max-w-full py-0.5 text-sm dark:text-ink-300;
 }
 .message-prose .markdown blockquote > * + * {
   margin-top: 0.375rem;
@@ -174,9 +181,13 @@
 /*
  * A block of code (messages/CodeBlock.tsx): the language and the Copy button sit
  * in a strip above the code, outside what scrolls sideways, so they never cover
- * it. The language is drawn from `data-lang`, so selecting or copying the block
- * takes only the code. Colours: each one is at least 4.5:1 on the block's
- * background in both schemes; print always takes the light ones.
+ * it. On a phone the strip would cost a line of height: there the language is
+ * left out and Copy sits in the top right corner, inside a right padding wider
+ * than the button, so a line that fits never reaches it and one that does not
+ * scrolls out from under it (T-405). The language is drawn from `data-lang`, so
+ * selecting or copying the block takes only the code. Colours: each one is at
+ * least 4.5:1 on the block's background in both schemes; print always takes the
+ * light ones.
  */
 .code-block {
   --code-keyword: oklch(50% 0.17 34);
@@ -208,8 +219,13 @@
     --code-deletion: oklch(74% 0.15 25);
   }
 }
+.markdown .code-block {
+  /* The padding above and below the code, which a folded block adds to its first lines (CodeBlock.tsx). */
+  --code-block-pad-y: 2.5rem;
+  @apply max-sm:[--code-block-pad-y:1.5rem];
+}
 .markdown .code-block > pre {
-  @apply pt-7 text-ink-800 dark:text-ink-200;
+  @apply pt-7 text-ink-800 max-sm:pt-3 max-sm:pr-10 dark:text-ink-200;
 }
 /* A long block of code in a message, folded (T-321): its first lines, fading out above `Show all N lines`. */
 .markdown .code-block[data-code-fold="folded"] > pre {
@@ -219,9 +235,14 @@
 }
 .code-block-tools {
   @apply pointer-events-none absolute top-1 right-1 flex h-6 items-center gap-1.5 font-sans text-[11px] leading-none select-none;
+  /*
+   * On a phone, a patch of the block's own background and edge from the button to the block's corner: code scrolled
+   * under it is hidden, even where it would draw over the block's 1px ring.
+   */
+  @apply max-sm:top-0 max-sm:right-0 max-sm:h-[2.0625rem] max-sm:rounded-tr-lg max-sm:rounded-bl-md max-sm:border-t max-sm:border-r max-sm:border-ink-200 max-sm:bg-ink-50 max-sm:pr-[3px] max-sm:pl-1 max-sm:dark:border-ink-800 max-sm:dark:bg-ink-950;
 }
 .code-block-tools[data-lang]::before {
-  @apply max-w-32 truncate px-1 font-mono tracking-wide text-ink-500 dark:text-ink-400;
+  @apply max-w-32 truncate max-sm:hidden px-1 font-mono tracking-wide text-ink-500 dark:text-ink-400;
   content: attr(data-lang);
 }
 .code-block-copy {
@@ -432,7 +453,7 @@
  */
 .doc-prose .markdown > blockquote:first-child,
 .doc-prose .markdown > h1:first-child + blockquote {
-  @apply rounded-r-md border-l-[3px] border-signal-500 bg-signal-50/70 px-3.5 py-2.5 text-[0.9375rem] leading-[1.75] text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:border-signal-400 dark:bg-ink-800/75 dark:text-ink-100 dark:ring-ink-700/80;
+  @apply rounded-lg border-l-0 bg-ink-100/80 px-4 py-3 text-[0.9375rem] leading-[1.75] text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-800/60 dark:text-ink-100 dark:ring-ink-700/80;
 }
 /*
  * Keep multi-column tables readable on narrow viewports by scrolling horizontally inside

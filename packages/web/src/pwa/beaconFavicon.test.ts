@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 import type { ConversationKind, InboxEntry, InboxResponse } from "@pier/shared/protocol";
 import { describe, expect, it } from "vitest";
 
@@ -9,7 +6,6 @@ import {
   BEACON_FAVICON_COLORS,
   beaconFaviconDataUrl,
   buildBeaconFaviconSvg,
-  COVE_PIER_PATH,
   deriveBeaconFaviconState,
   restoreStaticFavicon,
   STATIC_FAVICON_HREF,
@@ -80,35 +76,28 @@ function createFakeDoc(initialHref?: string): {
 }
 
 describe("dynamic beacon favicon", () => {
-  it("keeps SVG geometry in lockstep with public/favicon.svg across all three states", () => {
-    const staticSvg = readFileSync(fileURLToPath(new URL("../../public/favicon.svg", import.meta.url)), "utf8");
-    expect(staticSvg).toContain(`d="${COVE_PIER_PATH}"`);
-    expect(staticSvg).toContain('<rect width="32" height="32" rx="7" fill="#1b2029"/>');
-    expect(staticSvg).toContain('transform="translate(4 4)"');
-
+  it("widens the petal gaps for small tabs and distinguishes the three states by shape as well as color", () => {
     const quietSvg = buildBeaconFaviconSvg("quiet");
     const workingSvg = buildBeaconFaviconSvg("working");
     const attentionSvg = buildBeaconFaviconSvg("attention");
 
     for (const svg of [quietSvg, workingSvg, attentionSvg]) {
       expect(svg).toContain('viewBox="0 0 32 32"');
-      expect(svg).toContain('<rect width="32" height="32" rx="7" fill="#1b2029"/>');
-      expect(svg).toContain('transform="translate(4 4)"');
-      expect(svg).toContain(`d="${COVE_PIER_PATH}"`);
-      expect(svg).toContain('fill="#f6f3ee"');
+      expect(svg).toContain('<rect width="32" height="32" rx="7" fill="#482138"/>');
+      expect(svg).toContain('transform="translate(4 4) scale(.75)"');
+      expect(svg).toContain("V14.5H8.5");
+      expect(svg).toContain("17.5H14.5");
+      expect(svg).toContain('fill="#ffece3"');
       expect(svg).not.toContain("clipPath");
       expect(svg).not.toContain(" id=");
     }
 
-    expect(quietSvg).toContain(`<circle cx="16.2" cy="6.22" r="2.45" fill="${BEACON_FAVICON_COLORS.quiet}"/>`);
-    expect(quietSvg).not.toContain('r="4.2"');
-
-    expect(workingSvg).toContain(`<circle cx="16.2" cy="6.22" r="2.45" fill="${BEACON_FAVICON_COLORS.working}"/>`);
-    expect(workingSvg).not.toContain('r="4.2"');
-
-    expect(attentionSvg).toContain('<circle cx="16.2" cy="6.22" r="2.45" fill="#e8562a"/>');
-    expect(attentionSvg).toContain('<circle cx="16.2" cy="6.22" r="4.2" fill="none" stroke="#e8562a"');
-    expect(attentionSvg.indexOf('r="4.2"')).toBeLessThan(attentionSvg.indexOf(COVE_PIER_PATH));
+    expect(quietSvg).toContain(`<circle cx="24" cy="8" r="4.75" fill="${BEACON_FAVICON_COLORS.quiet}"/>`);
+    expect(workingSvg).toContain(`<circle cx="24" cy="8" r="7" fill="${BEACON_FAVICON_COLORS.working}"/>`);
+    expect(quietSvg).not.toContain("stroke=");
+    expect(workingSvg).not.toContain("stroke=");
+    expect(attentionSvg).toContain('<circle cx="24" cy="8" r="4.25" fill="#ff7781"/>');
+    expect(attentionSvg).toContain('<circle cx="24" cy="8" r="7.5" fill="none" stroke="#ff7781"');
 
     const urls = new Set([
       beaconFaviconDataUrl("quiet"),

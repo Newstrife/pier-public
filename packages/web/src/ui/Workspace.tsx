@@ -46,6 +46,7 @@ import {
   type ChannelPinController,
   type SidebarCollapsedStore,
 } from "../sidebar.ts";
+import { withPinnedAt } from "../sidebarOrder.ts";
 import { useLiveSync } from "../sync/useLiveSync.ts";
 import {
   clearPersistedTaskFormDrafts,
@@ -155,7 +156,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
               : {
                   ...prev,
                   actors: prev.actors.map((entry) =>
-                    entry.id === id ? { ...entry, pinned_at: pinnedAt } : entry,
+                    entry.id === id ? withPinnedAt(entry, pinnedAt) : entry,
                   ),
                 },
           );
@@ -179,7 +180,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
                   ...prev,
                   docs: prev.docs.map((entry) =>
                     entry.conversation_id === id
-                      ? { ...entry, pinned_at: entry.status === "archived" ? null : pinnedAt }
+                      ? withPinnedAt(entry, entry.status === "archived" ? null : pinnedAt)
                       : entry,
                   ),
                 },
@@ -188,10 +189,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
             if (cached?.doc.conversation_id === id) {
               queries.setQueryData<DocContentResponse>(key, {
                 ...cached,
-                doc: {
-                  ...cached.doc,
-                  pinned_at: cached.doc.status === "archived" ? null : pinnedAt,
-                },
+                doc: withPinnedAt(cached.doc, cached.doc.status === "archived" ? null : pinnedAt),
               });
             }
           }
@@ -212,7 +210,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
             : {
                 ...prev,
                 channels: prev.channels.map((entry) =>
-                  entry.id === id ? { ...entry, pinned_at: pinnedAt } : entry,
+                  entry.id === id ? withPinnedAt(entry, pinnedAt) : entry,
                 ),
               },
         );

@@ -113,10 +113,10 @@ export function exactCost(cost: UsageCost): string {
     : `${amount} (estimated at API list prices)`;
 }
 
-/** Explains the basis of every cost shown, including the cache-write rate assumption from the server. */
+/** Explains the basis of every cost shown, including the lower-bound assumptions from the server. */
 export function estimateNote(estimate: AgentUsageResponse["estimate"]): string {
-  const rate = estimate.cache_write_rate === "5m" ? "the 5-minute rate" : `the ${estimate.cache_write_rate} rate`;
-  return `Estimated at API list prices (price list ${estimate.current_price_version}), whatever the account pays. Cache writes are priced at ${rate} as a lower bound.`;
+  const rate = estimate.cache_write_rate === "shortest" ? "the shortest-lived rate" : `the ${estimate.cache_write_rate} rate`;
+  return `Estimated at standard API list prices, whatever the account pays: a subscription pays none of it per token. Each Run is priced with the list current when it started (now ${estimate.current_price_version}). Cache writes are priced at ${rate}, and models priced request by request at their lowest tier, as lower bounds.`;
 }
 
 export interface InputCompositionBreakdown {

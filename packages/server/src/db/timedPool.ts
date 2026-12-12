@@ -1,17 +1,22 @@
 import pg from "pg";
-import { operations } from "../slowOperations.ts";
+import { operations, timeCheckout } from "../slowOperations.ts";
 
 type Checkout = Parameters<pg.Pool["connect"]>[0];
 
 // pool.query uses callback checkout internally. Under contention that callback runs in
 // the context of whoever released a client, so restore the caller before client.query.
+// Either way, the time until a connection is there counts as the caller's checkout time.
 export class TimedPool extends pg.Pool {
   override connect(): Promise<pg.PoolClient>;
   override connect(callback: Checkout): void;
   override connect(callback?: Checkout): Promise<pg.PoolClient> | void {
-    if (!callback) return super.connect();
+    const checkedOut = timeCheckout();
+    if (!callback) return super.connect().finally(checkedOut);
     const op = operations.getStore();
-    return super.connect((...args) => operations.run(op, callback, ...args));
+    return super.connect((...args) => {
+      checkedOut();
+      operations.run(op, callback, ...args);
+    });
   }
 }
 

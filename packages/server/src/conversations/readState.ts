@@ -73,6 +73,19 @@ export async function follow(tx: DbTx, actorIds: readonly string[], conversation
     });
 }
 
+/**
+ * Gives the actors a read cursor in the thread, Task workroom or Doc conversation that does not follow it, unless
+ * they have one: what then reaches them there, such as a mention by `@all`, does not make them follow it, as a
+ * cursor first made when it is delivered would (mentionAll.ts).
+ */
+export async function notFollowing(tx: DbTx, actorIds: readonly string[], conversationId: string): Promise<void> {
+  if (actorIds.length === 0) return;
+  await tx
+    .insert(readStates)
+    .values(actorIds.map((actorId) => ({ actorId, targetKind: "conv" as const, targetId: conversationId, following: false })))
+    .onConflictDoNothing({ target: [readStates.actorId, readStates.targetKind, readStates.targetId] });
+}
+
 /** Stops the actor following a thread: its replies no longer reach the actor's inbox, nor wake it unless they name it. */
 export async function unfollow(tx: DbTx, actorId: string, conversationId: string): Promise<void> {
   await tx

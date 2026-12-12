@@ -1,0 +1,25 @@
+/**
+ * What a day did to the Tasks (T-422): `GET /api/tasks/day?since=&until=`. The reading lives in `tasks/taskDay.ts`.
+ *
+ * Registered before `GET /api/tasks/:ref`, which would take `day` for a reference, and after the `/api/*` sign-in.
+ */
+
+import type { Hono } from "hono";
+import { z } from "zod";
+
+import { parseWith } from "@pier/shared/core";
+
+import type { DbPool } from "../db/client.ts";
+import { getTaskDay } from "../tasks/taskDay.ts";
+import type { TaskLiveState } from "../tasks/taskView.ts";
+import { valid, type Env } from "./requestHelpers.ts";
+
+/** The span of one day, as the page that asks counts its days. */
+const taskDayQuerySchema = z.strictObject({
+  since: z.iso.datetime({ offset: true }),
+  until: z.iso.datetime({ offset: true }),
+});
+
+export function serveTaskDay(app: Hono<Env>, { db, live }: { readonly db: DbPool; readonly live: TaskLiveState }): void {
+  app.get("/api/tasks/day", async (c) => c.json(await getTaskDay(db, c.var.actor, valid(parseWith(taskDayQuerySchema, c.req.query())), live)));
+}

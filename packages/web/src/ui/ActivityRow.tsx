@@ -7,29 +7,30 @@ import { ChannelIcon, CHIP, formatTime, Icon, REF, TONE, UnreadBadge, Working } 
 
 const KIND_ICON: Readonly<Record<ActivityKind, "thread" | "task" | "docs">> = {
   thread: "thread",
+  chat: "thread",
   task: "task",
   doc: "docs",
 };
 
 function rowSurfaceClass(row: ActivityRowView): string {
   if (row.selected) {
-    return "border-l-signal-500 bg-signal-50/55 hover:bg-signal-50/75 dark:bg-signal-950/35 dark:hover:bg-signal-950/45";
+    return "bg-ink-100 dark:bg-ink-800";
   }
   if (row.waitsOnMe || row.needsMyAction) {
-    return "border-l-amber-500/70 bg-amber-50/30 hover:bg-amber-50/75 dark:bg-amber-950/15 dark:hover:bg-amber-950/35";
+    return "bg-signal-50/70 hover:bg-signal-50 dark:bg-signal-950/30 dark:hover:bg-signal-950/45";
   }
   if (row.highlighted) {
-    return "border-l-ink-300 bg-white dark:border-l-ink-600 hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
+    return "bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
   }
-  return "border-l-transparent bg-ink-50/30 hover:bg-ink-100/70 dark:bg-transparent dark:hover:bg-ink-800/45";
+  return "bg-ink-50/30 hover:bg-ink-100/70 dark:bg-transparent dark:hover:bg-ink-800/45";
 }
 
 function kindBadgeClass(row: ActivityRowView): string {
   if (row.selected) {
-    return "bg-signal-500 text-white shadow-2xs dark:bg-signal-500 dark:text-white";
+    return "bg-signal-700 text-white shadow-2xs dark:bg-signal-300 dark:text-ink-950";
   }
   if (row.waitsOnMe || row.needsMyAction) {
-    return "bg-amber-100/90 text-amber-800 ring-1 ring-amber-500/30 ring-inset dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-400/30";
+    return "bg-signal-100/90 text-signal-800 ring-1 ring-signal-500/30 ring-inset dark:bg-signal-500/20 dark:text-signal-300 dark:ring-signal-400/30";
   }
   if (row.highlighted) {
     return "bg-ink-100 text-ink-700 dark:bg-ink-800 dark:text-ink-200";
@@ -57,8 +58,11 @@ function ActivityMetadataCluster({ row }: { readonly row: ActivityRowView }) {
           {row.versionLabel}
         </span>
       )}
+      {row.workingLabel && (
+        <span className="max-w-full truncate text-xs font-medium text-working">{row.workingLabel}</span>
+      )}
       {row.chips.map((chip) => (
-        <span key={chip.label} className={`${CHIP} shrink-0 ${TONE[chip.tone]}`}>
+        <span key={chip.label} title={chip.title} className={`${CHIP} max-w-full break-words ${TONE[chip.tone]}`}>
           {chip.label}
         </span>
       ))}
@@ -109,6 +113,7 @@ export function ActivityRow({
       : undefined;
 
   const hasMetadata =
+    row.workingLabel !== undefined ||
     row.ref !== undefined ||
     row.versionLabel !== undefined ||
     row.chips.length > 0 ||
@@ -127,7 +132,7 @@ export function ActivityRow({
         data-activity-kind={row.kind}
         aria-current={row.selected ? "true" : undefined}
         onClick={handleClick}
-        className={`flex min-h-11 gap-2.5 border-l-[3px] px-3 py-2.5 transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset focus-visible:outline-none ${
+        className={`flex min-h-11 gap-2.5 px-3 py-2.5 transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset focus-visible:outline-none ${
           hasSecondLine ? "items-start" : "items-center"
         } ${rowSurfaceClass(row)}`}
       >
@@ -154,7 +159,7 @@ export function ActivityRow({
                 title={formatTime(row.timestamp)}
                 className="shrink-0 font-mono text-[11px] leading-5 text-ink-500 tabular-nums dark:text-ink-400"
               >
-                {row.needsMyAction ? formatCompactSidebarTime(row.timestamp) : row.timeLabel ?? formatTime(row.timestamp)}
+                {row.group ? formatCompactSidebarTime(row.timestamp) : row.timeLabel ?? formatTime(row.timestamp)}
               </time>
             )}
             <UnreadBadge unread={row.unread} />
@@ -163,7 +168,7 @@ export function ActivityRow({
           {hasSecondLine && (
             <div
               className={
-                row.needsMyAction
+                row.group || row.needsMyAction
                   ? "flex min-w-0 flex-col gap-1 text-xs"
                   : stackMetaOnNarrow
                     ? "flex min-w-0 flex-col gap-1 text-[13px] @[34rem]:flex-row @[34rem]:items-center @[34rem]:gap-1.5"
@@ -173,7 +178,7 @@ export function ActivityRow({
               {hasMetadata && (
                 <div
                   className={
-                    stackMetaOnNarrow
+                    stackMetaOnNarrow && !row.group
                       ? "flex min-w-0 flex-wrap items-center gap-1.5 @[34rem]:shrink-0 @[34rem]:flex-nowrap"
                       : "flex min-w-0 shrink-0 flex-wrap items-center gap-1.5"
                   }
@@ -181,7 +186,7 @@ export function ActivityRow({
                   <ActivityMetadataCluster row={row} />
                 </div>
               )}
-              {hasMetadata && hasPreview && !row.needsMyAction && (
+              {hasMetadata && hasPreview && !row.group && !row.needsMyAction && (
                 <span
                   aria-hidden="true"
                   className={

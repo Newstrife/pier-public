@@ -215,7 +215,7 @@ describe("a Run's turns", () => {
 });
 
 describe("a cache count the runtime did not report", () => {
-  it("is unknown, and the input that may be new or a cache write is not priced as new input", async () => {
+  it("is unknown, and the input that may be new or a cache write is priced at the cheaper of the two", async () => {
     const run = await newRun();
     const usage = reported({ input: 100, cacheRead: 40, cacheWrite: null, output: 0 });
     await turnEnds(run.id, usage, { turnSeq: 1, byModel: allOpus(usage), model: OPUS });
@@ -228,8 +228,9 @@ describe("a cache count the runtime did not report", () => {
       cache_write: { value: null, status: "unknown" },
       output: { value: 0, status: "complete" },
     });
-    // Only the cache reads are priced: the other 60 are left out, not charged as new input.
-    expect(listed?.cost).toEqual({ usd: expect.closeTo(40 * OPUS_PRICE.cacheRead, 15), status: "partial" });
+    // The other 60, new or written, at least at the input rate, which is the cheaper: a lower bound.
+    const cheaper = Math.min(OPUS_PRICE.input, OPUS_PRICE.cacheWrite);
+    expect(listed?.cost).toEqual({ usd: expect.closeTo(40 * OPUS_PRICE.cacheRead + 60 * cheaper, 15), status: "partial" });
   });
 
   it("reported as 0 is 0, and priced", async () => {
@@ -275,7 +276,7 @@ describe("what a Run cost", () => {
     });
     const after = await usageOf();
     expect(after.runs[0]?.cost).toEqual(before);
-    expect(after.estimate).toEqual({ basis: "api_list_price", current_price_version: CURRENT_PRICE_VERSION, cache_write_rate: "5m" });
+    expect(after.estimate).toEqual({ basis: "api_list_price", current_price_version: CURRENT_PRICE_VERSION, cache_write_rate: "shortest" });
     // The machine it ran on, as the agent's Latest Runs name it.
     expect(after.runs[0]?.runner_name).toMatch(/^laptop-/);
   });
@@ -294,7 +295,7 @@ describe("what a Run cost", () => {
   it("is unknown for a model no price list has, and for a Run from before price lists", async () => {
     const [codex, old] = [await newRun({ runtime: "codex" }), await newRun({ priceVersion: null, runtime: null })];
     const usage = reported({ input: 500, cacheRead: 400, cacheWrite: null, output: 9 });
-    await turnEnds(codex.id, usage, { turnSeq: 1, byModel: [{ model: "gpt-6.2-astra", usage }], model: "gpt-6.2-astra" });
+    await turnEnds(codex.id, usage, { turnSeq: 1, byModel: [{ model: "gpt-9-unlisted", usage }], model: "gpt-9-unlisted" });
     await turnEnds(old.id, { input_new: 5, cache_read: 0, cache_write: 0, output: 1 });
 
     const { runs: listed, total } = await usageOf();

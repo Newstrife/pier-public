@@ -290,11 +290,12 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     expect(parentListHashForHash("#/t/11111111-1111-4111-8111-111111111111")).toBeUndefined();
   });
 
-  it("lists Esc, U, ?, Enter/Shift+Enter, Activity J/K, Board H/J/K/L, Docs, and Runs shortcuts", () => {
+  it("lists Esc, U, ?, Enter/Shift+Enter, sidebar ⌘⇧↑/↓, Activity J/K, Board H/J/K/L, Docs, and Runs shortcuts", () => {
     const titles = SHORTCUT_SECTIONS.map((section) => section.title);
     expect(titles).toEqual([
       "Everywhere",
       "Messages & Task replies",
+      "Sidebar",
       "Activity",
       "Board",
       "Docs",
@@ -304,6 +305,11 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     const everywhereSection = SHORTCUT_SECTIONS.find((section) => section.title === "Everywhere");
     const everywhereKeys = everywhereSection?.items.flatMap((item) => item.keys.flat()) ?? [];
     expect(everywhereKeys).toEqual(expect.arrayContaining(["Esc", "U", "/", "?"]));
+    const sidebarSection = SHORTCUT_SECTIONS.find((section) => section.title === "Sidebar");
+    expect(sidebarSection?.items.map((item) => item.keys.map((group) => group.join("+")))).toEqual([
+      ["⌘+Shift+↑", "Ctrl+Shift+↑"],
+      ["⌘+Shift+↓", "Ctrl+Shift+↓"],
+    ]);
     const activitySection = SHORTCUT_SECTIONS.find((section) => section.title === "Activity");
     const activityKeys = activitySection?.items.flatMap((item) => item.keys.flat()) ?? [];
     expect(activityKeys).toEqual(expect.arrayContaining(["↑", "↓", "J", "K", "Enter"]));

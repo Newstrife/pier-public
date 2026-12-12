@@ -17,7 +17,7 @@
 import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 
 import type { SearchQuery } from "@pier/shared/core";
-import { MAX_SEARCH_DOC_LINES, MAX_SEARCH_LINE_LENGTH, type SearchDocResult, type SearchResponse } from "@pier/shared/protocol";
+import { MAX_SEARCH_DOC_LINES, MAX_SEARCH_LINE_LENGTH, type ConversationDto, type SearchDocResult, type SearchResponse } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import { findConversation, isRootOfConversation, parseTarget, root, targetFor, visibleTo } from "../conversations/access.ts";
@@ -166,6 +166,32 @@ function rankMessages(db: DbPool, words: readonly string[], where: SQL | undefin
   );
 }
 
+/** The conversations with these ids as `ConversationDto`s, by id, addressed as `actorId` would; whoever calls checks they may see them. */
+export async function conversationsById(db: DbPool, actorId: string, ids: readonly string[]): Promise<Map<string, ConversationDto>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({
+      id: conversations.id,
+      kind: conversations.kind,
+      name: conversations.name,
+      target: targetFor(actorId),
+      archivedAt: conversations.archivedAt,
+      rootArchivedAt: root.archivedAt,
+    })
+    .from(conversations)
+    .innerJoin(root, isRootOfConversation)
+    .where(inArray(conversations.id, [...ids]));
+  return new Map(
+    rows.map(({ archivedAt, rootArchivedAt, ...conversation }) => {
+      const effectiveArchivedAt = conversation.kind === "thread" ? (archivedAt ?? rootArchivedAt) : archivedAt;
+      return [
+        conversation.id,
+        { ...conversation, ...(effectiveArchivedAt === null ? {} : { archived_at: effectiveArchivedAt.toISOString() }) },
+      ] as const;
+    }),
+  );
+}
+
 async function findMessages(db: DbPool, actor: Actor, words: readonly string[], within: SQL | undefined, limit: number, byRelevance: boolean) {
   const scope = and(visibleTo(actor.id), within);
   // One more than asked for says whether there are more.
@@ -183,33 +209,7 @@ async function findMessages(db: DbPool, actor: Actor, words: readonly string[], 
   }
 
   const page = rows.slice(0, limit);
-  const found = new Map(
-    page.length === 0
-      ? []
-      : (
-          await db
-            .select({
-              id: conversations.id,
-              kind: conversations.kind,
-              name: conversations.name,
-              target: targetFor(actor.id),
-              archivedAt: conversations.archivedAt,
-              rootArchivedAt: root.archivedAt,
-            })
-            .from(conversations)
-            .innerJoin(root, isRootOfConversation)
-            .where(inArray(conversations.id, [...new Set(page.map((row) => row.conversationId))]))
-        ).map(({ archivedAt, rootArchivedAt, ...conversation }) => {
-          const effectiveArchivedAt = conversation.kind === "thread" ? (archivedAt ?? rootArchivedAt) : archivedAt;
-          return [
-            conversation.id,
-            {
-              ...conversation,
-              ...(effectiveArchivedAt === null ? {} : { archived_at: effectiveArchivedAt.toISOString() }),
-            },
-          ] as const;
-        }),
-  );
+  const found = await conversationsById(db, actor.id, [...new Set(page.map((row) => row.conversationId))]);
   return {
     results: page.flatMap((row) => {
       const conversation = found.get(row.conversationId);

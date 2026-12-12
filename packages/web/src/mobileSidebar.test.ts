@@ -47,6 +47,9 @@ const makeActor = (
   ...extra,
 });
 
+const placed = (id: string, handle: string, place: number | null): MobileActorCandidate =>
+  makeActor(id, handle, "agent", handle, { sidebar_position: place });
+
 describe("formatCompactSidebarTime", () => {
   const now = new Date(2026, 11, 8, 16, 30, 0);
 
@@ -236,6 +239,32 @@ describe("buildMobileConversationListModel", () => {
     // Horizontal DM rail keeps every peer: mentioned -> unread -> working anywhere -> idle (alphabetical).
     expect(model.dmRail.map((item) => item.actor.handle)).toEqual(["max", "qi", "sam", "alpha", "tibo"]);
     expect(model.dmRail.find((item) => item.actor.handle === "qi")?.working).toBe("@qi is working");
+  });
+
+  it("keeps the DM rail's tiers and puts the owner's order first within a tier, unplaced peers as before", () => {
+    const model = buildMobileConversationListModel({
+      pinnedEntries: [],
+      unpinnedChannels: [],
+      others: [placed("a-1", "alpha", null), placed("a-2", "beta", 1), placed("a-3", "gamma", 0), placed("a-4", "delta", null), placed("a-5", "omega", 5)],
+      inboxByTarget: new Map([
+        [
+          "@omega",
+          {
+            unread: 1,
+            unread_capped: false,
+            mentioned: true,
+            last_chat_at: "2026-12-12T10:00:00.000Z",
+            last_message: { sender_handle: "omega", kind: "chat" as const, text: "Look" },
+          },
+        ],
+      ]),
+      channelWorking: new Map(),
+      dmWorking: new Map(),
+      workingHandles: new Set(),
+      query: "",
+    });
+    // Mentioned omega stays first whatever its place; the idle tier goes gamma (0), beta (1), then alpha, delta by handle.
+    expect(model.dmRail.map((item) => item.actor.handle)).toEqual(["omega", "gamma", "beta", "alpha", "delta"]);
   });
 
   it("filters across channels (including former names), pinned docs, and DMs with #/@ prefix narrowing", () => {

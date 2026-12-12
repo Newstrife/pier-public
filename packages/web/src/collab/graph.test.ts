@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CollabActorDto, CollabEdgeDto } from "@pier/shared/protocol";
 
 import { startOfDay } from "../time.ts";
-import { dealingsOf, describeCounts, interactionCounts, layout, lineOpacity, MAP_SIZE, MAP_WIDTH, ringLabels, sinceOf } from "./graph.ts";
+import { dealingsOf, describeCounts, interactionCounts, LABEL_SIZE, labelSize, layout, lineOpacity, MAP_HEIGHT, MAP_SIZE, MAP_WIDTH, ringLabels, sinceOf } from "./graph.ts";
 
 const edge = (from: string, to: string, counts: Partial<CollabEdgeDto> = {}): CollabEdgeDto => ({
   from,
@@ -97,6 +97,17 @@ describe("the collaboration overview", () => {
     expect(interactionCounts([])).toEqual({ mention: 0, dm: 0, task: 0, ask: 0 });
   });
 
+  it("keeps the names at least 12 pixels on screen however small the map is drawn", () => {
+    expect(labelSize(MAP_WIDTH, MAP_HEIGHT)).toBe(LABEL_SIZE);
+    expect(labelSize(MAP_WIDTH * 2, MAP_HEIGHT * 2)).toBe(LABEL_SIZE);
+    // 375 pixels wide: the map is about 325 pixels wide, half its own size.
+    expect(labelSize(325, 2000) * (325 / MAP_WIDTH)).toBeCloseTo(12);
+    // Limited by the height (60dvh) rather than the width.
+    expect(labelSize(2000, MAP_HEIGHT / 2)).toBeCloseTo(24);
+    expect(labelSize(0, 0)).toBe(LABEL_SIZE);
+    expect(labelSize(50, 50)).toBe(2 * LABEL_SIZE);
+  });
+
   it("leaves space for arrows, fits long names, and prioritizes the chosen participant on a busy map", () => {
     const actors = Array.from({ length: 40 }, (_, index) => agent(`person-with-a-very-long-name-${String(index).padStart(2, "0")}`));
     const { nodes, paths } = layout(actors, actors.map(({ handle }, index) => edge(handle, actors[(index + 1) % actors.length]!.handle, { dm: 300 })));
@@ -116,6 +127,34 @@ describe("the collaboration overview", () => {
       for (const [other, neighbor] of chosen) {
         if (name === other || Math.abs(label.y - neighbor.y) >= 22) continue;
         expect(Math.abs(label.x - neighbor.x)).toBeGreaterThanOrEqual((label.width + neighbor.width) / 2);
+      }
+    }
+    // Drawn at half size, as on a phone, the names grow in the map's units and still fit and keep apart.
+    const size = labelSize(MAP_WIDTH / 2, MAP_HEIGHT);
+    expect(size).toBeGreaterThan(LABEL_SIZE);
+    const large = ringLabels(nodes, [hidden], size);
+    expect(large.has(hidden)).toBe(true);
+    for (const [name, label] of large) {
+      expect(Math.abs(label.x - MAP_SIZE / 2) + label.width / 2).toBeLessThan(MAP_WIDTH / 2);
+      // The drawing runs from -12 to MAP_SIZE + 12 (the viewBox): the names at the top and bottom are not cut off.
+      expect(label.y - size / 2).toBeGreaterThanOrEqual(-12);
+      expect(label.y + size / 2).toBeLessThanOrEqual(MAP_SIZE + 12);
+      expect(label.text.length).toBeLessThan(chosen.get(name)?.text.length ?? Infinity);
+      for (const [other, neighbor] of large) {
+        if (name === other || Math.abs(label.y - neighbor.y) >= size + 4) continue;
+        expect(Math.abs(label.x - neighbor.x)).toBeGreaterThanOrEqual((label.width + neighbor.width) / 2);
+      }
+    }
+    // A few large nodes at the top and bottom of the ring, drawn small: their names are in the drawing, clear of the circles.
+    const few = layout([agent("top"), agent("bottom")], [edge("top", "bottom", { dm: 3 })]).nodes;
+    for (const big of [labelSize(270, 2000), 2 * LABEL_SIZE]) {
+      const placed = ringLabels(few, [], big);
+      expect(placed.size).toBe(2);
+      for (const node of few) {
+        const label = placed.get(node.actor.handle)!;
+        expect(label.y - big / 2).toBeGreaterThanOrEqual(-12);
+        expect(label.y + big / 2).toBeLessThanOrEqual(MAP_SIZE + 12);
+        expect(Math.abs(label.y - node.y) - big / 2).toBeGreaterThan(node.r + 4);
       }
     }
     expect(lineOpacity(1, 100, 500)).toBeLessThan(lineOpacity(1, 100, 20));

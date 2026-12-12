@@ -6,6 +6,7 @@ import type { MessageDto, MessageKind } from "@pier/shared/protocol";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages } from "../db/schema.ts";
 import { isByServer } from "./byServer.ts";
+import { mentionAllOf } from "./mentionAll.ts";
 
 /** A message as the API returns it, before its field names are put on the wire. */
 export interface MessageRow {
@@ -52,6 +53,8 @@ export function selectMessages(db: DbPool) {
 
 export function toMessageDto(row: MessageRow): MessageDto {
   const hasThread = row.threadReplies !== undefined && row.threadReplies !== null && row.threadReplies > 0;
+  // How many a person's `@all` reached (mentionAll.ts).
+  const mentionAll = row.kind === "chat" ? mentionAllOf(row.metadata) : undefined;
   return {
     id: row.id,
     conversation_id: row.conversationId,
@@ -61,6 +64,7 @@ export function toMessageDto(row: MessageRow): MessageDto {
     kind: row.kind,
     content: row.content,
     mentions: row.mentions,
+    ...(mentionAll === undefined ? {} : { mentions_all: mentionAll.count }),
     // What a Task reported where it came from names the Task and, when waiting, the question event (tasks/projection.ts).
     ...(row.kind === "projection" && typeof row.metadata.task_ref === "string" ? { task_ref: row.metadata.task_ref } : {}),
     ...(row.kind === "projection" && typeof row.metadata.waiting_event_id === "string"

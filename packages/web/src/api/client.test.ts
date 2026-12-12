@@ -378,6 +378,9 @@ describe("a request about wake traces", () => {
     });
     const paged = await createApi("t", { fetch: pagedFetch }).tasksByOrigin(["1b4e28ba-2fa1-41d2-883f-0016d3cca427"]);
     expect(paged).toEqual({ tasks: [{ ref: "T-205" }, { ref: "T-6" }, { ref: "T-2" }], truncated: false });
+    callIndex = 0;
+    expect(await createApi("t", { fetch: pagedFetch }).tasks("open", 200)).toEqual(paged);
+    expect(requestOf(pagedFetch, 3).path).toContain("&before=T-6");
     expect(requestOf(pagedFetch, 0).path).toBe("/api/tasks?status=all&origin_message_id=1b4e28ba-2fa1-41d2-883f-0016d3cca427&limit=200");
     expect(requestOf(pagedFetch, 1).path).toBe("/api/tasks?status=all&origin_message_id=1b4e28ba-2fa1-41d2-883f-0016d3cca427&limit=200&before=T-6");
   });

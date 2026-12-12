@@ -44,6 +44,7 @@ import {
   type SidebarCollapsedStore,
   type SidebarSectionId,
 } from "../sidebar.ts";
+import { withPinnedAt } from "../sidebarOrder.ts";
 import {
   detectBrowserTimeZone,
   getDisplayTimeZonePreference,
@@ -236,6 +237,14 @@ export function useTask(ref: string, enabled = true) {
     queryKey: ["tasks", "one", ref.toUpperCase()],
     queryFn: () => api.task(ref),
     enabled: enabled && ref !== "",
+  });
+}
+/** What a day did to the Tasks (T-422). Under `["tasks", ...]`, so a change to any Task reads it again. */
+export function useTaskDay(span: { readonly since: string; readonly until: string }) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["tasks", "day", span.since, span.until],
+    queryFn: () => api.taskDay(span),
   });
 }
 /** How the Task went (T-250). Under `["tasks", ...]`, so a change to any Task reads it again. */
@@ -581,7 +590,7 @@ export function useChannelPins(): {
     if (channels === undefined) return [];
     if (overrides.size === 0) return channels;
     return channels.map((channel) =>
-      overrides.has(channel.id) ? { ...channel, pinned_at: overrides.get(channel.id) ?? null } : channel,
+      overrides.has(channel.id) ? withPinnedAt(channel, overrides.get(channel.id) ?? null) : channel,
     );
   }, [channels, overrides]);
   const pinnedIds = useMemo(() => pinnedIdsFromServerChannels(effectiveChannels), [effectiveChannels]);
@@ -604,7 +613,7 @@ function withDocPinOverrides(docs: readonly DocDto[], overrides: ReadonlyMap<str
   if (overrides.size === 0) return docs;
   return docs.map((doc) =>
     overrides.has(doc.conversation_id)
-      ? { ...doc, pinned_at: doc.status === "archived" ? null : (overrides.get(doc.conversation_id) ?? null) }
+      ? withPinnedAt(doc, doc.status === "archived" ? null : (overrides.get(doc.conversation_id) ?? null))
       : doc,
   );
 }
@@ -663,7 +672,7 @@ export function useDmPins(): {
     const others = actors.filter((actor) => actor.id !== me.id);
     if (overrides.size === 0) return others;
     return others.map((actor) =>
-      overrides.has(actor.id) ? { ...actor, pinned_at: overrides.get(actor.id) ?? null } : actor,
+      overrides.has(actor.id) ? withPinnedAt(actor, overrides.get(actor.id) ?? null) : actor,
     );
   }, [actors, me.id, overrides]);
   const pinnedActorIds = useMemo(() => pinnedIdsFromServerDms(effectiveOthers), [effectiveOthers]);

@@ -21,7 +21,7 @@ import { DEFAULT_REFS_PAGE, type RefsResponse } from "@pier/shared/protocol";
 import type { Actor } from "../auth/tokens.ts";
 import type { VisibleConversation } from "../conversations/access.ts";
 import type { DbTx } from "../db/client.ts";
-import { readStates } from "../db/schema.ts";
+import { conversations, messages, readStates } from "../db/schema.ts";
 import { InvalidRequestError } from "../errors.ts";
 import { byPlace, conversationDto, resolve, sourcesOf, writtenForms } from "./refs.ts";
 
@@ -33,8 +33,9 @@ export async function refsWithRead(tx: DbTx, reader: Actor, conversation: Visibl
       `refs= comes with a Task, a Doc or a thread, and ${conversation.target} is none of them. pier read <message> --refs lists what refers to a message.`,
     );
   }
-  // A thread's target names the message it is under (`#general:12`, `@bob:7`), which is what is referred to.
-  const named = await resolve(tx, reader, conversation.target);
+  // What is referred to is the message a thread is under, named by its conversation's id: a thread's own target
+  // names that message only while its channel is not archived (`targetFor`), and is the thread's bare id after.
+  const named = await resolve(tx, reader, conversation.kind === "thread" ? await messageUnder(tx, conversation.id) : conversation.target);
   const ofRow = and(eq(readStates.actorId, reader.id), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversation.id));
 
   // Takes the row's lock, making it if need be, as a read moving the cursor makes it (following nothing).
@@ -74,4 +75,15 @@ export async function refsWithRead(tx: DbTx, reader: Actor, conversation: Visibl
     total: sources.length,
     offset: 0,
   };
+}
+
+/** `<conversation id>:<n>`, the message the thread is under, as `resolve` reads it in any conversation the reader may see. */
+async function messageUnder(tx: DbTx, threadId: string): Promise<string> {
+  const [under] = await tx
+    .select({ conversationId: conversations.parentConversationId, seq: messages.convSeq })
+    .from(conversations)
+    .innerJoin(messages, eq(messages.id, conversations.parentMessageId))
+    .where(eq(conversations.id, threadId));
+  if (under === undefined || under.conversationId === null) throw new Error(`Thread ${threadId} is under no message`);
+  return `${under.conversationId}:${under.seq}`;
 }

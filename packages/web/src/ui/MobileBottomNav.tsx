@@ -16,6 +16,7 @@ import {
   summarizeMobileChannelsTab,
   type CollapsedSectionSummary,
 } from "../sidebar.ts";
+import { savedFooterPlace } from "../saved/saved.ts";
 import { isArchived } from "../agents/archived.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
 import { Avatar, Icon, type Unread } from "./bits.tsx";
@@ -57,7 +58,7 @@ function CompactActionPill({ indicator }: { readonly indicator: SidebarActionInd
   return (
     <span
       aria-hidden="true"
-      className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-md bg-amber-500 px-1 text-center text-[10px] leading-3.5 font-semibold text-white tabular-nums"
+      className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-md bg-signal-700 px-1 text-center dark:bg-signal-300 dark:text-ink-950 text-[10px] leading-3.5 font-semibold text-white tabular-nums"
     >
       {indicator.count}
       {indicator.capped ? "+" : ""}
@@ -72,11 +73,11 @@ function CompactChannelsBadges({ summary }: { readonly summary: CollapsedSection
     <>
       {working !== undefined && (
         <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
-          <span className="size-1.5 animate-pulse rounded-full bg-signal-500" />
+          <span className="size-1.5 animate-pulse rounded-full bg-working" />
           {!hasUnread && (
             <>
-              <span className="size-1.5 animate-pulse rounded-full bg-signal-500 [animation-delay:200ms]" />
-              <span className="size-1.5 animate-pulse rounded-full bg-signal-500 [animation-delay:400ms]" />
+              <span className="size-1.5 animate-pulse rounded-full bg-working [animation-delay:200ms]" />
+              <span className="size-1.5 animate-pulse rounded-full bg-working [animation-delay:400ms]" />
             </>
           )}
         </span>
@@ -227,7 +228,7 @@ export function MobileBottomNav({
   );
 
   const footerPlaces = useMemo(
-    () => sidebarFooterPlaces({ place, atWorkCount: atWork.length }),
+    () => [savedFooterPlace(place), ...sidebarFooterPlaces({ place, atWorkCount: atWork.length })],
     [place, atWork.length],
   );
   const activeFooterPlace = activeSidebarFooterPlace(footerPlaces);
@@ -334,7 +335,7 @@ export function MobileBottomNav({
               )}
               {atWork.length > 0 && (
                 <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] leading-4 text-ink-600 tabular-nums dark:text-ink-300">
-                  <span className="size-1.5 animate-pulse rounded-full bg-signal-500" />
+                  <span className="size-1.5 animate-pulse rounded-full bg-working" />
                   {atWork.length}
                 </span>
               )}

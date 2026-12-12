@@ -1698,3 +1698,67 @@ describe("the agent's own wakes still to come where it is woken", () => {
     expect(delivery?.text).not.toContain("Your wakes still to come");
   });
 });
+
+/** The line, for a message of the owner's at `seq` in the Task `ref`. */
+const hint = (ref: string, seq: number) =>
+  `${owner} wrote [${seq}] after ${ref} asked them. A message is not an answer: ${ref} still shows as waiting on them, ` +
+  `and its pull request's checks and reviews are recorded but wake you only once it is back in progress. ` +
+  `If what they wrote lets you go on, run pier task update ${ref} --status in_progress before you go on; if it asks you something, reply and leave it waiting.`;
+const given = async (workroomId: string, firstOfRun = false) => {
+  const delivery = await compose(workroomId, { firstOfRun });
+  await acknowledged(workroomId, delivery);
+  return delivery?.text ?? "";
+};
+
+describe("a plain message from the person a Task waits on (T-397)", () => {
+  it("is pointed out to whoever has the Task with every delivery, a question back and a go-ahead alike, until the Task is back in progress", async () => {
+    const task = await made({ assignee: workspace.agent.handle });
+    const room = task.workroom_conversation_id;
+    await changed(task.ref, { status: "in_progress" });
+    await say(task.ref, "an earlier word");
+    await given(room, true);
+    await changed(task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Answer 'go on' and I follow the review" });
+    await say(task.ref, "a word from the agent", workspace.agent);
+
+    // T-274:22: a question back, given to the Run that asked. The agent answers it and leaves the Task waiting.
+    const question = await say(task.ref, "is it safe to merge?");
+    const first = await given(room);
+    expect(first).not.toContain("<pier-task");
+    expect(first).toContain(hint(task.ref, question.conv_seq));
+
+    // T-274:25: the go-ahead, to a Run already going (not its first delivery): the line is there all the same.
+    const goAhead = await say(task.ref, "go on, and follow up");
+    expect(await given(room)).toContain(hint(task.ref, goAhead.conv_seq));
+    // A Run that starts now has it too, once, after the messages rather than in the Task block.
+    await say(task.ref, "and tell me when it is green");
+    const fresh = timeless(await compose(room, { firstOfRun: true }).then((delivery) => delivery?.text)) ?? "";
+    expect(fresh.split(`${owner} wrote [`)).toHaveLength(2);
+    expect(fresh.indexOf("</pier-messages>")).toBeLessThan(fresh.indexOf(`${owner} wrote [`));
+
+    // The agent takes it back; what the person says now is no answer to anything.
+    expect((await api.updateTask(workspace.agent, task.ref, { status: "in_progress" })).status).toBe(200);
+    await say(task.ref, "thanks");
+    expect(await given(room)).not.toContain("wrote [");
+  });
+
+  it("is not pointed out for words given with it from before the question, or for an approval", async () => {
+    const task = await made({ assignee: workspace.agent.handle });
+    const room = task.workroom_conversation_id;
+    await changed(task.ref, { status: "in_progress" });
+    await given(room, true);
+    // Not yet given when the question is asked: it is given with it, and answers nothing asked.
+    await say(task.ref, "a word before the question");
+    await changed(task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which one?" });
+    const before = await given(room);
+    expect(before).toContain("a word before the question");
+    expect(before).not.toContain("wrote [");
+
+    // An approval is given with its buttons, not taken from a message.
+    await changed(task.ref, { status: "in_progress" });
+    await changed(task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "Merge it?" });
+    await say(task.ref, "yes, merge it");
+    const approval = await given(room);
+    expect(approval).toContain("yes, merge it");
+    expect(approval).not.toContain("wrote [");
+  });
+});

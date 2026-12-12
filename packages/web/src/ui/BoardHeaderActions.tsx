@@ -90,7 +90,7 @@ export function BoardHeaderActions({
       >
         Waiting on me
         {waitingCount > 0 && (
-          <span className="inline-flex min-w-4 items-center justify-center rounded bg-amber-500 px-1 text-center text-[11px] leading-4 font-semibold text-white tabular-nums">
+          <span className="inline-flex min-w-4 items-center justify-center rounded bg-signal-700 px-1 text-center dark:bg-signal-300 dark:text-ink-950 text-[11px] leading-4 font-semibold text-white tabular-nums">
             {waitingCount}
           </span>
         )}

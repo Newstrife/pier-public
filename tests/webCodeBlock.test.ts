@@ -2,7 +2,8 @@
  * Blocks of code in messages, in WebKit (T-267): coloured once the grammars
  * arrive, with the author's language and a Copy button that takes the code as
  * written; and when the grammars cannot be fetched, the code is shown
- * uncoloured and the page is not reloaded for it.
+ * uncoloured and the page is not reloaded for it. On a phone, Copy sits in the
+ * corner instead of a strip of its own, and no code stays hidden under it (T-405).
  */
 
 import type { Page } from "playwright";
@@ -11,6 +12,12 @@ import { expect } from "vitest";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const SOURCE = ["export function twice(n: number): number {", "  return n * 2; // doubled", "}", "", "  indented"].join("\n");
+
+/** A long command, then enough lines that the block folds in a message. */
+const COMMAND_BLOCK = [
+  'rsync --archive --compress --delete ./build/ deploy@example.com:/srv/www/pier/releases/current && echo built-end',
+  ...Array.from({ length: 24 }, (_, index) => `echo step-${index + 1}`),
+].join("\n");
 
 async function installClipboardSpy(page: Page): Promise<void> {
   await page.addInitScript(`(() => {
@@ -24,6 +31,9 @@ describeWeb("blocks of code in WebKit (T-267)", () => {
   it.beforeAll(async ({ web: { api, workspace } }) => {
     await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {
       content: ["Here it is:", "", "```ts", SOURCE, "```"].join("\n"),
+    });
+    await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {
+      content: ["And the script:", "", "```sh", COMMAND_BLOCK, "```"].join("\n"),
     });
   });
 
@@ -41,6 +51,63 @@ describeWeb("blocks of code in WebKit (T-267)", () => {
       await block.getByRole("button", { name: "Copy code" }).click();
       await block.getByRole("button", { name: "Copied code" }).waitFor();
       expect(await page.evaluate("Array.from(window.__copied)")).toEqual([SOURCE]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("on a phone, puts Copy in the corner without a strip and hides no code under it", { timeout: 90_000 }, async ({ web: { browser, server, signIn, workspace } }) => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    const page = await context.newPage();
+    await installClipboardSpy(page);
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/c/${encodeURIComponent(workspace.channelName)}`, { waitUntil: "networkidle" });
+      const block = page.locator(".code-block").last();
+      await block.locator(".hljs-built_in, .hljs-string, .hljs-keyword").first().waitFor();
+      expect(await block.getAttribute("data-code-fold")).toBe("folded");
+      // Run in the page as a string: the tests have no DOM types. Where the first line of the last block starts and
+      // ends, and where Copy starts.
+      const measure = `(() => {
+        const block = Array.from(document.querySelectorAll(".code-block")).at(-1);
+        const pre = block.querySelector("pre");
+        const code = pre.querySelector("code");
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0);
+        const top = Math.min(...rects.map((rect) => rect.top));
+        const first = rects.filter((rect) => rect.top < top + 4);
+        const tools = block.querySelector(".code-block-tools");
+        const box = pre.getBoundingClientRect();
+        return {
+          lineTop: top - box.top,
+          lineLeft: Math.min(...first.map((rect) => rect.left)) - box.left,
+          lineRight: Math.max(...first.map((rect) => rect.right)),
+          toolsLeft: tools.getBoundingClientRect().left,
+          overflows: pre.scrollWidth > pre.clientWidth,
+          language: getComputedStyle(tools, "::before").display,
+          selectable: getComputedStyle(code).webkitUserSelect !== "none" && getComputedStyle(code).userSelect !== "none",
+        };
+      })()`;
+      type Measure = { lineTop: number; lineLeft: number; lineRight: number; toolsLeft: number; overflows: boolean; language: string; selectable: boolean };
+      const before = (await page.evaluate(measure)) as Measure;
+      // The command runs past Copy; its first character shows, and the code starts close below the block's top.
+      expect(before.overflows).toBe(true);
+      expect(before.lineLeft).toBeGreaterThan(0);
+      expect(before.lineTop).toBeLessThan(16);
+      expect(before.language).toBe("none");
+      expect(before.selectable).toBe(true);
+      // Scrolled to its end, its last character comes out from under Copy.
+      await block.locator("pre").evaluate((pre) => { pre.scrollLeft = pre.scrollWidth; });
+      const after = (await page.evaluate(measure)) as Measure;
+      expect(after.lineRight).toBeLessThanOrEqual(after.toolsLeft);
+      // Copy, while folded, takes the whole block; showing the tick, the button does not grow over the last character.
+      await block.getByRole("button", { name: "Copy code" }).tap();
+      await block.getByRole("button", { name: "Copied code" }).waitFor();
+      expect(await page.evaluate("Array.from(window.__copied)")).toEqual([COMMAND_BLOCK]);
+      const copied = (await page.evaluate(measure)) as Measure;
+      expect(copied.toolsLeft).toBe(after.toolsLeft);
+      expect(copied.lineRight).toBeLessThanOrEqual(copied.toolsLeft);
     } finally {
       await context.close();
     }

@@ -18,6 +18,7 @@ import {
   hashForSearch,
   hashForTarget,
   hashForCollab,
+  hashForToday,
   hashForTaskView,
   INBOX_HASH,
   hashForDocs,
@@ -380,6 +381,17 @@ describe("a Task's Flow (?v=flow, T-250)", () => {
     expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42", flow: true });
     expect(placeFromHash("#/t/D-12?v=flow")).toEqual({ kind: "conversation", target: "D-12" });
     expect(placeFromHash("#/t/T-42?v=other")).toEqual({ kind: "conversation", target: "T-42" });
+  });
+});
+
+describe("what a day did (#/today, T-422)", () => {
+  it("names a day before today, and nothing for today or a day it cannot read", () => {
+    expect(hashForToday()).toBe("#/today");
+    expect(hashForToday("2026-12-11")).toBe("#/today?day=2026-12-11");
+    expect(hashForToday("yesterday")).toBe("#/today");
+    expect(placeFromHash("#/today")).toEqual({ kind: "today" });
+    expect(placeFromHash("#/today?day=2026-12-11")).toEqual({ kind: "today", day: "2026-12-11" });
+    expect(placeFromHash("#/today?day=2026-13-01")).toEqual({ kind: "today" });
   });
 });
 

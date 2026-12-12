@@ -18,6 +18,8 @@ const LazyNotificationTarget = createLazyComponent(
   async () => (await import("./NotificationTarget.tsx")).NotificationTarget,
 );
 const LazyRuns = createLazyComponent(async () => (await import("./Runs.tsx")).Runs);
+const LazySaved = createLazyComponent(async () => (await import("./Saved.tsx")).Saved);
+const LazyToday = createLazyComponent(async () => (await import("./Today.tsx")).Today);
 const LazySearch = createLazyComponent(async () => (await import("./Search.tsx")).Search);
 
 /** Renders any lazy-loaded top-level route inside a recoverable error and loading boundary. */
@@ -46,8 +48,12 @@ export function LazyPlaceView({
         <LazyDebug filters={place.filters} />
       ) : place.kind === "agent_dms" ? (
         <LazyAgentDms />
+      ) : place.kind === "today" ? (
+        <LazyToday day={place.day} />
       ) : place.kind === "collab" ? (
         <LazyCollab period={place.period} />
+      ) : place.kind === "saved" ? (
+        <LazySaved />
       ) : place.kind === "search" ? (
         <LazySearch q={place.q} sort={place.sort} />
       ) : place.kind === "manage" ? (

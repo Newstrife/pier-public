@@ -142,6 +142,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/messages/stayAtEnd.ts",
   "packages/web/src/messages/tldrFold.ts",
   "packages/web/src/pwa/lazyChunk.ts",
+  "packages/web/src/saved/saved.ts",
   "packages/web/src/sidePane.ts",
   "packages/web/src/tasks/mergedPrs.ts",
   "packages/web/src/tasks/taskFormDrafts.ts",
@@ -160,7 +161,9 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/Wakes.tsx",
   "packages/web/src/ui/focusMessage.ts",
   "packages/web/src/ui/kit.tsx",
+  "packages/web/src/ui/savedActions.ts",
   "packages/web/src/ui/stayAtEnd.ts",
+  "packages/web/src/ui/useLiveWork.ts",
 ]);
 
 /**
@@ -298,8 +301,8 @@ export function evaluateBundleBudget(
     if (!LATIN_WOFF2_ASSET.test(font.path)) {
       violations.push(`Non-Latin font entered SW precache manifest: ${font.path}.`);
     }
-    if (/source-serif-4-[a-z-]+-(?:\d+|wght)-italic-/i.test(font.path)) {
-      violations.push(`Unused Source Serif 4 italic font entered SW precache manifest: ${font.path}.`);
+    if (/fraunces-[a-z-]+-(?:\d+|wght)-italic-/i.test(font.path)) {
+      violations.push(`Unused Fraunces italic font entered SW precache manifest: ${font.path}.`);
     }
   }
 

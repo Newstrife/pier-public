@@ -10,6 +10,7 @@
  * conversation (`#/t/T-42?v=flow` for its Flow), `#/board` (or `#/board?task=T-42`) for the board of Tasks,
  * `#/agent-dms` for the owner's list of the direct conversations of two others, read-only,
  * `#/collab` (or `#/collab?period=today`, `?period=30d`) for who reached whom,
+ * `#/today` (or `#/today?day=2026-12-11` for an earlier day) for what a day did to the Tasks,
  * `#/search?q=fly%20deploy` for messages and Docs that hold every word (`&sort=newest` for the newest first),
  * `#/docs` for the list of Docs (`#/docs?folder=pier/release` for one folder and those under it,
  * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active), `#/d/D-12` for a Doc, `#/runs` for the agents
@@ -45,7 +46,9 @@ export const RUNS_HASH = "#/runs";
 export const DEBUG_HASH = "#/debug";
 export const AGENT_DMS_HASH = "#/agent-dms";
 export const SEARCH_HASH = "#/search";
+export const SAVED_HASH = "#/saved";
 export const COLLAB_HASH = "#/collab";
+export const TODAY_HASH = "#/today";
 export const MANAGE_HASH = "#/manage";
 export const MANAGE_USAGE_HASH = "#/manage/usage";
 
@@ -138,8 +141,12 @@ export type Place =
   | { readonly kind: "agent_dms" }
   /** Who reached whom over `period` (T-251). */
   | { readonly kind: "collab"; readonly period: CollabPeriod }
+  /** What a day did to the Tasks (T-422): `day` as `YYYY-MM-DD`, absent for today. */
+  | { readonly kind: "today"; readonly day?: string }
   /** Messages and Docs that hold every word of `q` (empty: nothing asked yet), in `sort` order. */
   | { readonly kind: "search"; readonly q: string; readonly sort: SearchSort }
+  /** The messages the reader saved, the newest first (T-410). */
+  | { readonly kind: "saved" }
   /** `pairCode`: a computer's code, to approve it. */
   | { readonly kind: "manage"; readonly pairCode?: string }
   | { readonly kind: "manage_usage"; readonly filters: ManageUsageFilters }
@@ -258,6 +265,13 @@ export function hashForActivity(taskRef?: string, baseHash: string = ACTIVITY_HA
   return `${base}?task=${clean.toUpperCase()}`;
 }
 
+const DAY_KEY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+
+/** `#/today`, or the page for an earlier day (`YYYY-MM-DD`). */
+export function hashForToday(day?: string): string {
+  return day === undefined || !DAY_KEY.test(day) ? TODAY_HASH : `${TODAY_HASH}?day=${day}`;
+}
+
 /** The fragment for the Task board, optionally with a Task open in its right sidebar. */
 export function hashForBoard(taskRef?: string): string {
   const clean = taskRef?.trim();
@@ -335,9 +349,14 @@ export function placeFromHash(hash: string): Place | undefined {
   if (path === DEBUG_HASH) return { kind: "debug", filters: debugFiltersFromSearch(query) };
   if (path === AGENT_DMS_HASH && query === "") return { kind: "agent_dms" };
   if (path === SEARCH_HASH) return searchPlaceFromSearch(query);
+  if (path === SAVED_HASH && query === "") return { kind: "saved" };
   if (path === COLLAB_HASH) {
     const period = new URLSearchParams(query).get("period");
     return { kind: "collab", period: COLLAB_PERIODS.find((each) => each === period) ?? DEFAULT_COLLAB_PERIOD };
+  }
+  if (path === TODAY_HASH) {
+    const day = new URLSearchParams(query).get("day");
+    return day !== null && DAY_KEY.test(day) ? { kind: "today", day } : { kind: "today" };
   }
   if (path === MANAGE_HASH && query === "") return { kind: "manage" };
   if (path === MANAGE_USAGE_HASH) return { kind: "manage_usage", filters: manageUsageFiltersFromSearch(query) };

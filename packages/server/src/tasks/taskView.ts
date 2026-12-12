@@ -26,6 +26,7 @@ import { isUuid } from "../ids.ts";
 import { annotateMergedPrs, type RuntimeRelease } from "../release.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
+import { watchedPrsByRoom } from "./prWatch.ts";
 import { waitingActionDto } from "./waitingAction.ts";
 import { waitingOptionsOf } from "./waitingOptions.ts";
 
@@ -110,6 +111,9 @@ export async function findTasks(
   const homes = await homesById(db, actorId, [...new Set(rows.flatMap((row) => (row.homeId === null ? [] : [row.homeId])))]);
   const dependencies = await dependenciesOf(db, actorId, ids);
   const workspaces = await workspacesOf(db, ids);
+  const watched = await watchedPrsByRoom(db, rows.flatMap((row) =>
+    workspaces.has(row.id) && row.status !== "done" && row.status !== "canceled" ? [row.workroomConversationId] : [],
+  ));
   const decisions = await decisionsOf(db, ids);
   const activeRuns = await activeRunsOf(db, rows, live.runActivity);
   const queuedWakes = await queuedWakesOf(db, rows, live.waitingWakes);
@@ -142,6 +146,7 @@ export async function findTasks(
       blocked: dependsOn.some((task) => task.status !== "done"),
       workspaces: workspaces.get(row.id) ?? [],
       merged_prs: annotateMergedPrs(row.mergedPrs, live.release),
+      watched_prs: Array.from(watched.get(row.workroomConversationId) ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),
       active_run: activeRuns.get(row.id) ?? null,
       queued_wake: activeRuns.has(row.id) ? null : (queuedWakes.get(row.id) ?? null),
       created_at: row.createdAt.toISOString(),

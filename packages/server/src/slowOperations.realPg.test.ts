@@ -35,6 +35,8 @@ it("attributes queued pool queries and failed transactions to the operation that
     expect.objectContaining({ event: "slow_tick", tick: "pr_watch", query_count: 1 }),
   ]);
   expect(lines[1].query_ms).toBeGreaterThanOrEqual(24);
+  // The second waited for the only connection while the first held it: checkout time, not query time.
+  expect(lines[1].checkout_ms).toBeGreaterThan(0);
 });
 
 it("keeps the notification, wake record and reconcile queries out of a message request", async () => {
