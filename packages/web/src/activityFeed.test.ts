@@ -5,6 +5,7 @@ import type { ActorDto, InboxEntry, InboxResponse, RunDto } from "@pier/shared/p
 import {
   activeRunsByConversationId,
   activityStepForKey,
+  activityWithRequests,
   buildHarbourWatchLog,
   DEFAULT_ACTIVITY_FILTER,
   describeActivityHeaderSummary,
@@ -13,6 +14,7 @@ import {
   filterActivityRows,
   flattenActivityPages,
   formatHarbourWatchLine,
+  groupActivityRows,
   groupActivityRowsByDay,
   isActivityCaughtUp,
   isDefaultActivityFilter,
@@ -668,5 +670,45 @@ describe("Inbox-Zero harbour watch log and isActivityCaughtUp (T-176)", () => {
     expect(capped.critters.map((critter) => critter.handle)).toEqual(["max", "qi", "newbot"]);
     expect(capped.overflowCount).toBe(3);
     expect(capped.totalAgents).toBe(6);
+  });
+});
+
+describe("requests in Activity", () => {
+  const request = {
+    title: "Choose a route", ref: "T-7", workroom_conversation_id: "workroom",
+    status: "waiting", waiting_on: "answer", waiting_for: "ada", waiting_for_kind: "human",
+    waiting_note: "Which way?", waiting_since: null, updated_at: "2026-12-01T12:00:00.000Z",
+    home: { id: "ops", target: "#ops", name: "ops", kind: "private" }, assignee: "keel",
+  } as const;
+  const inbox: InboxEntry = {
+    conversation: { id: "workroom", target: "T-7", kind: "task", name: null },
+    last_chat_at: null, unread: 4, unread_capped: false, mentioned: true,
+  };
+
+  it("supplements the loaded pages with the viewer's requests and yields to actual rows on pagination", () => {
+    expect(activityWithRequests([], [request], "keel")).toEqual([]);
+    const rows = activityWithRequests([], [request, request], "ada", [inbox]);
+    expect(rows).toHaveLength(1);
+    expect(describeActivityRow(rows[0]!, { myHandle: "ada", workingByConversationId: new Map() })).toMatchObject({
+      waitsOnMe: true, locator: "#ops", isPrivate: true, unread: { count: 4, mentioned: true },
+    });
+    const resolved = { ...inbox, task: { ...request, status: "in_progress" as const, waiting_for: null } };
+    expect(activityWithRequests([resolved], [request], "ada")).toEqual([resolved]);
+  });
+
+  it("groups questions and reviews once ahead of the unchanged dated activity", () => {
+    const review: InboxEntry = {
+      ...inbox,
+      conversation: { id: "doc", target: "D-4", name: null, kind: "doc" },
+      doc: { title: "Plan", needs_me: true, open_comments: 1, version: 1, status: "working" },
+    };
+    const entries = activityWithRequests([], [request], "ada", [], [review, review]);
+    const rows = entries.map((entry) => describeActivityRow(entry, { myHandle: "ada", workingByConversationId: new Map() }));
+    const thread = sampleRow({ id: "thread", kind: "thread", target: "#general:4" });
+    const groups = groupActivityRows([thread, ...rows], new Date(thread.timestamp!), "UTC");
+    expect(groups.map((group) => [group.label, group.rows.map((row) => row.target)])).toEqual([
+      ["Waiting on you", ["T-7", "D-4"]], ["Today", ["#general:4"]],
+    ]);
+    expect(summarizeActivityRows(rows).actionable).toBe(2);
   });
 });

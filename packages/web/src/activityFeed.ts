@@ -14,6 +14,7 @@ import {
   type InboxResponse,
   type InboxTaskSummary,
   type RunDto,
+  type TaskDto,
 } from "@pier/shared/protocol";
 
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
@@ -114,6 +115,61 @@ export function flattenActivityPages(pages: readonly InboxResponse[]): readonly 
 }
 
 /**
+ * A request can be older than every loaded page. Only fill gaps, so a loaded workroom keeps its real
+ * unread counts, mention and latest message, even if a refresh of the waiting list is still in flight.
+ */
+export function activityWithRequests(
+  entries: readonly InboxEntry[],
+  waiting: readonly (InboxTaskSummary & Pick<TaskDto, "ref" | "workroom_conversation_id" | "waiting_since" | "updated_at" | "home">)[],
+  myHandle: string,
+  inbox: readonly InboxEntry[] = [],
+  unreadDocs: readonly InboxEntry[] = [],
+): readonly InboxEntry[] {
+  const unread = new Map(inbox.map((entry) => [entry.conversation.id, entry]));
+  const seen = new Set(entries.map((entry) => entry.conversation.id));
+  const extra: InboxEntry[] = [];
+  for (const task of waiting) {
+    const id = task.workroom_conversation_id;
+    if (seen.has(id) || !waitsForViewer(task, myHandle)) continue;
+    seen.add(id);
+    const badge = unread.get(id);
+    extra.push({
+      conversation: { id, kind: "task", name: null, target: task.ref },
+      task,
+      home: task.home?.target,
+      private: task.home?.kind === "private",
+      last_activity_at: task.waiting_since ?? task.updated_at,
+      last_chat_at: null,
+      // The Task query has no read state. Only show a badge when the inbox reports one.
+      unread: badge?.unread ?? 0,
+      unread_capped: badge?.unread_capped ?? false,
+      mentioned: badge?.mentioned ?? false,
+    });
+  }
+  for (const doc of unreadDocs) {
+    if (!doc.doc?.needs_me || seen.has(doc.conversation.id)) continue;
+    seen.add(doc.conversation.id);
+    extra.push(doc);
+  }
+  return [...entries, ...extra];
+}
+
+function waitsForViewer(task: InboxTaskSummary | undefined, myHandle: string): boolean {
+  return task?.status === "waiting" &&
+    (task.waiting_on === "answer" || task.waiting_on === "approval") && task.waiting_for === myHandle;
+}
+
+/** The same grouping drives the list and its keyboard order. Keep dates on requests outside a day group. */
+export function groupActivityRows(rows: readonly ActivityRowView[], now: Date, timeZone?: string): readonly ActivityDayGroup[] {
+  const requests = rows.filter((row) => row.needsMyAction);
+  if (requests.length === 0) return groupActivityRowsByDay(rows, now, timeZone);
+  return [
+    { key: "requests", label: "Waiting on you", rows: requests },
+    ...groupActivityRowsByDay(rows.filter((row) => !row.needsMyAction), now, timeZone),
+  ];
+}
+
+/**
  * Maps `conversation.id` to an accessible live-work description for `starting` / `running` Runs.
  */
 export function activeRunsByConversationId(runs: readonly RunDto[]): ReadonlyMap<string, string> {
@@ -163,7 +219,7 @@ function formatLastMessage(lastMessage: InboxLastMessage | undefined): Formatted
 function describeTaskStatusChip(task: InboxTaskSummary, waitsOnMe: boolean): ActivityChip {
   if (waitsOnMe) {
     return {
-      label: task.waiting_on === "approval" ? "Approval needed" : "Waiting on you",
+      label: task.waiting_on === "approval" ? "Approval needed" : "Answer needed",
       tone: "amber",
     };
   }
@@ -259,11 +315,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
   if (kind === "task") {
     const task = entry.task;
     const title = task?.title ?? target;
-    const waitsOnMe =
-      task !== undefined &&
-      task.status === "waiting" &&
-      (task.waiting_on === "answer" || task.waiting_on === "approval") &&
-      task.waiting_for === options.myHandle;
+    const waitsOnMe = waitsForViewer(task, options.myHandle);
     const chips: ActivityChip[] = task === undefined ? [] : [describeTaskStatusChip(task, waitsOnMe)];
     const waitingPreview =
       task?.status === "waiting" && task.waiting_note !== null

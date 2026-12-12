@@ -130,9 +130,9 @@ export function useInbox() {
   return useQuery({ queryKey: ["inbox"], queryFn: () => api.inbox() });
 }
 /** Unread Docs for `#/docs` (`GET /api/inbox?kind=doc`), invalidated together with `["inbox"]`. */
-export function useDocInbox() {
+export function useDocInbox(enabled = true) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["inbox", "docs"], queryFn: () => api.inboxDocs() });
+  return useQuery({ queryKey: ["inbox", "docs"], queryFn: () => api.inboxDocs(), enabled });
 }
 /** Participated threads, Tasks, and Docs (`include_read=true`), invalidated together with `["inbox"]`. */
 export function useActivity() {
@@ -518,7 +518,7 @@ export const useDesktopSidebarLayout = (): boolean =>
 const onDocSideCommentsChange = (notify: () => void): (() => void) => subscribeDocSideCommentsLayout(notify);
 const readDocSideComments = (): boolean => isDocSideCommentsLayout();
 
-/** True when the viewport places `DocPage` Comments in a right-hand column (`>= 48rem`) rather than below the text. */
+/** True when the viewport places `DocPage` Comments in a right-hand column (`>= 72rem`) rather than below the text. */
 export const useDocSideCommentsLayout = (): boolean =>
   useSyncExternalStore(onDocSideCommentsChange, readDocSideComments);
 

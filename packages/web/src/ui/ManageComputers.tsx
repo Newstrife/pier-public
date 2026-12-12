@@ -1031,8 +1031,8 @@ function InstallCli() {
             installs Pier {target.version}, its SHA-256 checked, and runs the daemon as a service (launchd on macOS,
             systemd on Linux): it starts when you log in and is restarted when it exits, so the terminal can be closed.
             It uses Node.js 24 or later when the computer has it, and otherwise fetches Node.js for Pier alone. The
-            computer also needs a signed-in agent runtime: Claude Code, Codex, Antigravity, Kimi Code or DeepSeek
-            Harness. Run the same command again to upgrade: it waits for the agents’ turns to end.
+            computer also needs a signed-in agent runtime: Claude Code, Codex, Antigravity, Kimi Code, DeepSeek
+            Harness or MiniMax Code. Run the same command again to upgrade: it waits for the agents’ turns to end.
           </p>
           <p className={NOTE}>Running it from a copy of the Pier repository instead? See {checkoutSteps}.</p>
         </>
@@ -1041,7 +1041,7 @@ function InstallCli() {
           <p className={NOTE}>
             It needs Node.js 24 or later, with a global npm folder you can write to (Homebrew’s{" "}
             <code className="font-mono">brew install node</code> gives one), and a signed-in agent runtime: Claude
-            Code, Codex, Antigravity, Kimi Code or DeepSeek Harness.
+            Code, Codex, Antigravity, Kimi Code, DeepSeek Harness or MiniMax Code.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className={OUTLINE_BUTTON} disabled={downloading} onClick={download}>

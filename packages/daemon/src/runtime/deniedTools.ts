@@ -5,8 +5,8 @@
  * daemon turns it off as well, so that the rule does not rest on the words.
  *
  * Names are the runtime's own. Claude Code and DeepSeek Harness have lists: Codex
- * can turn off MCP tools alone and refuses every other name, and Antigravity, Pi
- * and Kimi cannot turn off any (OAR 0.147.0). This selects tools and is no sandbox: a shell command can
+ * can turn off MCP tools alone and refuses every other name, and Antigravity, Pi,
+ * Kimi and MiniMax Code cannot turn off any (OAR 0.150.0). This selects tools and is no sandbox: a shell command can
  * still publish or schedule.
  *
  * Claude Code ignores a name it does not know, without an error, and a new

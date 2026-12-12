@@ -1069,8 +1069,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await banner.textContent()).toContain(`@${workspace.agent.handle} asks you`);
       expect(await banner.locator('a[href="https://github.com/rubycatco/pier/pull/81"]').isVisible()).toBe(true);
 
-      // Full request expands verbatim background and PR link without overflowing 375px.
-      await banner.getByRole("button", { name: "Show full request" }).click();
+      // The decision starts with the full request and PR link, without overflowing 375px.
       expect(await banner.textContent()).toContain("首次从 checkout 迁移需手动停 herdr 里的 daemon");
       const check = (await page.evaluate(INSPECT_VIEWPORT_SCRIPT)) as ViewportCheckResult;
       expect(check.docScrollWidth).toBeLessThanOrEqual(375);

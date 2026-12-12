@@ -29,17 +29,16 @@ import {
 import { threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import {
-  AgentTag,
   Avatar,
   ChannelIcon,
   CHIP,
   type ChannelVisibilityKind,
-  formatTime,
   ICON_BUTTON,
   LINK,
   TONE,
   Working,
 } from "./bits.tsx";
+import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { Tip } from "./kit.tsx";
 import { bringIntoView } from "./focusMessage.ts";
@@ -376,7 +375,7 @@ export function Thread({
         {repliesHeading.kind === "divider" ? (
           <div
             data-thread-replies-divider
-            className="flex items-center gap-3 px-4 pt-2.5 pb-1 text-[11px] font-medium text-ink-500 select-none dark:text-ink-400"
+            className="flex items-center gap-3 px-4 pt-3 pb-1 text-xs font-semibold text-ink-500 select-none dark:text-ink-400"
           >
             <span className="tabular-nums">{repliesHeading.text}</span>
             <span aria-hidden="true" className="h-px flex-1 bg-ink-200/80 dark:bg-ink-800" />
@@ -494,6 +493,8 @@ export function Thread({
             /* Files go to the channel: a thread is seen by exactly those who see it, and may not exist before this reply. */
             <Composer
               placeholder={composerPlaceholder}
+              hint={`Reply in ${threadTarget(channel, seq)}`}
+              action="Reply"
               ariaLabel="Reply…"
               target={addresses.channelAddress}
               draftKey={addresses.draftKey}
@@ -561,18 +562,16 @@ function RootMessage({
   return (
     <div
       data-thread-root-card={message.conv_seq}
-      className={`group flex gap-3 border-b border-ink-200/90 px-4 pt-3.5 pb-3 dark:border-ink-800 ${
+      className={`group flex gap-2.5 border-b border-ink-200/90 px-3 py-4 shadow-[inset_3px_0_var(--color-signal-500)] sm:gap-3 sm:px-4 dark:border-ink-800 ${
         debugOpen ? "bg-signal-50/85 dark:bg-signal-950/35" : "bg-white/75 dark:bg-ink-950/45"
       }`}
     >
       <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} />
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="min-w-0 text-sm font-semibold break-words">{sender?.display_name ?? message.sender_handle}</span>
-          {agent && <AgentTag />}
-          <time dateTime={message.created_at} className="text-xs text-ink-500">
-            {formatTime(message.created_at)}
-          </time>
+          <span className="min-w-0 text-[15px] leading-5 font-semibold break-words">{sender?.display_name ?? message.sender_handle}</span>
+          {agent && <span className="sr-only">Agent</span>}
+          <MessageTime at={message.created_at} />
           {onLocateRoot !== undefined ? (
             <button
               type="button"
@@ -588,7 +587,7 @@ function RootMessage({
             </span>
           )}
         </p>
-        <div className="mt-1 text-sm">
+        <div className="message-prose mt-0.5">
           <Markdown text={message.content} mentions={markdownMentions} codeFold={ROOT_CODE_FOLD} />
         </div>
         {originTasks !== undefined && originTasks.length > 0 && (

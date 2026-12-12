@@ -52,8 +52,9 @@ import {
   type DocOutline,
   type OpenAnchoredComment,
 } from "../docs/toc.ts";
+import { originList } from "../docs/visits.ts";
 import { Markdown, type DocReadingOptions } from "../messages/Markdown.tsx";
-import { DOCS_HASH, hashForDoc, hashForTarget, navigateHash } from "../routes.ts";
+import { DOCS_HASH, hashForDoc, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { AttachButton, useAttach } from "./Attachments.tsx";
 import {
@@ -93,6 +94,7 @@ import {
   useDocComments,
   useDocPins,
   useDocSideCommentsLayout,
+  useDesktopSidebarLayout,
   usePageVisible,
   useSession,
 } from "./session.ts";
@@ -143,10 +145,18 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   const [editing, setEditing] = useState<ActiveEditingSession | undefined>();
   const [previewOpen, setPreviewOpen] = useState(false);
   const pageVisible = usePageVisible();
-  const commentsCollapsed = useSyncExternalStore(subscribeDocCommentsCollapsed, getDocCommentsCollapsed);
-  const sideCommentsLayout = useDocSideCommentsLayout();
-  const commentsCollapsedOnWide = sideCommentsLayout && commentsCollapsed;
-  const commentsVisible = !commentsCollapsedOnWide;
+  const backTo = originList(api, docRef);
+  const savedCollapsed = useSyncExternalStore(subscribeDocCommentsCollapsed, getDocCommentsCollapsed);
+  const collapsible = useDesktopSidebarLayout();
+  const sideBySide = useDocSideCommentsLayout();
+  // At split widths, open comments below the article on demand. Leave the wide-screen preference alone.
+  const [splitCollapsed, setSplitCollapsed] = useState(true);
+  const commentsCollapsed = collapsible && (sideBySide ? savedCollapsed : splitCollapsed);
+  const commentsVisible = !commentsCollapsed;
+  const setCommentsCollapsed = useCallback((value: boolean) => {
+    if (sideBySide) docCommentsPaneStore.setCollapsed(value);
+    else setSplitCollapsed(value);
+  }, [sideBySide]);
 
   const doc = useDoc(docRef);
   const readingShownOnScreen = pageVisible && !previewOpen && editing === undefined && doc.data !== undefined;
@@ -233,15 +243,16 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
 
   const toggleCommentsPane = useCallback(() => {
     setTopTocOpen(false);
-    docCommentsPaneStore.toggle();
-  }, []);
+    setCommentsCollapsed(!commentsCollapsed);
+  }, [commentsCollapsed, setCommentsCollapsed]);
 
   const collapseCommentsFromPane = useCallback(() => {
     pendingFocusCommentsRef.current = true;
     setTopTocOpen(false);
-    docCommentsPaneStore.setCollapsed(true);
-  }, []);
+    setCommentsCollapsed(true);
+  }, [setCommentsCollapsed]);
 
+  useEscapeLayer(collapsible && !sideBySide && commentsVisible && !previewOpen && !topTocOpen && editing === undefined, collapseCommentsFromPane, "pane");
   useEscapeLayer(doc.data !== undefined && topTocOpen && !previewOpen && editing === undefined, closeTopToc, "overlay");
   useEscapeLayer(doc.data !== undefined && previewOpen && editing === undefined, closePublicPreview, "pane");
 
@@ -296,30 +307,30 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   }, [previewOpen, doc.data]);
 
   useLayoutEffect(() => {
-    if (!commentsCollapsedOnWide || !pendingFocusCommentsRef.current) return;
+    if (!commentsCollapsed || !pendingFocusCommentsRef.current) return;
     pendingFocusCommentsRef.current = false;
     if (commentsButtonRef.current !== null && commentsButtonRef.current.offsetParent !== null) {
       commentsButtonRef.current.focus({ preventScroll: true });
     }
-  }, [commentsCollapsedOnWide]);
+  }, [commentsCollapsed]);
 
   useLayoutEffect(() => {
-    if (!pendingFocusNewCommentRef.current || commentsCollapsedOnWide) return;
+    if (!pendingFocusNewCommentRef.current || commentsCollapsed) return;
     const box = commentBoxRef.current;
     if (box === null) return;
     pendingFocusNewCommentRef.current = false;
     box.scrollIntoView({ block: "nearest" });
     box.focus({ preventScroll: true });
-  }, [commentsCollapsedOnWide, attachedQuote]);
+  }, [commentsCollapsed, attachedQuote]);
 
   useLayoutEffect(() => {
     const targetNumber = pendingCommentScrollRef.current;
-    if (targetNumber === undefined || commentsCollapsedOnWide || comments.data === undefined) return;
+    if (targetNumber === undefined || commentsCollapsed || comments.data === undefined) return;
     const card = document.getElementById(`doc-comment-${targetNumber}`);
     if (card === null) return;
     pendingCommentScrollRef.current = undefined;
     card.scrollIntoView({ block: "nearest" });
-  }, [commentsCollapsedOnWide, comments.data]);
+  }, [commentsCollapsed, comments.data]);
 
   const content = doc.data?.content ?? "";
   const all = comments.data?.comments ?? [];
@@ -383,7 +394,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       if (options.updateUrl === true) {
         const ref = (doc.data?.doc.ref ?? docRef).toUpperCase();
         appliedRouteSectionRef.current = `${ref}:${target.slug}`;
-        navigateHash(hashForDoc(ref, target.slug), "replace");
+        navigateHash(hashForDoc(ref, target.slug), "replace", history.state);
       }
       if (options.highlight === true) {
         flashHighlight({ headingSlug: target.slug });
@@ -477,7 +488,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       window.removeEventListener("resize", onScroll);
       if (rafId !== 0) cancelAnimationFrame(rafId);
     };
-  }, [commentsCollapsedOnWide, doc.data?.doc.id, editing, previewOpen, outline]);
+  }, [commentsCollapsed, doc.data?.doc.id, editing, previewOpen, outline]);
 
   const onCopySectionLink = useCallback(
     (heading: DocHeading) => {
@@ -485,7 +496,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       const hash = hashForDoc(ref, heading.slug);
       const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
       appliedRouteSectionRef.current = `${ref}:${heading.slug}`;
-      navigateHash(hash, "replace");
+      navigateHash(hash, "replace", history.state);
       const markCopied = (): void => {
         setCopiedSlug(heading.slug);
         clearTimeout(copyTimerRef.current);
@@ -507,17 +518,17 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   const onSelectCommentBadge = useCallback(
     (commentNumber: number) => {
       flashHighlight({ commentNumber });
-      if (commentsCollapsedOnWide) {
+      if (commentsCollapsed) {
         pendingCommentScrollRef.current = commentNumber;
         setTopTocOpen(false);
-        docCommentsPaneStore.setCollapsed(false);
+        setCommentsCollapsed(false);
         return;
       }
       const card = document.getElementById(`doc-comment-${commentNumber}`);
       if (card === null) return;
       card.scrollIntoView({ block: "nearest" });
     },
-    [commentsCollapsedOnWide, flashHighlight],
+    [commentsCollapsed, flashHighlight, setCommentsCollapsed],
   );
 
   const onJumpToQuote = useCallback(
@@ -540,16 +551,16 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
         window.getSelection()?.removeAllRanges();
       }
       pendingFocusNewCommentRef.current = true;
-      if (commentsCollapsedOnWide) {
+      if (commentsCollapsed) {
         setTopTocOpen(false);
-        docCommentsPaneStore.setCollapsed(false);
+        setCommentsCollapsed(false);
       } else if (commentBoxRef.current !== null) {
         commentBoxRef.current.scrollIntoView({ block: "nearest" });
         commentBoxRef.current.focus({ preventScroll: true });
         pendingFocusNewCommentRef.current = false;
       }
     },
-    [commentsCollapsedOnWide],
+    [commentsCollapsed, setCommentsCollapsed],
   );
 
   const docReading = useMemo<DocReadingOptions>(
@@ -680,7 +691,16 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
     <>
       <header data-doc-toolbar className={HEADER}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <BackLink href={DOCS_HASH} label="Back to all Docs" always />
+          <BackLink
+            href={backTo ?? DOCS_HASH}
+            label="Back to all Docs"
+            always
+            onClick={(event) => {
+              if (backTo === undefined || !isPlainLeftClick(event)) return;
+              event.preventDefault();
+              history.back();
+            }}
+          />
           <span className={REF}>{info.ref}</span>
           <h1 className="min-w-0 flex-1 truncate text-[15px] leading-snug font-semibold" title={info.title}>
             {info.title}
@@ -711,7 +731,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
             triggerClassName="sm:hidden"
             actions={mobileActions}
           />
-          {sideCommentsLayout && !(previewOpen && editing === undefined) && (
+          {collapsible && !(previewOpen && editing === undefined) && (
             <button
               ref={commentsButtonRef}
               type="button"
@@ -747,11 +767,11 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       {previewOpen && editing === undefined ? (
         <DocPublicPreview doc={info} sourceContent={content} onClose={closePublicPreview} />
       ) : (
-        /* Narrow, the text and the comments scroll as one column; wide, each pane scrolls on its own. */
+        /* Phones scroll as one page. A split window puts the comments below the reader. */
         <div
           ref={scrollWrapRef}
           data-doc-scroll-wrap
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto md:overflow-hidden min-[72rem]:flex-row"
         >
           <div className="doc-reader relative flex min-w-0 flex-col md:min-h-0 md:flex-1">
             {editing === undefined ? (
@@ -777,7 +797,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
                     ref={articleRef}
                     data-doc-article
                     aria-label={`Text of ${info.ref}`}
-                    className="px-4 py-6 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-10 md:py-8"
+                    className="px-4 py-6 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 min-[72rem]:px-10 min-[72rem]:py-8"
                     onMouseUp={syncProseSelection}
                     onKeyUp={syncProseSelection}
                   >
@@ -873,7 +893,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
             loading={comments.isPending}
             loadError={comments.data === undefined ? comments.error : null}
             visible={commentsVisible}
-            collapsible={sideCommentsLayout}
+            collapsible={collapsible}
             onCollapse={collapseCommentsFromPane}
             commentBoxRef={commentBoxRef}
             liveSelected={liveSelected}
@@ -935,7 +955,7 @@ function DocMasthead({
   return (
     <div
       data-doc-masthead
-      className="mb-6 max-w-[42.5rem] border-b border-ink-200/80 pb-4 font-sans dark:border-ink-800/90"
+      className="mb-5 max-w-[42.5rem] border-b border-ink-200/80 pb-3 font-sans dark:border-ink-800/90"
     >
       {unsavedDraft !== undefined && (
         <div
@@ -970,7 +990,7 @@ function DocMasthead({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-500 dark:text-ink-400">
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-500 dark:text-ink-400">
           <span className={`${CHIP} ${STATUS_TONE[info.status]}`}>{info.status}</span>
           {info.status === "working" && info.settled_version !== null && (
             <span className="font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
@@ -1010,8 +1030,31 @@ function DocMasthead({
           </span>
           <ReferencesChip refText={info.ref} />
         </div>
-
-        <div data-doc-masthead-actions className="hidden shrink-0 items-center gap-1 sm:flex">
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        {contributors.length > 0 && (
+          <div
+            title={contributorsLabel.title}
+            className="flex min-w-0 items-center gap-2 text-xs text-ink-600 dark:text-ink-300"
+          >
+            <span className="flex shrink-0 items-center gap-1">
+              {shownAvatars.map((handle) => {
+                const actor = actorsByHandle.get(handle);
+                return (
+                  <Avatar
+                    key={handle}
+                    handle={handle}
+                    agent={actor?.kind === "agent"}
+                    size="tiny"
+                    seed={actor?.avatar_seed}
+                  />
+                );
+              })}
+            </span>
+            <span className="min-w-0 truncate">{contributorsLabel.text}</span>
+          </div>
+        )}
+        <div data-doc-masthead-actions className="hidden max-w-full flex-wrap items-center gap-1 sm:flex">
           <a href={hashForTarget(info.ref)} className={`${QUIET_BUTTON} px-2 py-1 text-xs`}>
             Discussion
           </a>
@@ -1047,29 +1090,6 @@ function DocMasthead({
           </button>
         </div>
       </div>
-
-      {contributors.length > 0 && (
-        <div
-          title={contributorsLabel.title}
-          className="mt-2 flex min-w-0 items-center gap-2 text-xs text-ink-600 dark:text-ink-300"
-        >
-          <span className="flex shrink-0 items-center gap-1">
-            {shownAvatars.map((handle) => {
-              const actor = actorsByHandle.get(handle);
-              return (
-                <Avatar
-                  key={handle}
-                  handle={handle}
-                  agent={actor?.kind === "agent"}
-                  size="tiny"
-                  seed={actor?.avatar_seed}
-                />
-              );
-            })}
-          </span>
-          <span className="min-w-0 truncate">{contributorsLabel.text}</span>
-        </div>
-      )}
     </div>
   );
 }
@@ -1442,7 +1462,7 @@ function Comments({
       id={DOC_COMMENTS_ID}
       aria-label="Comments"
       hidden={!visible}
-      className={`${visible ? "flex" : "hidden"} flex-col border-t border-ink-200 bg-ink-50/60 md:min-h-0 md:w-80 md:shrink-0 md:border-t-0 md:border-l dark:border-ink-800 dark:bg-ink-950/40`}
+      className={`${visible ? "flex" : "hidden"} flex-col border-t border-ink-200 bg-ink-50/60 md:min-h-0 md:shrink-0 md:max-[72rem]:h-[42%] min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:border-ink-800 dark:bg-ink-950/40`}
     >
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2">
         <h2 className="text-sm font-semibold">
@@ -1456,7 +1476,7 @@ function Comments({
             onClick={onCollapse}
             className={`${ICON_BUTTON} -mr-1 max-md:hidden`}
           >
-            <Icon name="next" className="size-4" />
+            <Icon name="next" className="size-4 max-[72rem]:rotate-90" />
           </button>
         )}
       </div>

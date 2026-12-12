@@ -7,7 +7,7 @@ import {
   generateHumanPixelAvatar,
   generatePixelAvatar,
 } from "@pier/shared/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEventHandler } from "react";
 
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
@@ -211,7 +211,7 @@ export function ActionBadge({
   return (
     <span
       aria-label={`${indicator.count}${indicator.capped ? " or more" : ""} ${indicator.count === 1 ? "item needs" : "items need"} your attention`}
-      className={`inline-flex min-w-4.5 shrink-0 items-center justify-center rounded-md bg-amber-500 px-1 py-px text-center text-[11px] leading-4 font-semibold text-white tabular-nums ${className}`}
+      className={`inline-flex min-w-4.5 shrink-0 items-center justify-center rounded-md bg-amber-100 px-1 py-px text-center text-[11px] leading-4 font-semibold text-amber-900 tabular-nums dark:bg-amber-400/20 dark:text-amber-200 ${className}`}
     >
       {indicator.count}
       {indicator.capped ? "+" : ""}
@@ -223,9 +223,9 @@ export function ActionBadge({
 export function Working({ label }: { readonly label: string }) {
   return (
     <span role="status" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-0.5">
-      <span className="size-1.5 animate-pulse rounded-full bg-signal-500" />
-      <span className="size-1.5 animate-pulse rounded-full bg-signal-500 [animation-delay:200ms]" />
-      <span className="size-1.5 animate-pulse rounded-full bg-signal-500 [animation-delay:400ms]" />
+      <span className="size-1.5 rounded-full bg-signal-500 motion-safe:animate-pulse" />
+      <span className="size-1.5 rounded-full bg-signal-500 motion-safe:animate-pulse [animation-delay:200ms]" />
+      <span className="size-1.5 rounded-full bg-signal-500 motion-safe:animate-pulse [animation-delay:400ms]" />
     </span>
   );
 }
@@ -365,7 +365,7 @@ export function Wordmark({ large = false }: { readonly large?: boolean }) {
 
 /** Every screen's top bar: the same height, the title first. */
 export const HEADER =
-  "flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-ink-200 px-4 py-1.5 dark:border-ink-800";
+  "flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-ink-200 bg-white/50 px-4 py-1.5 dark:border-ink-800 dark:bg-ink-950/35";
 
 /** Back to the list a screen came from; on a wide window the sidebar is that list, unless `always`. */
 export function BackLink({
@@ -373,15 +373,17 @@ export function BackLink({
   label = "Back to all conversations",
   always = false,
   until = "md",
+  onClick,
 }: {
   readonly href?: string;
   readonly label?: string;
   readonly always?: boolean;
   readonly until?: "md" | "lg";
+  readonly onClick?: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const visibility = always ? "" : until === "lg" ? "lg:hidden" : "md:hidden";
   return (
-    <a href={href} aria-label={label} className={`${ICON_BUTTON} -ml-1.5 ${visibility}`}>
+    <a href={href} onClick={onClick} aria-label={label} className={`${ICON_BUTTON} -ml-1.5 ${visibility}`}>
       <Icon name="back" />
     </a>
   );

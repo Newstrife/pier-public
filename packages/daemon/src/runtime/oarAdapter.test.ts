@@ -192,6 +192,39 @@ process.exit(1);
     expect(typeof driver.listModels).toBe("function");
   });
 
+  it("loads the MiniMax Code adapter, a community runtime the runner package bundles, which cannot list its models", async () => {
+    const driver = await loadRuntimeDriver("minimax-code");
+    expect(typeof driver.open).toBe("function");
+    // Installed or not, it has no list to give: its agents use mcode's own default.
+    const { createMiniMaxCodeRuntime } = await import("@botiverse/oar/community/minimax-code");
+    expect(createMiniMaxCodeRuntime().listModels).toBeUndefined();
+    expect((await driver.listModels?.(process.cwd()))?.status).toBe("unavailable");
+  });
+
+  it("opens MiniMax Code, new or resumed, with Pier's prompt and none of the options it refuses", async () => {
+    const { createMiniMaxCodeRuntime } = await import("@botiverse/oar/community/minimax-code");
+    const { refusedSessionOptions } = createMiniMaxCodeRuntime();
+    expect(refusedSessionOptions).toHaveProperty("disallowedTools");
+    expect(refusedSessionOptions).toHaveProperty("userConfiguration");
+    const seen: ScriptedTurn["options"][] = [];
+    const runtime: Runtime = { ...scriptedRuntime({ id: "minimax-code", turn: (turn) => void seen.push(turn.options) }), refusedSessionOptions };
+    const first = await open(runtime);
+    await first.session.prompt("hello");
+    await first.until("turn_ended");
+    await first.session.dispose();
+
+    const second = await open(runtime, { ...OPTIONS, resume: first.session.id });
+    await second.session.prompt("again");
+    await second.until("turn_ended");
+
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.resume).toBeDefined();
+    for (const options of seen) {
+      expect(options.appendSystemPrompt).toBe(OPTIONS.systemPrompt);
+      for (const refused of Object.keys(refusedSessionOptions)) expect(options).not.toHaveProperty(refused);
+    }
+  });
+
   it("names no tools to a runtime that cannot turn tools off", async () => {
     const seen: ScriptedTurn["options"][] = [];
     const scripted = scriptedRuntime({ id: "claude", turn: (turn) => void seen.push(turn.options) });

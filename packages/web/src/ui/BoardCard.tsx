@@ -93,14 +93,16 @@ export function Card({
   const request = requestKeyForTask(task);
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
   const expanded = expandedFor !== null && expandedFor === request;
+  // Ready answers and decisions take effect on the first tap, so keep their context visible.
+  const whole = task.waiting_action != null || options.length > 0;
   const prompt = useMemo(
-    () => (isWaiting ? splitWaitingPrompt(task.waiting_note, { whole: task.waiting_action != null }) : { headline: null, full: null, hasMore: false }),
-    [isWaiting, task.waiting_note, task.waiting_action],
+    () => (isWaiting ? splitWaitingPrompt(task.waiting_note, { whole }) : { headline: null, full: null, hasMore: false }),
+    [isWaiting, task.waiting_note, whole],
   );
   const heading = isWaiting ? waitingHeading(task) : "";
   const shownPrompt = expanded ? prompt.full : prompt.headline;
   // A request the server carries out on approval is always shown whole where it can be approved (DESIGN.md §4.5).
-  const clamp = !expanded && task.waiting_action == null;
+  const clamp = !expanded && !whole;
   const promptRef = useRef<HTMLDivElement>(null);
   const [clipped, setClipped] = useState(false);
   // The request shows two lines until expanded; offer "Full request" whenever that cut anything off.
@@ -159,7 +161,7 @@ export function Card({
               event.preventDefault();
               onSelectCard(task.ref);
             }}
-            className={`min-w-0 flex-1 outline-none after:absolute after:inset-0 after:rounded-lg ${compact ? "lg:line-clamp-2" : ""}`}
+            className={`min-w-0 flex-1 outline-none after:absolute after:inset-0 after:rounded-lg ${compact && !whole ? "lg:line-clamp-2" : ""}`}
           >
             {task.title}
           </a>

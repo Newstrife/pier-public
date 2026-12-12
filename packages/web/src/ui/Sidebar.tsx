@@ -82,13 +82,13 @@ const unreadOf = (
 
 const rowTone = (open: boolean, hasAttention: boolean, quiet = false): string =>
   open
-    ? "bg-white font-medium text-ink-900 shadow-xs ring-1 ring-ink-200 dark:bg-ink-800 dark:text-white dark:ring-ink-700/60"
+    ? "bg-white font-semibold text-ink-950 shadow-[inset_3px_0_var(--color-signal-500)] dark:bg-ink-800 dark:text-white"
     : `hover:bg-ink-200/60 hover:text-ink-900 dark:hover:bg-ink-800/60 dark:hover:text-white ${
         hasAttention
           ? "font-semibold text-ink-900 dark:text-white"
           : quiet
             ? "text-ink-400 dark:text-ink-500"
-            : "text-ink-700 dark:text-ink-300"
+            : "text-ink-600 dark:text-ink-300"
       }`;
 
 interface NavItemProps {
@@ -106,9 +106,9 @@ function NavItem({ href, open, sigil, label, action }: NavItemProps) {
       <a
         href={href}
         aria-current={open ? "page" : undefined}
-        className={`flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-sm transition-colors ${rowTone(open, hasAttention)}`}
+        className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 pointer-coarse:min-h-11 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
-        <Icon name={sigil} className={`size-4 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`} />
+        <Icon name={sigil} className={`size-4 shrink-0 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-500 dark:text-ink-400"}`} />
         <span className="truncate">{label}</span>
         <ActionBadge indicator={action} className="ml-auto" />
       </a>
@@ -143,11 +143,11 @@ function ChannelSidebarItem({
       <a
         href={hashForTarget(channel.target)}
         aria-current={current ? "page" : undefined}
-        className={`flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pr-2 pl-2 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention, !channel.member)}`}
+        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention, !channel.member)}`}
       >
         <ChannelIcon
           kind={kind}
-          className={`size-4 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`}
+          className={`size-4 shrink-0 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-500 dark:text-ink-400"}`}
         />
         <span className="truncate">{label}</span>
         {kind === "private" && <span className="sr-only"> (private channel)</span>}
@@ -196,9 +196,9 @@ function DocSidebarItem({
         href={hashForDoc(doc.ref)}
         title={`${doc.ref} · ${doc.title}`}
         aria-current={current ? "page" : undefined}
-        className={`flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pr-2 pl-2 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
+        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
-        <Icon name="docs" className={`size-4 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`} />
+        <Icon name="docs" className={`size-4 shrink-0 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-500 dark:text-ink-400"}`} />
         <span className="sr-only">{doc.ref} </span>
         <span className="truncate">{doc.title}</span>
         {isPrivateHome && <span className="sr-only"> (private channel)</span>}
@@ -243,7 +243,7 @@ function DirectMessageSidebarItem({
       <a
         href={hashForTarget(`@${actor.handle}`)}
         aria-current={current ? "page" : undefined}
-        className={`flex min-w-0 flex-1 items-center gap-2 rounded-md ${pinned ? "py-1.5" : "py-1"} pr-2 pl-2 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
+        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg ${pinned ? "py-1.5" : "py-1"} pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
         <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon" : "tiny"} seed={actor.avatar_seed} />
         <span className="truncate">{actor.handle}</span>
@@ -283,7 +283,7 @@ function SidebarSection({
 }) {
   const panelId = `sidebar-section-${id}`;
   return (
-    <section>
+    <section className="border-t border-ink-200 pt-2.5 dark:border-ink-800">
       <h2>
         <button
           type="button"
@@ -299,7 +299,7 @@ function SidebarSection({
               collapsed ? "-rotate-90" : ""
             }`}
           />
-          <span className="min-w-0 truncate font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
+          <span className="min-w-0 truncate font-mono text-[11px] font-medium tracking-[0.08em] text-ink-600 uppercase dark:text-ink-400">
             {title}
           </span>
           {collapsed && summary.working !== undefined && <Working label={summary.working} />}
@@ -650,7 +650,7 @@ export function Sidebar({
     <nav
       ref={navRef}
       aria-label="Conversations"
-      className={`w-full shrink-0 flex-col border-r border-ink-200 bg-ink-100/70 pt-[var(--safe-top)] md:w-60 md:pb-[var(--safe-bottom)] dark:border-ink-800 dark:bg-ink-950 ${
+      className={`w-full shrink-0 flex-col border-r border-ink-200 bg-ink-100 pt-[var(--safe-top)] md:w-60 md:pb-[var(--safe-bottom)] dark:border-ink-800 dark:bg-ink-950 ${
         place === undefined && !resolvingMobileLanding ? "flex" : "hidden md:flex"
       }`}
     >
@@ -678,10 +678,10 @@ export function Sidebar({
         />
       ) : (
         <>
-          <p className="px-4 pt-4 pb-5">
+          <p className="flex min-h-11 items-center border-b border-ink-200 px-4 dark:border-ink-800">
             <Wordmark />
           </p>
-          <div className="flex-1 space-y-4 overflow-y-auto px-2 pb-4">
+          <div className="flex-1 space-y-3 overflow-y-auto px-2.5 pt-3 pb-4">
             <ul className="space-y-0.5">
               <NavItem href={ACTIVITY_HASH} open={activityOpen} sigil="activity" label="Activity" action={activityAction} />
               <NavItem href={BOARD_HASH} open={boardOpen} sigil="board" label="Board" action={boardAction} />

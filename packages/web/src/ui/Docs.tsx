@@ -30,6 +30,7 @@ import {
   type DocIndexSort,
   type DocIndexStatusFilter,
 } from "../docs/docsIndex.ts";
+import { returningList } from "../docs/visits.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { channelBareName } from "../sidebar.ts";
 import { hashForDoc, hashForDocs, navigateHash, type DocsStatusTab } from "../routes.ts";
@@ -46,7 +47,7 @@ import {
   PRIMARY_BUTTON,
   QUIET_BUTTON,
 } from "./bits.tsx";
-import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
+import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import {
   DocFolderBreadcrumb,
   DocFolderField,
@@ -54,6 +55,7 @@ import {
   readFoldersHidden,
   writeFoldersHidden,
 } from "./DocFolder.tsx";
+import { useDocReturn } from "./useDocReturn.ts";
 import { DocIndexRow } from "./DocsRow.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import {
@@ -74,41 +76,6 @@ const SORT_OPTIONS: readonly SelectOption<DocIndexSort>[] = [
   { value: "updated", label: "Recently updated" },
   { value: "newest", label: "Newest" },
 ];
-
-function PlusIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="size-3.5 shrink-0"
-    >
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="pointer-events-none size-4 shrink-0 text-ink-400 dark:text-ink-500"
-    >
-      <circle cx={11} cy={11} r={7} />
-      <path d="M20 20l-3.8-3.8" />
-    </svg>
-  );
-}
 
 /** A Home as a person reads it: an archived channel's target is its id, its name being free again. */
 function homeName(home: ConversationDto): string {
@@ -136,7 +103,8 @@ export function Docs({
   const docsQuery = useDocs();
   const { effectiveDocs: workspaceDocs } = useDocPins();
   const channels = useChannels().data?.channels ?? [];
-  const inboxResponse = useInbox().data;
+  const inbox = useInbox();
+  const inboxResponse = inbox.data;
   const docInbox = useDocInbox();
   const docInboxResponse = docInbox.data;
   const draftRevision = useSyncExternalStore(docDrafts.subscribe, docDrafts.getRevision);
@@ -170,8 +138,10 @@ export function Docs({
   const [newDocFolder, setNewDocFolder] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  // Status and folder live in the fragment (`#/docs?folder=…&status=…`); the rest is the page's own.
-  const [localFilter, setFilter] = useState<DocIndexFilter>(DEFAULT_DOC_INDEX_FILTER);
+  const composition = useCompositionTracker();
+  // The URL holds the folder and status. A return visit restores the other filters for this tab.
+  const [visit] = useState(() => returningList(api));
+  const [localFilter, setFilter] = useState<DocIndexFilter>(visit?.filter ?? DEFAULT_DOC_INDEX_FILTER);
   const filter = useMemo<DocIndexFilter>(() => ({ ...localFilter, status, folder }), [folder, localFilter, status]);
   const [foldersHidden, setFoldersHidden] = useState(readFoldersHidden);
 
@@ -289,12 +259,16 @@ export function Docs({
     [draftRefs, effectiveDocs, filter, homeId, homesSeen, inboxByRef],
   );
 
+  // Both inboxes can still contain the Doc just read. Pick the next unread row after their refresh.
+  const unreadReady = docInboxResponse !== undefined && !docInbox.isFetching && !inbox.isFetching;
+  const { scroller, openDoc } = useDocReturn(
+    visit, filter, arranged.visibleRefs, rowRefs,
+    isLoaded && !folderPending && (!filter.unreadOnly || unreadReady),
+  );
+
   const registerRow = useCallback((ref: string, element: HTMLAnchorElement | null) => {
-    if (element === null) {
-      rowRefs.current.delete(ref);
-    } else {
-      rowRefs.current.set(ref, element);
-    }
+    if (element === null) rowRefs.current.delete(ref);
+    else rowRefs.current.set(ref, element);
   }, []);
 
   // Keyboard `j`/`k` and `ArrowDown`/`ArrowUp` focus stepping across visible Doc rows.
@@ -480,7 +454,7 @@ export function Docs({
       <header className={HEADER}>
         <BackLink />
         <h1 className="text-[15px] font-semibold">Docs</h1>
-        {summary !== "" && <span className="text-xs text-ink-400 tabular-nums dark:text-ink-500">{summary}</span>}
+        {summary !== "" && <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
         <div className="ml-auto flex items-center gap-1.5">
           {hasUnreadDocs && (
             <button
@@ -506,17 +480,17 @@ export function Docs({
                 }
               }}
             >
-              <PlusIcon />
+              <Icon name="plus" className="size-3.5" />
               <span>New Doc</span>
             </button>
           )}
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex w-full gap-6 px-3 py-3 sm:px-5 sm:py-4">
           {showTree && (
-            <aside className="sticky top-0 hidden max-h-[calc(100dvh-7rem)] w-56 shrink-0 self-start overflow-y-auto md:block">
+            <aside className="sticky top-0 hidden max-h-[calc(100dvh-7rem)] w-56 shrink-0 self-start overflow-y-auto min-[72rem]:block">
               <DocFolderTreeNav tree={folderTree} selection={folder} status={status} onHide={() => hideFolders(true)} />
             </aside>
           )}
@@ -593,23 +567,28 @@ export function Docs({
             </p>
           ) : (
             <>
-              <div className="space-y-2.5">
+              <div className="@container/filters space-y-2.5">
                 {folder !== undefined && <DocFolderBreadcrumb folder={folder} status={status} current />}
-                {/* On a phone: search and Unread on one line, the three pickers on the next (T-355); wider, one wrapping row. */}
+                {/* Keep search and Unread together until all three pickers fit beside the field. */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex min-w-0 basis-full items-center gap-2 sm:contents">
+                  <div className="flex min-w-0 basis-full items-center gap-2 @min-[44rem]/filters:contents">
                     <div className="relative flex min-w-0 flex-1 basis-56 items-center">
                       <span className="pointer-events-none absolute left-2.5 flex items-center">
-                        <SearchIcon />
+                        <Icon name="search" className="size-4 text-ink-400 dark:text-ink-500" />
                       </span>
                       <input
                         type="search"
                         aria-label="Search Docs"
-                        placeholder="Search title, D-n, #channel, @author…"
+                        placeholder="Search Docs…"
+                        title="Search by title, D-number, #channel or @author."
+                        onCompositionStart={composition.onCompositionStart}
+                        onCompositionEnd={composition.onCompositionEnd}
+                        onKeyUp={composition.onKeyUp}
+                        onBlur={composition.onBlur}
                         value={filter.query}
                         onChange={(event) => setFilter((current) => ({ ...current, query: event.target.value }))}
                         onKeyDown={(event) => {
-                          if (event.key === "Escape" && filter.query !== "" && !isImeComposing(event.nativeEvent)) {
+                          if (event.key === "Escape" && filter.query !== "" && !composition.isComposingKey(event.nativeEvent)) {
                             event.preventDefault();
                             event.stopPropagation();
                             setFilter((current) => ({ ...current, query: "" }));
@@ -628,12 +607,13 @@ export function Docs({
                         </button>
                       )}
                     </div>
-                    {showUnreadPill && <div className="flex shrink-0 sm:hidden">{unreadPill}</div>}
+                    {showUnreadPill && <div className="flex shrink-0 @min-[44rem]/filters:hidden">{unreadPill}</div>}
                   </div>
-                  <div className="flex min-w-0 basis-full items-center gap-2 sm:contents">
+                  <div className="flex min-w-0 basis-full items-center gap-2 @min-[44rem]/filters:contents @max-[44rem]/filters:*:flex-1">
                     {arranged.homeOptions.length > 0 && (
                       <Select
                         label="Filter Docs by Home channel"
+                        compactLabel={effectiveHomeFilter === "all" ? "Channels" : undefined}
                         value={effectiveHomeFilter}
                         options={arranged.homeOptions}
                         onChange={(home) => setFilter((current) => ({ ...current, home }))}
@@ -643,6 +623,7 @@ export function Docs({
                     {hasFolders && (
                       <Select
                         label="Filter Docs by folder"
+                        compactLabel={folderPickerValue === "all" ? "Folders" : undefined}
                         value={folderPickerValue}
                         options={folderPickerOptions}
                         onChange={(value) =>
@@ -651,17 +632,18 @@ export function Docs({
                             "push",
                           )
                         }
-                        className={`${FIELD} max-w-full min-w-36 max-sm:min-w-0 max-sm:px-2 max-sm:text-sm ${foldersHidden ? "" : "md:hidden"}`}
+                        className={`${FIELD} max-w-full min-w-36 max-sm:min-w-0 max-sm:px-2 max-sm:text-sm ${foldersHidden ? "" : "min-[72rem]:hidden"}`}
                       />
                     )}
                     {hasFolders && foldersHidden && (
-                      <button type="button" className={`${QUIET_BUTTON} max-md:hidden`} onClick={() => hideFolders(false)}>
+                      <button type="button" className={`${QUIET_BUTTON} max-[72rem]:hidden`} onClick={() => hideFolders(false)}>
                         <Icon name="folder" className="size-3.5" />
                         <span>Show folders</span>
                       </button>
                     )}
                     <Select
                       label="Sort Docs"
+                      compactLabel={filter.sort === "updated" ? "Updated" : undefined}
                       value={filter.sort}
                       options={SORT_OPTIONS}
                       onChange={(sort) => setFilter((current) => ({ ...current, sort }))}
@@ -703,7 +685,7 @@ export function Docs({
                     })}
                   </div>
 
-                  {showUnreadPill && <div className="flex max-sm:hidden">{unreadPill}</div>}
+                  {showUnreadPill && <div className="flex @max-[44rem]/filters:hidden">{unreadPill}</div>}
                 </div>
               </div>
 
@@ -749,7 +731,7 @@ export function Docs({
                       </h2>
                       <ul className="divide-y divide-ink-200/70 overflow-hidden rounded-lg border border-ink-200/90 bg-white shadow-xs dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/55">
                         {arranged.pinnedRows.map((row) => (
-                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} />
+                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}
                       </ul>
                     </section>
@@ -770,7 +752,7 @@ export function Docs({
                       )}
                       <ul className="divide-y divide-ink-200/70 overflow-hidden rounded-lg border border-ink-200/90 bg-white shadow-xs dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/55">
                         {arranged.mainRows.map((row) => (
-                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} />
+                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}
                       </ul>
                     </section>

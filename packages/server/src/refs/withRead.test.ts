@@ -100,6 +100,19 @@ describe("refs=new with a read of a Task", () => {
     expect(await listed(agent, task, "?unread=true&refs=new")).toEqual([0, []]);
   });
 
+  it("lists a new message with the exact text of an already read Doc line", async () => {
+    const task = await newTask("Deploy");
+    const content = `See ${task}.`;
+    const doc = (await api.createDoc(owner, { title: "Spec", content })).body.doc;
+    const first = await read(agent, task, "?refs=all");
+    expect(first.refs?.sources.map((source) => source.ref)).toEqual([doc.ref]);
+
+    const copy = await say(other, general, content);
+    const next = await read(agent, task, "?unread=true&refs=new");
+    expect(next.refs?.sources.map((source) => source.ref)).toEqual([`${general}:${copy.conv_seq}`]);
+    expect(await listed(agent, task, "?unread=true&refs=new")).toEqual([0, []]);
+  });
+
   it("is moved by no other read: not by a plain or peeking read, paging back, nor GET /api/refs", async () => {
     const task = await newTask("Deploy");
     await say(owner, task, "Plan.");

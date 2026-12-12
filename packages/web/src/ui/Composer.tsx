@@ -25,6 +25,8 @@ import { messageOf, useActors, useActorsIn, useChannels, useCoarsePointer, useKe
 
 export interface ComposerProps {
   readonly placeholder: string;
+  readonly action?: "Reply" | "Comment";
+  readonly hint?: string;
   /** Accessible name for the input when `placeholder` gives conversational guidance (e.g. `Message #dev`). */
   readonly ariaLabel?: string | undefined;
   /** The conversation files attached here are uploaded to. */
@@ -57,6 +59,8 @@ function copyDraftText(text: string): void {
 
 export function Composer({
   placeholder,
+  action: sendLabel,
+  hint,
   ariaLabel,
   target,
   dmWith,
@@ -190,7 +194,7 @@ export function Composer({
   };
 
   return (
-    <div className="group px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2">
+    <div className="@container/composer group px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2">
       {problem !== undefined && (
         <p role="alert" className={`${ALERT} mb-2`}>
           {problem}
@@ -256,7 +260,7 @@ export function Composer({
         {mentions.list}
         <div
           data-composer-box
-          className="flex items-end gap-1 rounded-xl border border-ink-200 bg-white p-1 shadow-xs transition-[border-color,box-shadow] focus-within:border-ink-400 focus-within:ring-3 focus-within:ring-ink-900/[0.06] sm:p-1.5 dark:border-ink-700 dark:bg-ink-950 dark:focus-within:border-ink-500 dark:focus-within:ring-white/[0.06]"
+          className="flex items-end gap-1 rounded-xl border border-ink-300/80 bg-white p-1 shadow-sm transition-[border-color,box-shadow] focus-within:border-signal-500 focus-within:ring-3 focus-within:ring-signal-500/10 sm:p-1.5 dark:border-ink-700 dark:bg-ink-950 dark:focus-within:border-signal-400"
         >
           <AttachButton busy={busyUploading} disabled={!canSend || sending} onFiles={(picked) => void attach(picked)} />
           <textarea
@@ -276,7 +280,7 @@ export function Composer({
             onDrop={onDrop}
             placeholder={placeholder}
             aria-label={ariaLabel ?? placeholder}
-            className="min-h-7 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1 text-base leading-5 sm:text-sm outline-none placeholder:text-ink-400 focus-visible:outline-none dark:placeholder:text-ink-500"
+            className="min-h-7 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1 text-base leading-5 sm:text-sm outline-none placeholder:text-ink-500 focus-visible:outline-none dark:placeholder:text-ink-400"
           />
           <button
             type="button"
@@ -285,15 +289,19 @@ export function Composer({
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void send()}
           >
-            {sending ? "Sending…" : busyUploading ? "Uploading…" : offline ? "Offline" : "Send"}
+            {sending ? "Sending…" : busyUploading ? "Uploading…" : offline ? "Offline" : sendLabel ?? "Send"}
           </button>
         </div>
       </div>
-      {/* Only while writing: the rest of the time it is noise. */}
-      <p className="mt-1 hidden h-4 truncate px-1 text-[11px] text-ink-400 opacity-0 transition-opacity group-focus-within:opacity-100 sm:block dark:text-ink-500">
-        {coarsePointer
-          ? "Tap Send to post; Return starts a new line. Type @ to mention someone or # for a channel."
-          : "Enter sends, Shift+Enter starts a new line. Type @ to mention someone or # for a channel. Markdown works; paste or drop files to attach them."}
+      <p
+        className={`mt-1 min-h-4 items-center justify-between gap-2 px-1 text-[11px] leading-4 text-ink-500 sm:flex dark:text-ink-400 ${
+          sendLabel === "Comment" || (hint !== undefined && text !== "") ? "flex" : "hidden"
+        }`}
+      >
+        {hint !== undefined && (text !== "" || sendLabel === "Comment") && <span className="truncate">{hint}</span>}
+        <span className="ml-auto hidden shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 @min-[24rem]/composer:inline">
+          {coarsePointer ? "Return starts a new line." : "Enter sends. Shift+Enter starts a new line."}
+        </span>
       </p>
     </div>
   );

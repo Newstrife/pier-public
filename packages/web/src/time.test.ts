@@ -16,6 +16,7 @@ import {
   formatDayDivider,
   formatFullDateTime,
   formatHourMinute,
+  formatMessageTime,
   formatTime,
   formatTraceTime,
   listTimeZoneOptions,
@@ -365,4 +366,11 @@ describe("extreme UTC+14 time zone (Pacific/Kiritimati)", () => {
     expect(formatShortUsageDate("2026-12-09")).toBe("Dec 9");
     expect(formatFullUsageDate("2026-12-09")).toBe("Wed, Dec 9, 2026");
   });
+});
+
+it("keeps the date on older messages when the display zone crosses midnight", () => {
+  const at = "2026-06-15T15:30:00Z";
+  const now = new Date("2026-06-15T17:00:00Z");
+  expect(formatMessageTime(at, now, "America/Los_Angeles")).toBe("08:30");
+  expect(formatMessageTime(at, now, "Asia/Shanghai")).toBe(formatTime(at, now, "Asia/Shanghai"));
 });

@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent,
 } from "react";
 
 import type { MessageDto } from "@pier/shared/protocol";
@@ -13,6 +12,7 @@ import type { MessageDto } from "@pier/shared/protocol";
 import {
   activeRunsByConversationId,
   activityStepForKey,
+  activityWithRequests,
   buildHarbourWatchLog,
   DEFAULT_ACTIVITY_FILTER,
   describeActivityHeaderSummary,
@@ -20,39 +20,30 @@ import {
   describeEmptyActivityFilter,
   filterActivityRows,
   flattenActivityPages,
-  groupActivityRowsByDay,
+  groupActivityRows,
   isActivityCaughtUp,
   isDefaultActivityFilter,
   stepActivityTarget,
   summarizeActivityRows,
   type ActivityFilter,
-  type ActivityKind,
   type ActivityKindFilter,
-  type ActivityRowView,
   type HarbourWatchCritter,
   type HarbourWatchLog,
 } from "../activityFeed.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { ACTIVITY_HASH, hashForActivity, INBOX_HASH, isPlainLeftClick, navigateHash } from "../routes.ts";
+import { ACTIVITY_HASH, hashForActivity, INBOX_HASH, navigateHash } from "../routes.ts";
 import {
   Avatar,
   type AvatarSize,
   BackLink,
-  ChannelIcon,
-  CHIP,
-  formatTime,
   HEADER,
-  Icon,
   OUTLINE_BUTTON,
   PRIMARY_BUTTON,
-  REF,
-  TONE,
-  UnreadBadge,
-  Working,
 } from "./bits.tsx";
+import { ActivityRow } from "./ActivityRow.tsx";
 import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import type { MessageTraceTarget } from "./MessageTracePane.tsx";
-import { messageOf, useActors, useActivity, useDisplayTimeZone, useNow, useRuns, useSession } from "./session.ts";
+import { messageOf, useActors, useActivity, useDisplayTimeZone, useDocInbox, useInbox, useNow, useRuns, useSession, useTasksWaitingOnMe } from "./session.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 
 export interface ActivityProps {
@@ -68,205 +59,6 @@ const KIND_FILTER_OPTIONS: readonly { readonly value: ActivityKindFilter; readon
   { value: "task", label: "Tasks" },
   { value: "doc", label: "Docs" },
 ];
-
-const KIND_ICON: Readonly<Record<ActivityKind, "thread" | "task" | "docs">> = {
-  thread: "thread",
-  task: "task",
-  doc: "docs",
-};
-
-function rowSurfaceClass(row: ActivityRowView): string {
-  if (row.selected) {
-    return "border-l-signal-500 bg-signal-50/55 hover:bg-signal-50/75 dark:bg-signal-950/35 dark:hover:bg-signal-950/45";
-  }
-  if (row.waitsOnMe || row.needsMyAction) {
-    return "border-l-amber-500 bg-amber-50/40 hover:bg-amber-50/75 dark:bg-amber-950/20 dark:hover:bg-amber-950/35";
-  }
-  if (row.highlighted) {
-    return "border-l-signal-500 bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
-  }
-  return "border-l-transparent bg-ink-50/30 hover:bg-ink-100/70 dark:bg-transparent dark:hover:bg-ink-800/45";
-}
-
-function kindBadgeClass(row: ActivityRowView): string {
-  if (row.selected) {
-    return "bg-signal-500 text-white shadow-2xs dark:bg-signal-500 dark:text-white";
-  }
-  if (row.waitsOnMe || row.needsMyAction) {
-    return "bg-amber-100/90 text-amber-800 ring-1 ring-amber-500/30 ring-inset dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-400/30";
-  }
-  if (row.highlighted) {
-    return "bg-signal-50 text-signal-700 ring-1 ring-signal-500/25 ring-inset dark:bg-signal-500/15 dark:text-signal-300 dark:ring-signal-400/25";
-  }
-  return "bg-ink-100/90 text-ink-500 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-800/80 dark:text-ink-400 dark:ring-ink-700/70";
-}
-
-function ActivityKindBadge({ row, alignTop }: { readonly row: ActivityRowView; readonly alignTop: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${alignTop ? "mt-0.5" : ""} ${kindBadgeClass(row)}`}
-    >
-      <Icon name={KIND_ICON[row.kind]} className="size-4" />
-    </span>
-  );
-}
-
-function ActivityMetadataCluster({ row }: { readonly row: ActivityRowView }) {
-  return (
-    <>
-      {row.ref !== undefined && <span className={REF}>{row.ref}</span>}
-      {row.versionLabel !== undefined && (
-        <span className="shrink-0 font-mono text-[11px] leading-4 text-ink-400 tabular-nums dark:text-ink-500">
-          {row.versionLabel}
-        </span>
-      )}
-      {row.chips.map((chip) => (
-        <span key={chip.label} className={`${CHIP} shrink-0 ${TONE[chip.tone]}`}>
-          {chip.label}
-        </span>
-      ))}
-      {row.locator !== undefined && (
-        <span className="inline-flex max-w-[10.5rem] min-w-0 shrink-0 items-center gap-1 font-mono text-[11px] leading-4 text-ink-400 tabular-nums @[34rem]:max-w-[14rem] dark:text-ink-500">
-          {row.isPrivate && <ChannelIcon kind="private" className="size-3" />}
-          <span className="truncate">{row.locator}</span>
-        </span>
-      )}
-    </>
-  );
-}
-
-function ActivityPreviewText({ row }: { readonly row: ActivityRowView }) {
-  if (row.previewBody === undefined) return null;
-  return (
-    <span
-      className={`min-w-0 truncate ${
-        row.highlighted ? "text-ink-700 dark:text-ink-200" : "text-ink-500 dark:text-ink-400"
-      }`}
-    >
-      {row.previewSender !== undefined && (
-        <span className={row.highlighted ? "font-medium text-ink-800 dark:text-ink-100" : "font-medium text-ink-600 dark:text-ink-300"}>
-          {row.previewSender}{" "}
-        </span>
-      )}
-      {row.previewBody}
-    </span>
-  );
-}
-
-function ActivityRow({
-  row,
-  onRegisterRow,
-  onOpenTask,
-}: {
-  readonly row: ActivityRowView;
-  onRegisterRow(target: string, element: HTMLAnchorElement | null): void;
-  onOpenTask(taskRef: string, opener: HTMLElement | null): void;
-}) {
-  const handleClick =
-    row.kind === "task"
-      ? (event: MouseEvent<HTMLAnchorElement>): void => {
-          if (!isPlainLeftClick(event)) return;
-          event.preventDefault();
-          onOpenTask(row.target, event.currentTarget);
-        }
-      : undefined;
-
-  const hasMetadata =
-    row.ref !== undefined ||
-    row.versionLabel !== undefined ||
-    row.chips.length > 0 ||
-    row.locator !== undefined;
-  const hasPreview = row.previewBody !== undefined;
-  const hasSecondLine = hasMetadata || hasPreview;
-  const stackMetaOnNarrow = hasMetadata && hasPreview;
-
-  return (
-    <li>
-      <a
-        ref={(element) => onRegisterRow(row.target, element)}
-        href={row.href}
-        title={row.fullTitle}
-        data-activity-target={row.target}
-        data-activity-kind={row.kind}
-        aria-current={row.selected ? "true" : undefined}
-        onClick={handleClick}
-        className={`flex min-h-11 gap-2.5 border-l-[3px] px-3 py-2.5 transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset focus-visible:outline-none ${
-          hasSecondLine ? "items-start" : "items-center"
-        } ${rowSurfaceClass(row)}`}
-      >
-        <ActivityKindBadge row={row} alignTop={hasSecondLine} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2">
-            {row.isPrivate && row.locator === undefined && (
-              <ChannelIcon kind="private" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
-            )}
-            <span
-              className={`min-w-0 flex-1 truncate text-sm leading-snug ${
-                row.highlighted || row.selected
-                  ? "font-semibold text-ink-950 dark:text-white"
-                  : "font-normal text-ink-700 dark:text-ink-300"
-              }`}
-            >
-              {row.title}
-            </span>
-            {row.isPrivate && <span className="sr-only"> (private channel)</span>}
-            {row.workingLabel !== undefined && <Working label={row.workingLabel} />}
-            {row.timestamp !== null && (
-              <time
-                dateTime={row.timestamp}
-                title={formatTime(row.timestamp)}
-                className="shrink-0 font-mono text-[11px] leading-5 text-ink-400 tabular-nums dark:text-ink-500"
-              >
-                {row.timeLabel ?? formatTime(row.timestamp)}
-              </time>
-            )}
-            <UnreadBadge unread={row.unread} />
-          </div>
-
-          {hasSecondLine && (
-            <div
-              className={
-                stackMetaOnNarrow
-                  ? "flex min-w-0 flex-col gap-1 text-xs @[34rem]:flex-row @[34rem]:items-center @[34rem]:gap-1.5"
-                  : "flex min-w-0 items-center gap-1.5 text-xs"
-              }
-            >
-              {hasMetadata && (
-                <div
-                  className={
-                    stackMetaOnNarrow
-                      ? "flex min-w-0 flex-wrap items-center gap-1.5 @[34rem]:shrink-0 @[34rem]:flex-nowrap"
-                      : "flex min-w-0 shrink-0 flex-wrap items-center gap-1.5"
-                  }
-                >
-                  <ActivityMetadataCluster row={row} />
-                </div>
-              )}
-              {hasMetadata && hasPreview && (
-                <span
-                  aria-hidden="true"
-                  className={
-                    stackMetaOnNarrow
-                      ? "hidden shrink-0 text-ink-300 @[34rem]:inline dark:text-ink-600"
-                      : "shrink-0 text-ink-300 dark:text-ink-600"
-                  }
-                >
-                  ·
-                </span>
-              )}
-              {hasPreview && (
-                <div className="flex min-w-0 flex-1">
-                  <ActivityPreviewText row={row} />
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </a>
-    </li>
-  );
-}
 
 function HarbourWatchCritterRow({
   watchLog,
@@ -337,14 +129,15 @@ function HarbourWatchCritterRow({
 }
 
 /**
- * Reverse-chronological stream of threads, Tasks, and Docs the signed-in actor
- * participates in, grouped by local calendar day with quick type/attention filters,
- * highlighting unread updates and Tasks waiting on their answer or approval while
- * keeping already-read discussions reachable in one click.
+ * Requests come first, followed by conversations grouped by local calendar day.
  */
 export function Activity({ taskRef }: ActivityProps) {
   const { me } = useSession();
   const activity = useActivity();
+  const waiting = useTasksWaitingOnMe();
+  const inbox = useInbox().data;
+  const checkOlderDocs = activity.hasNextPage && (activity.data?.pages[0]?.docs?.needs_me ?? 0) > 0;
+  const unreadDocs = useDocInbox(checkOlderDocs).data;
   const runsQuery = useRuns();
   const runs = runsQuery.data?.runs ?? [];
   const actorsQuery = useActors();
@@ -449,8 +242,13 @@ export function Activity({ taskRef }: ActivityProps) {
 
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const entries = useMemo(
-    () => (activity.data === undefined ? undefined : flattenActivityPages(activity.data.pages)),
-    [activity.data],
+    () => activity.data === undefined
+      ? undefined
+      : activityWithRequests(
+          flattenActivityPages(activity.data.pages), waiting.data?.tasks ?? [], me.handle,
+          inbox?.entries, checkOlderDocs ? unreadDocs?.entries : undefined,
+        ),
+    [activity.data, waiting.data, me.handle, inbox, checkOlderDocs, unreadDocs],
   );
   const workingByConversationId = useMemo(() => activeRunsByConversationId(runs), [runs]);
   const rows = useMemo(
@@ -505,10 +303,10 @@ export function Activity({ taskRef }: ActivityProps) {
     [rows, filter],
   );
   const dayGroups = useMemo(
-    () => (filteredRows === undefined ? undefined : groupActivityRowsByDay(filteredRows, new Date(nowMs), displayTimeZone)),
+    () => (filteredRows === undefined ? undefined : groupActivityRows(filteredRows, new Date(nowMs), displayTimeZone)),
     [filteredRows, nowMs, displayTimeZone],
   );
-  const visibleTargets = useMemo(() => filteredRows?.map((row) => row.target) ?? [], [filteredRows]);
+  const visibleTargets = useMemo(() => dayGroups?.flatMap((group) => group.rows.map((row) => row.target)) ?? [], [dayGroups]);
 
   useEffect(() => {
     if (openTaskRef === undefined) return;
@@ -580,14 +378,14 @@ export function Activity({ taskRef }: ActivityProps) {
           <BackLink />
           <h1 className="text-[15px] font-semibold">Activity</h1>
           {headerSummary !== undefined && (
-            <span className="text-xs text-ink-400 tabular-nums dark:text-ink-500">{headerSummary}</span>
+            <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">{headerSummary}</span>
           )}
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4 sm:py-4">
           <div className="@container mx-auto w-full max-w-4xl">
             {rows !== undefined && rows.length > 0 && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-1.5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-1.5">
                 <div
                   role="group"
                   aria-label="Filter activity by type"
@@ -601,7 +399,7 @@ export function Activity({ taskRef }: ActivityProps) {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setFilter((current) => ({ ...current, kind: option.value }))}
-                        className={`inline-flex h-5 items-center justify-center rounded-sm px-2 sm:px-2.5 text-xs font-medium transition-colors ${
+                        className={`inline-flex h-6 items-center justify-center rounded-sm px-2 sm:px-2.5 text-xs font-medium transition-colors ${
                           active
                             ? "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200/80 dark:bg-ink-700 dark:text-white dark:ring-ink-600/80"
                             : "text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
@@ -618,7 +416,7 @@ export function Activity({ taskRef }: ActivityProps) {
                   aria-pressed={filter.onlyAttention}
                   title="Show unread items and items waiting on your answer, approval, or review"
                   onClick={() => setFilter((current) => ({ ...current, onlyAttention: !current.onlyAttention }))}
-                  className={`inline-flex h-6 items-center justify-center gap-1.5 rounded-md px-2 sm:px-2.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2 sm:px-2.5 text-xs font-medium transition-colors ${
                     filter.onlyAttention
                       ? "bg-ink-900 text-white shadow-xs hover:bg-ink-800 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white"
                       : "bg-white text-ink-700 shadow-2xs ring-1 ring-ink-200/90 hover:bg-ink-50 hover:text-ink-900 dark:bg-ink-800/70 dark:text-ink-200 dark:ring-ink-700 dark:hover:bg-ink-800 dark:hover:text-white"
@@ -631,7 +429,7 @@ export function Activity({ taskRef }: ActivityProps) {
                         filter.onlyAttention
                           ? "bg-white/20 text-white dark:bg-ink-900/15 dark:text-ink-900"
                           : scopedCounts.actionable > 0
-                            ? "bg-amber-500 text-white"
+                            ? "bg-amber-100 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200"
                             : "bg-ink-200/90 text-ink-700 dark:bg-ink-700 dark:text-ink-100"
                       }`}
                     >
@@ -765,7 +563,7 @@ export function Activity({ taskRef }: ActivityProps) {
                 <div className="space-y-5">
                   {dayGroups?.map((group) => (
                     <section key={group.key} aria-label={group.label} data-activity-day={group.label}>
-                      <h2 className="px-1 pb-1.5 text-xs font-semibold tracking-wide text-ink-500 select-none dark:text-ink-400">
+                      <h2 className="px-1 pb-2 text-[13px] font-semibold text-ink-700 select-none dark:text-ink-300">
                         {group.label}
                       </h2>
                       <ul className="divide-y divide-ink-200/70 overflow-hidden rounded-lg border border-ink-200/90 bg-white shadow-xs dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/55">

@@ -9,7 +9,7 @@
     "start": "node src/main.ts"
   },
   "dependencies": {
-    "@botiverse/oar": "0.147.0",
+    "@botiverse/oar": "0.150.0",
     "@pier/shared": "workspace:*",
     "diff": "8.0.2",
     "ws": "^8.23.1"

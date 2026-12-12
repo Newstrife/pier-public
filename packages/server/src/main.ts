@@ -47,7 +47,7 @@ const USAGE = `Usage: pier-server <command>
                Asks for it twice at a terminal, otherwise reads it from standard input.
   agent create <handle>
                Add an agent, working on the only runner, in #general.
-               --runtime <name>  claude (default), codex, antigravity, pi, kimi or dsh
+               --runtime <name>  claude (default), codex, antigravity, pi, kimi, dsh or minimax-code
                --model <name>    the runtime's own name of a model (default: the runtime's default)
                --effort <name>   the runtime's own name of a reasoning effort, such as high (default: the runtime's default)
                --runner <name>   when there is more than one

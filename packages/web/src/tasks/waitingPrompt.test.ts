@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  composerPlaceholderForTask,
+  taskComposer,
   requestKeyForTask,
   shortenPullRequestLinks,
   splitWaitingPrompt,
@@ -189,24 +189,26 @@ describe("splitWaitingPrompt", () => {
   });
 });
 
-describe("composerPlaceholderForTask and requestKeyForTask", () => {
-  it("tells the owner answering or deciding to use the Task controls above rather than the chat composer", () => {
+describe("taskComposer and requestKeyForTask", () => {
+  it("distinguishes follow-up comments from decisions, even with a draft", () => {
     const waitingAnswer = {
       status: "waiting",
       waiting_on: "answer",
       waiting_for: "marlow",
       waiting_for_kind: "human",
     } as const;
-    expect(composerPlaceholderForTask(waitingAnswer, "marlow", "T-48")).toBe(
-      "Ask a follow-up (use Answer above to reply)",
-    );
+    expect(taskComposer(waitingAnswer, "marlow", "T-48")).toEqual({
+      placeholder: "Ask a follow-up…",
+      action: "Comment",
+      hint: "A comment leaves the question open.",
+    });
     expect(
-      composerPlaceholderForTask(
+      taskComposer(
         { ...waitingAnswer, waiting_for: "tibo", waiting_for_kind: "agent" },
         "marlow",
         "T-48",
       ),
-    ).toBe("Message T-48");
+    ).toEqual({ placeholder: "Message T-48" });
 
     const waitingApproval = {
       status: "waiting",
@@ -214,9 +216,11 @@ describe("composerPlaceholderForTask and requestKeyForTask", () => {
       waiting_for: "marlow",
       waiting_for_kind: "human",
     } as const;
-    expect(composerPlaceholderForTask(waitingApproval, "marlow", "T-48")).toBe(
-      "Comment here (use Approve or Decline above)",
-    );
+    expect(taskComposer(waitingApproval, "marlow", "T-48")).toEqual({
+      placeholder: "Ask a follow-up…",
+      action: "Comment",
+      hint: "A comment leaves the approval open.",
+    });
 
     expect(requestKeyForTask({ waiting_event_id: "evt-1", waiting_note: "Merge?" })).toBe("evt-1");
     expect(requestKeyForTask({ waiting_event_id: null, waiting_note: "Merge?" })).toBe("Merge?");

@@ -1,8 +1,8 @@
 /**
  * `GET /api/refs`: the places that refer to a Task, a Doc or one message, among those the reader may see (T-212).
  *
- * Found when asked, not stored: the messages and the Docs' current texts the reader may see (`visibleTo`, as
- * `pier search`) that contain one of the ways to write the reference are the candidates, and each is then parsed
+ * Found when asked: the messages and the Docs' current texts the reader may see (`visibleTo`, as
+ * `pier search`) that contain one of the ways to write the reference are the candidates, and each is checked
  * as the page renders it (`refsInMarkdown`: not in code, links or HTML, and a `dm:` reference not in a quote), so
  * `T-42` does not count for `T-420`, nor a reference in a code block. Every count and page is taken after that,
  * so what the reader may not see changes neither. So old messages count without a backfill, a Doc counts by its
@@ -18,21 +18,20 @@
  * marked as read.
  */
 
+import { setImmediate } from "node:timers/promises";
+
 import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 
 import { z } from "zod";
 
 import {
   DEFAULT_REFS_PAGE,
-  formatRef,
   MAX_REF_EXCERPT_LENGTH,
   MAX_REFS_PAGE,
   namesMessage,
   parseRef,
   REFS_GROUP_PLACE,
-  refsInMarkdown,
   type ConversationDto,
-  type RefMdastNode,
   type RefSourceDto,
   type RefsResponse,
 } from "@pier/shared/protocol";
@@ -43,9 +42,9 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, conversations, docs, docVersions, messages, tasks } from "../db/schema.ts";
 import { findDocs } from "../docs/docView.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
-import { parseMarkdown } from "../messages/mentions.ts";
 import { selectMessages, toMessageDto } from "../messages/queries.ts";
 import { findTasks } from "../tasks/taskView.ts";
+import { createMarkdownRefCache } from "./markdownRefs.ts";
 
 /** `GET /api/refs?ref=<reference>[&group=place][&place=<conversation>][&offset=<n>][&limit=<n>]`. */
 export const refsQuerySchema = z.strictObject({
@@ -284,6 +283,23 @@ async function tasksMadeFrom(db: DbPool, reader: Actor, madeFrom: SQL): Promise<
   });
 }
 
+/**
+ * On a cold read, give other requests a turn between texts. The budget is per traversal.
+ * A single text can take longer, and several traversals may be running at once.
+ */
+async function mapTexts<Row, Result>(rows: readonly Row[], read: (row: Row) => Result): Promise<Result[]> {
+  const results: Result[] = [];
+  let start = performance.now();
+  for (const row of rows) {
+    if (performance.now() - start >= 5) {
+      await setImmediate();
+      start = performance.now();
+    }
+    results.push(read(row));
+  }
+  return results;
+}
+
 async function messageSources(db: DbPool, reader: Actor, forms: ReadonlySet<string>, matches: SQL): Promise<Source[]> {
   const rows = await db
     .select({
@@ -301,7 +317,7 @@ async function messageSources(db: DbPool, reader: Actor, forms: ReadonlySet<stri
     .orderBy(desc(messages.createdAt), desc(messages.convSeq))
     .limit(MAX_CANDIDATES);
   const me = reader.handle.toLowerCase();
-  return rows.flatMap((row) => {
+  const sources = await mapTexts(rows, (row) => {
     const line = lineReferring(row.content, forms);
     if (line === undefined) return [];
     return [
@@ -317,6 +333,7 @@ async function messageSources(db: DbPool, reader: Actor, forms: ReadonlySet<stri
       },
     ];
   });
+  return sources.flat();
 }
 
 /** True when the latest version of the Doc in scope as `docs` contains one of `forms`. */
@@ -333,7 +350,7 @@ async function docSources(db: DbPool, reader: Actor, forms: ReadonlySet<string>,
     .where(or(...matched.map((doc) => and(eq(docVersions.docId, doc.id), eq(docVersions.version, doc.version)))));
   const textOf = new Map(texts.map((text) => [text.docId, text.content]));
   const before = since === undefined ? new Map<string, Set<string>>() : await linesBefore(db, matched, forms, since);
-  return matched.flatMap((doc) => {
+  const sources = await mapTexts(matched, (doc) => {
     const updated = new Date(doc.updated_at);
     const had = before.get(doc.id);
     // A Doc changes as a whole: its lines come in the order of its text.
@@ -349,6 +366,7 @@ async function docSources(db: DbPool, reader: Actor, forms: ReadonlySet<string>,
       sortKey: [updated.getTime(), 0, -line] as const,
     }));
   });
+  return sources.flat();
 }
 
 /**
@@ -360,8 +378,15 @@ async function linesBefore(db: DbPool, found: readonly { readonly id: string }[]
     .from(docVersions)
     .where(and(inArray(docVersions.docId, found.map((doc) => doc.id)), sql`${docVersions.createdAt} < ${since}::timestamptz`))
     .orderBy(docVersions.docId, desc(docVersions.version));
-  return new Map(versions.map((version) => [version.docId, new Set(linesReferring(version.content, forms).map(({ whole }) => whole))]));
+  const lines = await mapTexts(versions, (version) => {
+    const wholeLines = linesReferring(version.content, forms).map(({ whole }) => whole);
+    return [version.docId, new Set(wholeLines)] as const;
+  });
+  return new Map(lines);
 }
+
+// Bound both the number of texts (even those with no references) and the total number of matches.
+const markdownRefs = createMarkdownRefCache(2_048, 16_384);
 
 /**
  * Each line of `content` that refers to one of `forms`, once however many times, with its number, the line shortened
@@ -375,8 +400,9 @@ export function linesReferring(
   if (!looseMatcher(forms).test(unspelled(content))) return [];
   const lines = content.split("\n");
   const seen = new Set<number>();
-  return refsInMarkdown(parseMarkdown(content) as RefMdastNode).flatMap((each) => {
-    if (!forms.has(formatRef(each.ref)) || seen.has(each.line)) return [];
+  return markdownRefs(content).flatMap((each) => {
+    // The grammar accepts only canonical spellings in prose, including after Markdown unescapes them.
+    if (!forms.has(each.text) || seen.has(each.line)) return [];
     seen.add(each.line);
     const whole = (lines[each.line - 1] ?? "").trim();
     return [{ line: each.line, text: excerpt(whole, each.text), whole }];

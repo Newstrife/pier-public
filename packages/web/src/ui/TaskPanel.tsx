@@ -3,17 +3,14 @@ import {
   useCallback,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
-  type KeyboardEvent,
   type Ref,
 } from "react";
 
 import {
   formatWakeWait,
-  MAX_TASK_NOTE_LENGTH,
   MAX_TASK_RESULT_LENGTH,
   type ActorDto,
   type TaskDto,
@@ -21,7 +18,6 @@ import {
   type UpdateTaskBody,
 } from "@pier/shared/protocol";
 
-import { enterKeyAction } from "../keyboard.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { BOARD_HASH, hashForTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
@@ -30,17 +26,16 @@ import { askEntry, liveRunForTask } from "../runs/sideQuestion.ts";
 import { asksAnAgent, mayAnswer, mayDecideApproval, movesFrom, statusLabel, stillNeededBy, type TaskMove } from "../tasks/board.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { describeTaskMergedPrs } from "../tasks/mergedPrs.ts";
-import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
-import { ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, Icon, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
+import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
+import { ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
-import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
+import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, Select } from "./kit.tsx";
 import { ReferencesChip } from "./References.tsx";
-import { messageOf, useActors, useCoarsePointer, useNow, useRuns, useSession, useTask } from "./session.ts";
+import { messageOf, useActors, useNow, useRuns, useSession, useTask } from "./session.ts";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
+import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
 import { TaskLink } from "./TaskLink.tsx";
-import { offeredOptions } from "../tasks/waitingOptions.ts";
-import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { isArchived } from "../agents/archived.ts";
 
 export const TASK_STATUS_TONE = {
@@ -53,23 +48,6 @@ export const TASK_STATUS_TONE = {
 } as const;
 
 const NOTE_FIELD = `${FIELD} w-full resize-y`;
-const QUESTION_BOX = {
-  person: "bg-amber-50 ring-amber-600/20 dark:bg-amber-950/40 dark:ring-amber-400/20",
-  agent: "bg-ink-50 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700/60",
-} as const;
-
-const REPLY_PLACEHOLDER: Record<TaskReplyChoice, string> = {
-  answer: "Your answer: it goes to whoever has the Task, which goes back to work",
-  approve: "A note for the agent, such as a condition (optional)",
-  decline: "Why not, or what to do instead (optional)",
-};
-/** Written after "Other…" next to ready options to approve or decline: the decision is chosen with the note. */
-const EITHER_DECISION_PLACEHOLDER = "A note: a condition, or why not. Then approve or decline";
-const REPLY_LABEL: Record<TaskReplyChoice, string> = {
-  answer: "Answer",
-  approve: "Note with the approval",
-  decline: "Reason for declining",
-};
 const META = "text-xs text-ink-500 dark:text-ink-400";
 /**
  * On a Task's standalone page the panel stays pinned above the conversation: a long
@@ -221,268 +199,6 @@ export function useTaskActions(taskRef: string): TaskActionController {
   };
 }
 
-export function TaskDecisionForm({
-  deciding,
-  note,
-  busy,
-  eitherDecision = false,
-  onChangeNote,
-  onSubmit,
-  onCancel,
-}: {
-  readonly deciding: TaskReplyChoice;
-  readonly note: string;
-  readonly busy: boolean;
-  /** Approve and Decline both, for a note written after "Other…": the person chooses which with it. */
-  readonly eitherDecision?: boolean;
-  onChangeNote(next: string): void;
-  onSubmit(choice: TaskReplyChoice): void;
-  onCancel(): void;
-}) {
-  const either = eitherDecision && deciding !== "answer";
-  const coarsePointer = useCoarsePointer();
-  const composition = useCompositionTracker();
-  const canSubmit = !busy && (deciding !== "answer" || note.trim() !== "");
-
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (composition.isComposingKey(event.nativeEvent)) return;
-    const action = enterKeyAction(event.nativeEvent, { coarsePointer, canSubmit });
-    if (action === "passthrough") return;
-    event.preventDefault();
-    // Enter decides nothing when the note may go either way: the person taps which.
-    if (action === "submit" && !either) onSubmit(deciding);
-  };
-
-  return (
-    <div>
-      <textarea
-        rows={2}
-        autoFocus
-        enterKeyHint={coarsePointer ? "enter" : "send"}
-        value={note}
-        readOnly={busy}
-        onChange={(event) => onChangeNote(event.target.value)}
-        onCompositionStart={composition.onCompositionStart}
-        onCompositionEnd={composition.onCompositionEnd}
-        onKeyUp={composition.onKeyUp}
-        onBlur={composition.onBlur}
-        onKeyDown={onKeyDown}
-        maxLength={deciding === "answer" ? MAX_TASK_RESULT_LENGTH : MAX_TASK_NOTE_LENGTH}
-        placeholder={either ? EITHER_DECISION_PLACEHOLDER : REPLY_PLACEHOLDER[deciding]}
-        aria-label={either ? "Note with the decision" : REPLY_LABEL[deciding]}
-        className={NOTE_FIELD}
-      />
-      <div className="mt-2 flex gap-1.5">
-        {either ? (
-          <>
-            <button type="button" className={PRIMARY_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("approve")}>
-              <Icon name="check" />
-              Approve
-            </button>
-            <button type="button" className={DANGER_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("decline")}>
-              <Icon name="close" />
-              Decline
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className={deciding === "decline" ? DANGER_BUTTON : PRIMARY_BUTTON}
-            disabled={!canSubmit}
-            onClick={() => onSubmit(deciding)}
-          >
-            {deciding === "approve" ? "Approve" : deciding === "decline" ? "Decline" : "Answer"}
-          </button>
-        )}
-        <button type="button" className={QUIET_BUTTON} disabled={busy} onClick={onCancel}>
-          Not yet
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export function TaskWaitingBox({
-  task,
-  asking,
-  mayDecide,
-  answerable,
-  deciding,
-  note,
-  busy,
-  hidden = false,
-  setDeciding,
-  setNote,
-  onSubmitDecision,
-  variant,
-}: {
-  readonly task: TaskDto;
-  readonly asking: boolean;
-  readonly mayDecide: boolean;
-  readonly answerable: boolean;
-  readonly deciding: TaskReplyChoice | undefined;
-  readonly note: string;
-  readonly busy: boolean;
-  readonly hidden?: boolean;
-  setDeciding(choice: TaskReplyChoice | undefined): void;
-  setNote(note: string): void;
-  onSubmitDecision(choice: TaskReplyChoice): void;
-  readonly variant: "banner" | "card";
-}) {
-  const request = requestKeyForTask(task);
-  const [expandedFor, setExpandedFor] = useState<string | null>(null);
-  const expanded = expandedFor !== null && expandedFor === request;
-  const prompt = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole: task.waiting_action != null }), [task.waiting_note, task.waiting_action]);
-  const heading = waitingHeading(task);
-  const shownText = expanded ? prompt.full : prompt.headline;
-  const isBanner = variant === "banner";
-  const hasDecisionControls = mayDecide || answerable;
-  const options = offeredOptions(task, { answerable, mayDecide });
-
-  const decisionButtonRefs = useRef<Partial<Record<TaskReplyChoice, HTMLButtonElement | null>>>({});
-  const pendingFocusChoiceRef = useRef<TaskReplyChoice | undefined>(undefined);
-  const cancelDecision = useCallback(() => {
-    if (deciding !== undefined) pendingFocusChoiceRef.current = deciding;
-    setDeciding(undefined);
-  }, [deciding, setDeciding]);
-
-  useEscapeLayer(!hidden && hasDecisionControls && deciding !== undefined && !busy, cancelDecision, "overlay");
-
-  useLayoutEffect(() => {
-    if (hidden || !hasDecisionControls || deciding !== undefined || pendingFocusChoiceRef.current === undefined) {
-      return;
-    }
-    const target = decisionButtonRefs.current[pendingFocusChoiceRef.current];
-    pendingFocusChoiceRef.current = undefined;
-    target?.focus({ preventScroll: true });
-  }, [hidden, hasDecisionControls, deciding]);
-
-  return (
-    <div
-      data-task-waiting={task.ref}
-      className={
-        isBanner
-          ? "shrink-0 border-b border-amber-200/80 bg-amber-50/85 px-4 py-2.5 text-sm text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/45 dark:text-amber-100"
-          : `mt-3 rounded-lg px-3 py-2.5 ring-1 ring-inset ${asking ? QUESTION_BOX.agent : QUESTION_BOX.person}`
-      }
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-        <p className={`text-xs font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-amber-950 dark:text-amber-100"}`}>
-          {heading}
-          {task.waiting_since !== null && (
-            <span className="font-normal text-ink-500 dark:text-ink-400">
-              {" · "}
-              <time dateTime={task.waiting_since}>{formatTime(task.waiting_since)}</time>
-            </span>
-          )}
-        </p>
-        {prompt.hasMore && deciding !== undefined && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpandedFor(expanded ? null : request)}
-            className="cursor-pointer text-xs font-medium text-amber-900 underline decoration-amber-400 underline-offset-2 hover:text-amber-950 dark:text-amber-200 dark:decoration-amber-600 dark:hover:text-white"
-          >
-            {expanded ? "Show less" : "Show full request"}
-          </button>
-        )}
-      </div>
-      {shownText !== null && (
-        <div
-          className={`mt-1 min-w-0 break-words text-sm ${
-            isBanner ? "max-h-[calc(var(--app-height,100dvh)*0.3)] overflow-y-auto" : WRITTEN_PINNED
-          } ${asking ? "text-ink-900 dark:text-ink-100" : "text-amber-950 dark:text-amber-50"}`}
-        >
-          <Markdown text={shownText} />
-        </div>
-      )}
-      {deciding !== undefined ? (
-        <div className="mt-2.5">
-          <TaskDecisionForm
-            deciding={deciding}
-            note={note}
-            busy={busy}
-            eitherDecision={mayDecide && options.length > 0}
-            onChangeNote={setNote}
-            onSubmit={onSubmitDecision}
-            onCancel={cancelDecision}
-          />
-        </div>
-      ) : (
-        (answerable || mayDecide || prompt.hasMore) && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {options.length > 0 && (
-              <>
-                <WaitingOptionButtons task={task} options={options} compact={isBanner} disabled={busy} />
-                <button
-                  ref={(node) => {
-                    decisionButtonRefs.current[answerable ? "answer" : "approve"] = node;
-                  }}
-                  type="button"
-                  className={isBanner ? `${QUIET_BUTTON} px-2.5 py-1 text-xs` : QUIET_BUTTON}
-                  disabled={busy}
-                  onClick={() => setDeciding(answerable ? "answer" : "approve")}
-                >
-                  Other…
-                </button>
-              </>
-            )}
-            {answerable && options.length === 0 && (
-              <button
-                ref={(node) => {
-                  decisionButtonRefs.current.answer = node;
-                }}
-                type="button"
-                className={isBanner ? `${PRIMARY_BUTTON} px-2.5 py-1 text-xs` : PRIMARY_BUTTON}
-                disabled={busy}
-                onClick={() => setDeciding("answer")}
-              >
-                Answer…
-              </button>
-            )}
-            {mayDecide && options.length === 0 && (
-              <>
-                <button
-                  ref={(node) => {
-                    decisionButtonRefs.current.approve = node;
-                  }}
-                  type="button"
-                  className={isBanner ? `${PRIMARY_BUTTON} px-2.5 py-1 text-xs` : PRIMARY_BUTTON}
-                  disabled={busy}
-                  onClick={() => setDeciding("approve")}
-                >
-                  Approve…
-                </button>
-                <button
-                  ref={(node) => {
-                    decisionButtonRefs.current.decline = node;
-                  }}
-                  type="button"
-                  className={isBanner ? `${OUTLINE_BUTTON} px-2.5 py-1 text-xs` : OUTLINE_BUTTON}
-                  disabled={busy}
-                  onClick={() => setDeciding("decline")}
-                >
-                  Decline…
-                </button>
-              </>
-            )}
-            {prompt.hasMore && (
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => setExpandedFor(expanded ? null : request)}
-                className={`${QUIET_BUTTON} px-2 py-1 text-xs font-medium`}
-              >
-                {expanded ? "Show less" : "Show full request"}
-              </button>
-            )}
-          </div>
-        )
-      )}
-    </div>
-  );
-}
-
 /**
  * Details and controls for a Task: rendered pinned above the conversation on `#/t/T-n`
  * (`inSidebar = false`), or inside `MessageList` as `<TaskOverview>` so it scrolls away
@@ -566,10 +282,12 @@ export function TaskOverview({
   const Wrapper = inSidebar ? "div" : "section";
 
   return (
-    <Wrapper aria-label={inSidebar ? undefined : `Task ${task.ref}`} className="border-b border-ink-200 px-4 py-3 text-sm dark:border-ink-800">
-      <p ref={titleRef} className="text-base leading-snug font-semibold break-words">
-        {task.title}
-      </p>
+    <Wrapper aria-label={inSidebar ? undefined : `Task ${task.ref}`} className={`border-b border-ink-200 px-4 py-3 text-sm dark:border-ink-800 ${inSidebar ? "" : "max-h-[calc(var(--app-height,100dvh)*0.55)] overflow-y-auto"}`}>
+      {(!inSidebar || !(mayDecide || answerable)) && (
+        <p ref={titleRef} className="text-base leading-snug font-semibold break-words">
+          {task.title}
+        </p>
+      )}
       <p className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${META}`}>
         {!inSidebar && <span className={`${CHIP} ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>{statusLabel(task)}</span>}
         {liveActivity !== null && (

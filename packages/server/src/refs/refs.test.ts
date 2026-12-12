@@ -180,6 +180,7 @@ describe("what refers to a Task or a Doc", () => {
     expect((await refsOf(other, task, "&offset=1")).sources).toEqual([]);
     expect(JSON.stringify(await refsOf(other, task, "&limit=100"))).not.toContain("SECRET");
 
+    expect((await refsOf(agent, task)).total).toBe(3);
     // The agent leaves the private channel: the Doc is gone from its list, the direct message stays.
     await database.db
       .delete(conversationMembers)

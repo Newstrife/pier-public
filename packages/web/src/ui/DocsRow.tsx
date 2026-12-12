@@ -1,4 +1,6 @@
 /** A row of the Docs list (`#/docs`). */
+import type { MouseEventHandler } from "react";
+
 import type { DocFolderSelection, DocIndexRowView } from "../docs/docsIndex.ts";
 import { hashForDoc } from "../routes.ts";
 import {
@@ -22,7 +24,7 @@ function rowSurfaceClass(row: DocIndexRowView): string {
     return "border-l-amber-500 bg-amber-50/35 hover:bg-amber-50/70 dark:bg-amber-950/20 dark:hover:bg-amber-950/35";
   }
   if (row.hasUnread) {
-    return "border-l-signal-500 bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
+    return "border-l-ink-300 bg-white dark:border-l-ink-600 hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
   }
   return "border-l-transparent bg-white hover:bg-ink-50/85 dark:bg-transparent dark:hover:bg-ink-800/45";
 }
@@ -32,10 +34,12 @@ export function DocIndexRow({
   row,
   shownFolder,
   onRegisterRow,
+  onOpen,
 }: {
   readonly row: DocIndexRowView;
   /** The folder the list shows: a Doc elsewhere (under it, or anywhere in All Docs) says its own. */
   readonly shownFolder: DocFolderSelection;
+  readonly onOpen: MouseEventHandler<HTMLAnchorElement>;
   onRegisterRow(ref: string, element: HTMLAnchorElement | null): void;
 }) {
   const { doc } = row;
@@ -45,6 +49,7 @@ export function DocIndexRow({
         ref={(element) => onRegisterRow(doc.ref, element)}
         href={hashForDoc(doc.ref)}
         data-doc-row={doc.ref}
+        onClick={onOpen}
         className={`block min-h-11 border-l-[3px] px-3 py-2.5 transition-colors focus-visible:-outline-offset-2 ${rowSurfaceClass(row)}`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -52,7 +57,7 @@ export function DocIndexRow({
             <span className={REF}>{doc.ref}</span>
           </span>
           <span
-            className={`min-w-0 flex-1 truncate text-sm ${
+            className={`min-w-0 flex-1 text-[15px] leading-snug break-words line-clamp-2 ${
               row.hasUnread
                 ? "font-semibold text-ink-950 dark:text-white"
                 : "font-medium text-ink-900 dark:text-ink-100"

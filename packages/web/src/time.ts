@@ -396,6 +396,11 @@ export function formatTime(iso: string, now: Date = new Date(), timeZone?: strin
   ).format(at);
 }
 
+/** The first message of an older day can appear without a day divider, including a thread root. */
+export function formatMessageTime(iso: string, now: Date = new Date(), timeZone?: string): string {
+  return sameCalendarDay(new Date(iso), now, timeZone) ? formatHourMinute(iso, timeZone) : formatTime(iso, now, timeZone);
+}
+
 /** Deterministic 24-hour `HH:mm` timestamp in `timeZone` for compact gutters and activity rows. */
 export function formatHourMinute(iso: string, timeZone?: string): string {
   const at = new Date(iso);

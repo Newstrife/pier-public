@@ -3,7 +3,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent,
 import type { CodeFold } from "../messages/CodeBlock.tsx";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { foldedTldr } from "../messages/tldrFold.ts";
+import { formatFullDateTime, formatMessageTime } from "../time.ts";
 import { FoldToggle, keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
+
+/** Keep the precise timestamp available on hover. */
+export function MessageTime({ at }: { readonly at: string }) {
+  return (
+    <time dateTime={at} title={formatFullDateTime(at)} className="text-[11px] font-normal text-ink-500 tabular-nums dark:text-ink-400">
+      {formatMessageTime(at)}
+    </time>
+  );
+}
 
 /** Natural height threshold above which a top-level channel message collapses behind a gradient fade. */
 export const LONG_MESSAGE_COLLAPSE_THRESHOLD_PX = 420;
@@ -105,7 +115,7 @@ export function CollapsibleMessageBody({
   if (tldr !== undefined) {
     return (
       <div>
-        <div data-message-body-tldr={expanded ? "expanded" : "folded"} className="text-sm">
+        <div data-message-body-tldr={expanded ? "expanded" : "folded"} className="message-prose">
           <Markdown text={expanded ? text : tldr} mentions={mentions} codeFold={codeFold} />
         </div>
         <FoldToggle expanded={expanded} onClick={toggle} />
@@ -115,7 +125,7 @@ export function CollapsibleMessageBody({
 
   if (!collapsible) {
     return (
-      <div className="text-sm">
+      <div className="message-prose">
         <Markdown text={text} mentions={mentions} codeFold={codeFold} />
       </div>
     );
@@ -153,7 +163,7 @@ export function CollapsibleMessageBody({
             : undefined
         }
       >
-        <div ref={innerRef} className="text-sm">
+        <div ref={innerRef} className="message-prose">
           <Markdown text={text} mentions={mentions} codeFold={codeFold} />
         </div>
       </div>

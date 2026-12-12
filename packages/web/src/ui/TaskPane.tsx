@@ -7,7 +7,7 @@ import { ApiError } from "../api/client.ts";
 import { addSent, loadEarlier, loadEarlierToUnread, openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { hashForTarget } from "../routes.ts";
 import { statusLabel } from "../tasks/board.ts";
-import { composerPlaceholderForTask } from "../tasks/waitingPrompt.ts";
+import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { CHIP, LINK, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
@@ -17,7 +17,8 @@ import { SidePane } from "./SidePane.tsx";
 import { TaskFlow } from "./TaskFlow.tsx";
 import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
-import { TASK_STATUS_TONE, TaskOverview, TaskWaitingBox, useTaskActions } from "./TaskPanel.tsx";
+import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";
+import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
 import { Wakes } from "./Wakes.tsx";
 
 const report = (error: unknown): void => console.error("Updating the Task conversation failed:", error);
@@ -142,7 +143,6 @@ export function TaskPane({
     task.status === "waiting" &&
     !asking &&
     (task.waiting_note !== null || mayDecide || answerable);
-  const composerPlaceholder = composerPlaceholderForTask(task, me.handle, upperRef);
   const hasTimeline = timeline.data !== undefined;
 
   // Reveal a single-line truncated title in the sticky header once the full title in TaskOverview scrolls out of view.
@@ -160,7 +160,7 @@ export function TaskPane({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [task?.id, hasTimeline, hidden]);
+  }, [task?.id, hasTimeline, hidden, mayDecide, answerable, shown]);
 
   return (
     <SidePane
@@ -203,7 +203,7 @@ export function TaskPane({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
-      {task !== undefined && titleScrolledOut && (
+      {task !== undefined && !mayDecide && !answerable && titleScrolledOut && (
         <p
           title={task.title}
           className="shrink-0 truncate border-b border-ink-200/80 bg-ink-50/50 px-4 py-1.5 text-xs font-medium text-ink-700 dark:border-ink-800 dark:bg-ink-900/50 dark:text-ink-300"
@@ -258,7 +258,7 @@ export function TaskPane({
               debugMessageId={debugMessageId}
             />
             {timeline.data.conversation !== undefined && <Wakes target={upperRef} />}
-            <Composer placeholder={composerPlaceholder} target={upperRef} autoFocus={false} onSend={onSend} />
+            <Composer {...taskComposer(task, me.handle, upperRef)} target={upperRef} autoFocus={false} onSend={onSend} />
           </>
         ) : timeline.error === null ? (
           <p className="m-auto text-sm text-ink-500">Loading…</p>

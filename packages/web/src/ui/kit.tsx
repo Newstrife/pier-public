@@ -47,6 +47,7 @@ export interface SelectOption<Value> {
  */
 export function Select<Value>({
   label,
+  compactLabel,
   value,
   options,
   onChange,
@@ -54,6 +55,8 @@ export function Select<Value>({
   className = "",
 }: {
   readonly label: string;
+  /** A phone-sized alternative for the selected value. The menu always shows the complete labels. */
+  readonly compactLabel?: string | undefined;
   readonly value: Value;
   readonly options: readonly SelectOption<Value>[];
   onChange(value: Value): void;
@@ -79,7 +82,8 @@ export function Select<Value>({
       >
         <span className="flex min-w-0 items-center gap-1.5">
           {chosenOption?.icon}
-          <BaseSelect.Value className="truncate" />
+          <BaseSelect.Value className={compactLabel === undefined ? "truncate" : "max-sm:sr-only sm:truncate"} />
+          {compactLabel !== undefined && <span aria-hidden="true" className="truncate sm:hidden">{compactLabel}</span>}
         </span>
         <BaseSelect.Icon className="shrink-0 text-ink-400">
           <Icon name="updown" className="size-3.5" />

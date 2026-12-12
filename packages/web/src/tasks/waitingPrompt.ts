@@ -74,19 +74,20 @@ export function waitingHeading(
   return asker !== null ? `@${asker} asks you` : "Waiting for your answer";
 }
 
-/** Placeholder for a Task workroom's bottom chat composer so chat follow-ups are not mistaken for answering. */
-export function composerPlaceholderForTask(
+/** The chat button keeps saying what it sends even after typing replaces the placeholder. */
+export function taskComposer(
   task: Pick<TaskDto, "status" | "waiting_on" | "waiting_for" | "waiting_for_kind"> | undefined,
   myHandle: string,
   target: string,
-): string {
-  if (task !== undefined && mayAnswer(task, myHandle)) {
-    return `Ask a follow-up (use Answer above to reply)`;
+): { readonly placeholder: string; readonly action?: "Comment"; readonly hint?: string } {
+  if (task !== undefined && (mayAnswer(task, myHandle) || mayDecideApproval(task))) {
+    return {
+      placeholder: "Ask a follow-up…",
+      action: "Comment",
+      hint: mayDecideApproval(task) ? "A comment leaves the approval open." : "A comment leaves the question open.",
+    };
   }
-  if (task !== undefined && mayDecideApproval(task)) {
-    return `Comment here (use Approve or Decline above)`;
-  }
-  return `Message ${target}`;
+  return { placeholder: `Message ${target}` };
 }
 
 /** Estimates human-perceived character length, counting `[label](url)` and `[label][ref]` by their label and capping bare URLs. */

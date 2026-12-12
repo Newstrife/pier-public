@@ -1,0 +1,39 @@
+import { randomKey } from "../messages/sendAttempt.ts";
+import { hashForDoc, navigateHash } from "../routes.ts";
+import type { DocIndexFilter } from "./docsIndex.ts";
+
+export interface DocVisit {
+  readonly hash: string;
+  readonly filter: DocIndexFilter;
+  readonly ref: string;
+  readonly index: number;
+  readonly scrollTop: number;
+}
+
+// Only the opaque key goes into browser history. The search text stays in this tab and signed-in session.
+const visits = new WeakMap<object, Map<string, DocVisit>>();
+
+export function openFromDocs(session: object, visit: DocVisit): void {
+  const recent = visits.get(session) ?? new Map<string, DocVisit>();
+  visits.set(session, recent);
+  const key = randomKey();
+  recent.set(key, visit);
+  if (recent.size > 50) recent.delete(recent.keys().next().value!);
+  history.replaceState({ docList: key }, "", visit.hash);
+  navigateHash(hashForDoc(visit.ref), "push", { fromDocs: key });
+}
+
+export function returningList(session: object): DocVisit | undefined {
+  const visit = visits.get(session)?.get(history.state?.docList);
+  return visit?.hash === location.hash ? visit : undefined;
+}
+
+export function originList(session: object, ref: string): string | undefined {
+  const visit = visits.get(session)?.get(history.state?.fromDocs);
+  return visit?.ref === ref ? visit.hash : undefined;
+}
+
+/** Reading an unread Doc or archiving it can remove the row. Keep the next one within keyboard reach. */
+export function returnRow(visit: DocVisit, refs: readonly string[]): string | undefined {
+  return refs.includes(visit.ref) ? visit.ref : refs[Math.min(visit.index, refs.length - 1)];
+}

@@ -61,7 +61,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-251: #/collab lights the Board tab.
   "packages/web/src/sidebar.ts": 979,
-  "packages/web/src/ui/Activity.tsx": 834,
   "packages/web/src/ui/AgentDetails.tsx": 831,
   // T-317: the card moved to ui/BoardCard.tsx; T-355: the header's actions moved to ui/BoardHeaderActions.tsx.
   "packages/web/src/ui/Board.tsx": 823,
@@ -83,9 +82,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-239: an archived agent's direct message left out of the sidebar.
   // T-247: the Search entry beside Board and Docs.
   "packages/web/src/ui/Sidebar.tsx": 850,
-  // T-212: the Task's "Referenced in" (References.tsx).
-  // T-239: an archived agent is no choice of whom to give the Task to.
-  "packages/web/src/ui/TaskPanel.tsx": 815,
   // T-212: passing `?m=<seq>` to the conversation.
   // T-235: the Agent DMs page (AgentDms.tsx).
   // T-247: the search page (Search.tsx).

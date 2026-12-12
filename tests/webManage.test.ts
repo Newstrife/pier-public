@@ -430,6 +430,8 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await assertMobileFit("Manage with Time zone picker open on 375px");
       await page.keyboard.press("Escape");
     } finally {
+      // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 45_000);

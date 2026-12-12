@@ -92,7 +92,7 @@ import {
   useSession,
   useTimelineTasks,
 } from "./session.ts";
-import { CollapsibleMessageBody } from "./MessageBody.tsx";
+import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
@@ -215,7 +215,7 @@ export function MessageMoreMenu({
     triggerClassName = `size-6 -my-0.5 -mr-1 ${
       selected
         ? "bg-ink-100 text-ink-900 dark:bg-ink-800 dark:text-ink-100"
-        : "text-ink-300 hover:text-ink-700 data-popup-open:text-ink-700 dark:text-ink-600 dark:hover:text-ink-200 dark:data-popup-open:text-ink-200"
+        : "text-ink-500 hover:text-ink-700 data-popup-open:text-ink-700 dark:text-ink-400 dark:hover:text-ink-200 dark:data-popup-open:text-ink-200"
     }`;
   } else if (variant === "touchBar") {
     triggerClassName = `size-6 ${
@@ -228,7 +228,7 @@ export function MessageMoreMenu({
         ? "bg-ink-100 text-ink-900 opacity-100 dark:bg-ink-800 dark:text-ink-100"
         : variant === "compact"
           ? "opacity-0 group-hover:opacity-100 focus:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
-          : "opacity-0 group-hover:opacity-100 focus:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 pointer-coarse:text-ink-300 pointer-coarse:opacity-100 dark:pointer-coarse:text-ink-600"
+          : "opacity-0 group-hover:opacity-100 focus:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 pointer-coarse:text-ink-500 pointer-coarse:opacity-100 dark:pointer-coarse:text-ink-400"
     }`;
   }
 
@@ -527,7 +527,7 @@ function ProjectionRow({
   const [expanded, setExpanded] = useState(false);
 
   const activeNote = activeWaiting && liveTask !== undefined ? (liveTask.waiting_note ?? parsed.detail) : undefined;
-  const wholeNote = liveTask?.waiting_action != null;
+  const wholeNote = liveTask?.waiting_action != null || (liveTask?.waiting_options?.length ?? 0) > 0;
   const activePrompt = useMemo(
     () => (activeNote === undefined ? { headline: null, full: null, hasMore: false } : splitWaitingPrompt(activeNote, { whole: wholeNote })),
     [activeNote, wholeNote],
@@ -1035,8 +1035,8 @@ function ChatRow({
       data-conv-seq={message.conv_seq}
       data-message-located={located ? "true" : undefined}
       onClick={onRowClick}
-      className={`group relative flex gap-3 px-4 transition-colors ${
-        continued ? (hasPersistentFooter ? "pt-0.5 pb-2" : "py-0.5") : hasPersistentFooter ? "pt-2 pb-2" : "pt-2 pb-1"
+      className={`group relative flex gap-2.5 px-3 transition-colors sm:gap-3 sm:px-4 ${
+        continued ? (hasPersistentFooter ? "pt-0.5 pb-2" : "py-0.5") : "pt-2.5 pb-1.5"
       } ${leftAccent} ${highlight}`}
     >
       {continued ? (
@@ -1071,7 +1071,7 @@ function ChatRow({
       )}
       <div className="min-w-0 flex-1">
         {!continued && (
-          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <p className="mb-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <MemberFingerPopover
               handle={message.sender_handle}
               actor={sender}
@@ -1080,15 +1080,13 @@ function ChatRow({
                 "data-finger-trigger": message.sender_handle,
                 title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
                 className:
-                  "min-w-0 cursor-pointer rounded text-left text-sm font-semibold break-words text-ink-900 decoration-ink-300 underline-offset-2 outline-signal-500 transition-colors hover:underline focus-visible:outline-offset-2 dark:text-ink-50 dark:decoration-ink-600",
+                  "min-w-0 cursor-pointer rounded text-left text-[15px] leading-5 font-semibold break-words text-ink-950 decoration-ink-300 underline-offset-2 outline-signal-500 transition-colors hover:underline focus-visible:outline-offset-2 dark:text-ink-50 dark:decoration-ink-600",
               }}
             >
               {sender?.display_name ?? message.sender_handle}
             </MemberFingerPopover>
-            {agent && <AgentTag />}
-            <time dateTime={message.created_at} className="text-xs text-ink-500">
-              {formatTime(message.created_at)}
-            </time>
+            {agent && <span className="sr-only">Agent</span>}
+            <MessageTime at={message.created_at} />
             {threads !== undefined &&
               (threadHref !== undefined ? (
                 <a
@@ -1096,9 +1094,9 @@ function ChatRow({
                   data-seq-anchor={message.conv_seq}
                   title={threads.readOnly === true ? `Open thread (#${message.conv_seq})` : `Reply in thread (#${message.conv_seq})`}
                   onClick={(event) => threads.onOpen?.(event.currentTarget)}
-                  className="font-mono text-[11px] text-ink-400 tabular-nums no-underline transition-colors hover:text-ink-700 hover:underline dark:text-ink-500 dark:hover:text-ink-300"
+                  className="inline-flex items-center gap-1 rounded font-mono text-[11px] text-ink-500 tabular-nums no-underline transition-colors hover:text-signal-700 hover:underline dark:text-ink-400 dark:hover:text-signal-300"
                 >
-                  #{message.conv_seq}
+                  <Icon name="thread" className="size-3" />#{message.conv_seq}
                 </a>
               ) : (
                 <span
@@ -1940,10 +1938,10 @@ export function MessageList({
               }
               if (item.startsNew) {
                 out.push(
-                  <li key="new" ref={newLine} className="flex items-center gap-2 px-4 pt-2 text-xs font-semibold text-red-600">
-                    <span className="h-px flex-1 bg-red-300 dark:bg-red-800" />
+                  <li key="new" ref={newLine} className="flex items-center gap-2 px-4 pt-2 text-[11px] font-semibold text-ink-600 dark:text-ink-300">
+                    <span className="h-px flex-1 bg-ink-300 dark:bg-ink-700" />
                     New
-                    <span className="h-px flex-1 bg-red-300 dark:bg-red-800" />
+                    <span className="h-px flex-1 bg-ink-300 dark:bg-ink-700" />
                   </li>,
                 );
               }

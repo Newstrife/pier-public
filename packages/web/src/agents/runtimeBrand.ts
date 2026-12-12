@@ -16,6 +16,7 @@ import dshDarkSvg from "./brands/dsh-on-dark.svg?raw";
 import dshLightSvg from "./brands/dsh-on-light.svg?raw";
 import kimiDarkSvg from "./brands/kimi-on-dark.svg?raw";
 import kimiLightSvg from "./brands/kimi-on-light.svg?raw";
+import minimaxCodeSvg from "./brands/minimax-code.svg?raw";
 import piSvg from "./brands/pi.svg?raw";
 
 type KnownRuntime = (typeof AGENT_RUNTIMES)[number];
@@ -31,6 +32,8 @@ const toSvgDataUri = (svg: string): string => `data:image/svg+xml,${encodeURICom
 const claudeUri = toSvgDataUri(claudeSvg);
 const antigravityUri = toSvgDataUri(antigravitySvg);
 const piUri = toSvgDataUri(piSvg);
+// Its own blue reads on light and dark backgrounds (OAR), so one asset serves both themes.
+const minimaxCodeUri = toSvgDataUri(minimaxCodeSvg);
 
 const RUNTIME_BRAND_ICONS = {
   claude: { light: claudeUri, dark: claudeUri },
@@ -39,6 +42,7 @@ const RUNTIME_BRAND_ICONS = {
   pi: { light: piUri, dark: piUri },
   kimi: { light: toSvgDataUri(kimiLightSvg), dark: toSvgDataUri(kimiDarkSvg) },
   dsh: { light: toSvgDataUri(dshLightSvg), dark: toSvgDataUri(dshDarkSvg) },
+  "minimax-code": { light: minimaxCodeUri, dark: minimaxCodeUri },
 } as const satisfies Readonly<Record<KnownRuntime, RuntimeBrandIcons>>;
 
 /** Returns light and dark standalone SVG data URLs for a known runtime, or `null` for an unknown one. */

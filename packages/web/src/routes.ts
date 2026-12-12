@@ -430,12 +430,12 @@ export const isPlainLeftClick = (event: ClickModifiers): boolean =>
  * Navigates to `hash` by pushing or replacing the current browser history entry,
  * and notifies `usePlace` immediately.
  */
-export function navigateHash(hash: string, mode: "push" | "replace" = "push"): void {
+export function navigateHash(hash: string, mode: "push" | "replace" = "push", state: unknown = null): void {
   if (location.hash === hash) return;
   if (mode === "replace") {
-    history.replaceState(null, "", hash);
+    history.replaceState(state, "", hash);
   } else {
-    history.pushState(null, "", hash);
+    history.pushState(state, "", hash);
   }
   window.dispatchEvent(new PopStateEvent("popstate"));
 }

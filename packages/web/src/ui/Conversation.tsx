@@ -36,7 +36,7 @@ import {
   threadTarget,
 } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
-import { composerPlaceholderForTask } from "../tasks/waitingPrompt.ts";
+import { taskComposer } from "../tasks/waitingPrompt.ts";
 import {
   AgentTag,
   BackLink,
@@ -202,9 +202,11 @@ function Stream({
     }
   }, [standaloneThreadTarget]);
 
-  const composerPlaceholder = isTask
-    ? composerPlaceholderForTask(standaloneTask, me.handle, target.toUpperCase())
-    : `Message ${timeline.data?.conversation?.target ?? target}`;
+  const composer = isTask
+    ? taskComposer(standaloneTask, me.handle, target.toUpperCase())
+    : isChannel
+      ? { placeholder: formatChannelComposerPlaceholder(channelLabel, compactViewport), hint: `New topic in ${channelLabel}` }
+      : { placeholder: `Message ${timeline.data?.conversation?.target ?? target}` };
   const direct = dmTarget !== undefined ? actorList?.find((actor) => `@${actor.handle}` === dmTarget) : undefined;
   const nobody = target.startsWith("@") && actorList !== undefined && direct === undefined;
   const agent = direct?.kind === "agent" ? direct : undefined;
@@ -843,9 +845,7 @@ function Stream({
                     />
                   ) : (
                     <Composer
-                      placeholder={
-                        isChannel ? formatChannelComposerPlaceholder(channelLabel, compactViewport) : composerPlaceholder
-                      }
+                      {...composer}
                       ariaLabel={isChannel ? `Message ${channelLabel}` : undefined}
                       target={addressTarget}
                       dmWith={target.startsWith("@") ? target.slice(1) : undefined}

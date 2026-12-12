@@ -490,6 +490,8 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         expect((await unsetRuntimeDd.textContent()) ?? "").toContain("None set");
         expect(await unsetRuntimeDd.locator("[data-runtime-icon]").count()).toBe(0);
       } finally {
+        // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
+        await page.unrouteAll({ behavior: "ignoreErrors" });
         await context.close();
       }
     }, 60_000);
@@ -567,6 +569,8 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
       await assertCodexThemeVariant(page.locator('button[data-usage-series="runtime:codex"]'), "dark", "Phone Usage Codex");
       await assertPhoneFit("Phone Token usage by runtime");
     } finally {
+      // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 60_000);

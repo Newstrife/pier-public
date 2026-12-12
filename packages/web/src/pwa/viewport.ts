@@ -396,11 +396,15 @@ export function subscribeDesktopSidebarLayout(onChange: () => void, win: MatchMe
   return () => media.removeEventListener("change", onChange);
 }
 
-/** True when the viewport is wide enough (`>= 48rem`) for `DocPage` to render Comments as a right-hand column. */
+// Leave at least 37rem for the reader between a 15rem sidebar and a 20rem comments column.
+const SIDE_COMMENTS_QUERY = "(min-width: 72rem)";
 export function isDocSideCommentsLayout(win: MatchMediaWindowLike = window): boolean {
-  return isDesktopSidebarLayout(win);
+  return win.matchMedia?.(SIDE_COMMENTS_QUERY).matches ?? true;
 }
 
 export function subscribeDocSideCommentsLayout(onChange: () => void, win: MatchMediaWindowLike = window): () => void {
-  return subscribeDesktopSidebarLayout(onChange, win);
+  const media = win.matchMedia?.(SIDE_COMMENTS_QUERY);
+  if (media === undefined) return () => undefined;
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
 }

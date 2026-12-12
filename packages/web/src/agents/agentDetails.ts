@@ -158,10 +158,25 @@ export function describeAgentHealth({
   };
 }
 
-const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", pi: "Pi", kimi: "Kimi Code", dsh: "DeepSeek Harness" };
+const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", pi: "Pi", kimi: "Kimi Code", dsh: "DeepSeek Harness", "minimax-code": "MiniMax Code" };
 
 /** The harness by the name people know it under; one Pier does not know keeps the name it was given. */
 export const runtimeName = (runtime: string): string => RUNTIME_NAMES[runtime] ?? runtime;
+
+/**
+ * What a runtime does not do that Pier asks of it, said where an agent is set to it, so that nobody takes it for
+ * granted. Each is a refusal OAR declares for the runtime (`refusedSessionOptions`), or a capability it lacks.
+ */
+const RUNTIME_CAVEATS: Readonly<Record<string, string>> = {
+  "minimax-code":
+    "MiniMax Code cannot turn off the tools Pier forbids: Pier's limits on them rest on its instructions alone. " +
+    "The computer owner's own instructions and MCP servers may reach its sessions, and Pier has no verified way to stop it " +
+    "sending session logs to MiniMax. Like every runtime, it runs as the computer's owner and can write outside its " +
+    "working directory. It lists no models, so it uses mcode's own default.",
+};
+
+/** The runtime's caveat, or undefined for one that does all Pier asks. */
+export const runtimeCaveat = (runtime: string): string | undefined => RUNTIME_CAVEATS[runtime];
 
 /**
  * An account whose agents wait for a limit, for the note on the Runs page and in an agent's details, with times as

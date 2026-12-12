@@ -1,8 +1,6 @@
 /**
- * The only file that talks to OAR (the @botiverse/oar package), the library
- * that drives Claude Code, Codex, Antigravity (`agy`), Pi (`pi`), Kimi Code (`kimi`) and DeepSeek
- * Harness (`dsh`). It turns an OAR
- * runtime into Pier's `RuntimeDriver`; no OAR type or value leaves this file,
+ * The only file that talks to OAR (the @botiverse/oar package), the library that drives each of `RUNTIME_KINDS`.
+ * It turns an OAR runtime into Pier's `RuntimeDriver`; no OAR type or value leaves this file,
  * and tests/architecture.test.ts keeps the import inside this directory.
  *
  * OAR is pinned to an exact version and must run as plain Node modules: its
@@ -74,6 +72,8 @@ export async function loadRuntimeDriver(kind: RuntimeKind): Promise<RuntimeDrive
       return oarDriver((await import("@botiverse/oar/runtimes/kimi")).kimiRuntime);
     case "dsh":
       return oarDriver((await import("@botiverse/oar/runtimes/dsh")).dshRuntime);
+    case "minimax-code": // A community runtime: OAR leaves it out of its registry, and a host adds it itself.
+      return oarDriver((await import("@botiverse/oar/community/minimax-code")).createMiniMaxCodeRuntime());
   }
 }
 

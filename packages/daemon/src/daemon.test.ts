@@ -292,7 +292,7 @@ onThisPlatform("a Run the server starts", () => {
         run_id: RUN_ID,
         outcome: "error",
         error_class: "unsupported_runtime",
-        reason: 'This daemon runs claude, codex, antigravity, pi, kimi, and dsh, not "gemini".',
+        reason: 'This daemon runs claude, codex, antigravity, pi, kimi, dsh, and minimax-code, not "gemini".',
         usage: { input_new: 0, cache_read: 0, cache_write: 0, output: 0 },
       },
     ]);
@@ -747,6 +747,7 @@ onThisPlatform("what the runtimes here offer", () => {
           pi: { status: "unavailable", reason: "It cannot list its models." },
           kimi: { status: "unavailable", reason: "It cannot list its models." },
           dsh: { status: "unavailable", reason: "It cannot list its models." },
+          "minimax-code": { status: "unavailable", reason: "It cannot list its models." },
         },
       },
     ]);
@@ -970,7 +971,7 @@ describe("a runtime's account usage, when the server asks", () => {
           type: "runtime:usage",
           request_id: "u-5",
           runtime: "opencode",
-          usage: { status: "unavailable", reason: 'This daemon runs claude, codex, antigravity, pi, kimi, and dsh, not "opencode".' },
+          usage: { status: "unavailable", reason: 'This daemon runs claude, codex, antigravity, pi, kimi, dsh, and minimax-code, not "opencode".' },
         },
       ]),
     );

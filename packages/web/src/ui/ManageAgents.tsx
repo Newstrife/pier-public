@@ -15,7 +15,7 @@ import {
   type RunDto,
   type RunnerDto,
 } from "@pier/shared/protocol";
-import { limitNote, runtimeName } from "../agents/agentDetails.ts";
+import { limitNote, runtimeCaveat, runtimeName } from "../agents/agentDetails.ts";
 import { effortAfterModelChange, effortChoices, modelChoices } from "../agents/modelChoices.ts";
 import { type ChannelWithAttention } from "../channels/channelDetails.ts";
 import {
@@ -796,7 +796,7 @@ function ModelFields({
           className={`${FIELD} w-48 max-w-full`}
         />
       </div>
-      {(models.note ?? efforts.note) !== undefined && <p className={`w-full ${NOTE}`}>{models.note ?? efforts.note}</p>}
+      {[models.note ?? efforts.note, runtimeCaveat(runtime)].map((note) => note !== undefined && <p key={note} className={`w-full ${NOTE}`}>{note}</p>)}
     </>
   );
 }
