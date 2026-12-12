@@ -12,6 +12,7 @@ export function usageRuntimes(runner: Pick<RunnerDto, "runtimes">): string[] {
 /** How much is used, as a whole percentage; a little is not rounded down to nothing. */
 export function percentUsed(ratio: number): string {
   if (ratio > 0 && ratio < 0.01) return "<1%";
+  if (ratio >= 0.995 && ratio < 1) return ">99%";
   return `${Math.round(Math.min(1, Math.max(0, ratio)) * 100)}%`;
 }
 

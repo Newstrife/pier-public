@@ -226,7 +226,13 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       expect((await computersSection.textContent()) ?? "").toContain("workstation-local");
 
       await breakdownGroup.getByRole("button", { name: "Token kind" }).click();
-      await page.locator('section[aria-label="Token kind breakdown"]').waitFor();
+      const kinds = page.locator('section[aria-label="Token kind breakdown"]');
+      await kinds.waitFor();
+      const metrics = page.getByRole("group", { name: "Token metric" });
+      await metrics.getByRole("button", { name: "Output" }).click();
+      await expect.poll(() => kinds.locator("li").count()).toBe(1);
+      expect(await kinds.textContent()).toContain("100%");
+      await metrics.getByRole("button", { name: "All tokens" }).click();
 
       // Switch back to Model, switch metric to Excl. cache read, and pin today's bar.
       await breakdownGroup.getByRole("button", { name: "Model" }).click();
@@ -326,6 +332,16 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       await page.locator("button[data-usage-day]").last().click();
       await page.getByRole("button", { name: "Show all days in period" }).waitFor();
       await assertMobileFit("Token usage (90d with pinned day)");
+      const days = page.locator("button[data-usage-day]");
+      await page.getByRole("button", { name: "Previous day" }).click();
+      await expect.poll(() => days.nth(88).getAttribute("aria-pressed")).toBe("true");
+      await page.getByRole("button", { name: "Next day" }).click();
+      await expect.poll(() => days.last().getAttribute("aria-pressed")).toBe("true");
+      expect(await page.getByRole("button", { name: "Next day" }).isDisabled()).toBe(true);
+      await page.getByRole("button", { name: "Reset all" }).click();
+      await page.locator('button[data-usage-series*="extremely-long"]').click();
+      await page.getByRole("button", { name: "Clear model filter" }).waitFor();
+      await assertMobileFit("Token usage with a long model filter");
     } finally {
       await context.close();
     }

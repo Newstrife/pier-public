@@ -4,22 +4,15 @@ import {
   USAGE_PERIODS,
   type RunDto,
   type RunUsageDto,
-  type UsageCost,
   type UsageGroupDto,
   type UsagePeriod,
-  type UsageSummaryDto,
-  type UsageValue,
 } from "@pier/shared/protocol";
 
 import { exactCount, lasted, RUN_STATUS_LABEL, runtimeName } from "../agents/agentDetails.ts";
 import {
-  costParts,
   describeGroup,
-  describeInputComposition,
   DIMENSION_LABEL,
   estimateNote,
-  exactCost,
-  exactTokenValue,
   fallbackGroupHeading,
   formatTokenValue,
   groupCostShare,
@@ -29,7 +22,6 @@ import {
   runsCountLabel,
   runUsageItems,
   selectedGroupOf,
-  tokenParts,
   tokensInFull,
   turnsButtonLabel,
   USAGE_DIMENSIONS,
@@ -52,6 +44,8 @@ import {
   TONE,
   Working,
 } from "./bits.tsx";
+import { Segmented } from "./Segmented.tsx";
+import { CostText, NOTE, UsageSummary } from "./UsageSummary.tsx";
 import { Transcript } from "./Runs.tsx";
 import { AskButton, AskPanel, useAsked } from "./SideQuestion.tsx";
 import { messageOf, useAgentUsage, useNow } from "./session.ts";
@@ -64,8 +58,6 @@ const STATUS_TONE = {
   failed: TONE.rose,
   fenced: TONE.neutral,
 } as const;
-
-const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 
 export interface AgentUsageController {
   readonly period: UsagePeriod;
@@ -136,51 +128,6 @@ export function useAgentUsageController(handle: string, enabled: boolean): Agent
 }
 
 /**
- * Compact segmented switcher shared across Agent Details sub-controls (`Usage` periods, grouping dimensions,
- * and `Memory` sub-views).
- */
-export function Segmented<Value extends string>({
-  label,
-  options,
-  labels,
-  value,
-  onChange,
-}: {
-  readonly label: string;
-  readonly options: readonly Value[];
-  readonly labels: Readonly<Record<Value, string>>;
-  readonly value: Value;
-  onChange(next: Value): void;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md bg-ink-200/65 p-0.5 text-xs ring-1 ring-ink-300/50 ring-inset dark:bg-ink-800/80 dark:ring-ink-700/60"
-    >
-      {options.map((option) => {
-        const active = option === value;
-        return (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(option)}
-            className={`inline-flex h-5 items-center justify-center rounded-sm px-2 sm:px-2.5 font-medium transition-colors ${
-              active
-                ? "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200/80 dark:bg-ink-700 dark:text-white dark:ring-ink-600/80"
-                : "text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-            }`}
-          >
-            {labels[option]}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
  * The `Usage` tab of Agent Details: estimated cost and token composition (new input vs prompt cache reads and writes)
  * for the chosen period, followed by the `By Task` or `By conversation` spend leaderboard.
  */
@@ -222,7 +169,7 @@ export function AgentUsageSection({
             </p>
           )}
 
-          <SummaryCards summary={data.total} className="mt-3" />
+          <div className="@container mt-3"><UsageSummary summary={data.total} /></div>
           <p className={`mt-2 leading-relaxed ${NOTE}`}>
             {estimateNote(data.estimate)} Runs count in the period they started in.
           </p>
@@ -380,117 +327,6 @@ export function AgentRunsSection({
   );
 }
 
-function TokenText({ item, className = "" }: { readonly item: UsageValue; readonly className?: string }) {
-  const { main, note } = tokenParts(item);
-  return (
-    <span title={exactTokenValue(item)} className={className}>
-      {main}
-      {note !== null && <span className="text-xs font-normal text-ink-500"> ({note})</span>}
-    </span>
-  );
-}
-
-function CostText({ cost, className = "" }: { readonly cost: UsageCost; readonly className?: string }) {
-  const { main, note } = costParts(cost);
-  return (
-    <span title={exactCost(cost)} className={className}>
-      {main}
-      {note !== null && <span className="text-xs font-normal text-ink-500"> ({note})</span>}
-    </span>
-  );
-}
-
-function SummaryCards({ summary, className = "" }: { readonly summary: UsageSummaryDto; readonly className?: string }) {
-  const composition = describeInputComposition(summary.tokens);
-  return (
-    <div className={`space-y-2.5 tabular-nums ${className}`}>
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="min-w-0 rounded-lg border border-ink-200 bg-white px-3 py-2.5 dark:border-ink-800 dark:bg-ink-950/60">
-          <p className="text-xs text-ink-500 dark:text-ink-400">Estimated cost</p>
-          <p className="mt-0.5 text-base font-semibold break-words text-ink-900 dark:text-ink-50">
-            <CostText cost={summary.cost} />
-          </p>
-        </div>
-        <div className="min-w-0 rounded-lg border border-ink-200 bg-white px-3 py-2.5 dark:border-ink-800 dark:bg-ink-950/60">
-          <p className="text-xs text-ink-500 dark:text-ink-400">Runs started</p>
-          <p className="mt-0.5 text-base font-semibold text-ink-900 dark:text-ink-50">{exactCount(summary.runs)}</p>
-        </div>
-      </div>
-
-      <div className="rounded-lg border border-ink-200 bg-white px-3 py-2.5 dark:border-ink-800 dark:bg-ink-950/60">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-xs font-medium text-ink-600 dark:text-ink-300">Token composition</p>
-          {composition !== null && (
-            <span className={`${CHIP} ${TONE.emerald}`}>{composition.cacheReadLabel}</span>
-          )}
-        </div>
-
-        <div className="mt-2 grid grid-cols-2 gap-3 border-b border-ink-100 pb-2 text-sm dark:border-ink-800/80">
-          <div className="min-w-0">
-            <p className="text-xs text-ink-500 dark:text-ink-400">Input total</p>
-            <p className="mt-0.5 font-semibold break-words">
-              <TokenText item={summary.tokens.input} />
-            </p>
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs text-ink-500 dark:text-ink-400">Output</p>
-            <p className="mt-0.5 font-semibold break-words">
-              <TokenText item={summary.tokens.output} />
-            </p>
-          </div>
-        </div>
-
-        {composition !== null && (
-          <div
-            aria-hidden="true"
-            className="mt-2.5 flex h-1.5 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800"
-          >
-            {composition.cacheReadPct > 0 && (
-              <span className="h-full bg-emerald-500" style={{ width: `${composition.cacheReadPct}%` }} />
-            )}
-            {composition.cacheWritePct > 0 && (
-              <span className="h-full bg-amber-400 dark:bg-amber-500" style={{ width: `${composition.cacheWritePct}%` }} />
-            )}
-            {composition.inputNewPct > 0 && (
-              <span className="h-full bg-sky-500" style={{ width: `${composition.inputNewPct}%` }} />
-            )}
-          </div>
-        )}
-
-        <dl className="mt-2 space-y-1 text-xs">
-          <div className="flex items-baseline justify-between gap-2">
-            <dt className="flex min-w-0 items-center gap-1.5 text-ink-600 dark:text-ink-400">
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-emerald-500" />
-              <span className="truncate">Cache read</span>
-            </dt>
-            <dd className="text-right font-medium text-ink-800 dark:text-ink-200">
-              <TokenText item={summary.tokens.cache_read} />
-            </dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <dt className="flex min-w-0 items-center gap-1.5 text-ink-600 dark:text-ink-400">
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-amber-400 dark:bg-amber-500" />
-              <span className="truncate">Cache written</span>
-            </dt>
-            <dd className="text-right font-medium text-ink-800 dark:text-ink-200">
-              <TokenText item={summary.tokens.cache_write} />
-            </dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <dt className="flex min-w-0 items-center gap-1.5 text-ink-600 dark:text-ink-400">
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-sky-500" />
-              <span className="truncate">New input</span>
-            </dt>
-            <dd className="text-right font-medium text-ink-800 dark:text-ink-200">
-              <TokenText item={summary.tokens.input_new} />
-            </dd>
-          </div>
-        </dl>
-      </div>
-    </div>
-  );
-}
-
 function GroupRow({
   group,
   share,
@@ -542,10 +378,10 @@ function GroupRow({
           </span>
         </div>
         {share !== null && (
-          <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800/90">
+          <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden rounded-sm bg-ink-100 dark:bg-ink-800/90">
             <div
-              className="h-full rounded-full bg-signal-500/75 dark:bg-signal-400/75"
-              style={{ width: `${Math.max(3, Math.round(share * 100))}%` }}
+              className="h-full rounded-sm bg-sky-700 dark:bg-sky-500"
+              style={{ width: `${share * 100}%` }}
             />
           </div>
         )}

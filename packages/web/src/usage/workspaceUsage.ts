@@ -10,6 +10,7 @@ import {
   WORKSPACE_USAGE_DIMENSIONS,
   type UsageSummaryDto,
   type UsageTokens,
+  type UsageValue,
   type WorkspaceUsageDayDto,
   type WorkspaceUsageDimension,
   type WorkspaceUsagePeriod,
@@ -66,9 +67,9 @@ export const METRIC_LABEL: Readonly<Record<ChartMetric, string>> = {
 export const MAX_STACKED_SERIES = 5;
 export const OTHER_SERIES_KEY = "__other__";
 
-export type BarSwatch = "sky" | "signal" | "teal" | "amber" | "emerald" | "stone";
+export type BarSwatch = "sky" | "signal" | "teal" | "amber" | "violet" | "stone";
 
-export const SERIES_SWATCHES: readonly BarSwatch[] = ["sky", "signal", "teal", "amber", "emerald"];
+export const SERIES_SWATCHES: readonly BarSwatch[] = ["sky", "teal", "amber", "violet", "signal"];
 
 export const EMPTY_SUMMARY: UsageSummaryDto = {
   runs: 0,
@@ -92,6 +93,16 @@ export function metricTokensOf(tokens: UsageTokens, metric: ChartMetric): number
     return Math.max(0, input - cacheRead) + output;
   }
   return input + output;
+}
+
+/** Keep unknown values distinct from zero even though neither has any height in a chart. */
+export function metricValue(tokens: UsageTokens, metric: ChartMetric): UsageValue {
+  const { input, output, cache_read } = tokens;
+  if (metric === "output") return output;
+  if (input.value === null && output.value === null) return { value: null, status: "unknown" };
+  const complete = input.status === "complete" && output.status === "complete"
+    && (metric !== "uncached" || cache_read.status === "complete");
+  return { value: metricTokensOf(tokens, metric), status: complete ? "complete" : "partial" };
 }
 
 export interface TokenKindSplit {
@@ -260,6 +271,7 @@ export interface ChartDayBar {
   readonly fullDate: string;
   readonly summary: UsageSummaryDto;
   readonly totalTokens: number;
+  readonly value: UsageValue;
   /** Stacked segments ordered from bottom (`y = 0`) to top, summing to `totalTokens`. */
   readonly segments: readonly BarSegment[];
 }
@@ -274,29 +286,50 @@ export interface BuiltDailyChart {
   readonly activeDayCount: number;
 }
 
-function tokenKindLegendAndSegments(
-  tokens: UsageTokens,
-  metric: ChartMetric,
-): { readonly segments: readonly BarSegment[]; readonly anyUnsplit: boolean } {
-  const split = splitTokenKinds(tokens);
-  const anyUnsplit = !split.inputNewComplete && split.inputNewOrUnsplit > 0;
-  const newLabel = anyUnsplit ? "New / unsplit input" : "New input";
+export interface TokenPart {
+  readonly key: keyof UsageTokens;
+  readonly label: string;
+  readonly swatch: BarSwatch;
+  readonly item: UsageValue;
+  readonly detail: string;
+}
 
-  const candidates: BarSegment[] = [];
+// A model split can report more cache tokens than its share of input. Draw only the portion
+// inside the input total, and mark it partial instead of overstating the stack.
+const cachePart = (value: UsageValue, bounded: number): UsageValue =>
+  value.value === null || value.value === bounded ? value : { value: bounded, status: "partial" };
+
+/** The bars, their legend and the breakdown share one set of included kinds and colors. */
+export function tokenPartsForMetric(tokens: UsageTokens, metric: ChartMetric): TokenPart[] {
+  const split = splitTokenKinds(tokens);
+  const parts: TokenPart[] = [];
   if (metric !== "output") {
-    candidates.push(
-      { key: "token:input_new", label: newLabel, swatch: "sky", tokens: split.inputNewOrUnsplit },
-      { key: "token:cache_write", label: "Cache written", swatch: "amber", tokens: split.cacheWrite },
-    );
+    const unsplit = !split.inputNewComplete || tokens.input.status !== "complete";
+    parts.push({
+      key: "input_new",
+      label: unsplit ? "New / unsplit input" : "New input",
+      swatch: "sky",
+      item: {
+        value: tokens.input.value === null ? null : split.inputNewOrUnsplit,
+        status: tokens.input.value === null ? "unknown" : unsplit ? "partial" : tokens.input_new.status,
+      },
+      detail: unsplit ? "This includes input with no reported cache breakdown." : "This input was neither read from nor written to the cache.",
+    }, {
+      key: "cache_write", label: "Cache written", swatch: "amber", item: cachePart(tokens.cache_write, split.cacheWrite),
+      detail: "Cache writes are priced at the 5-minute rate as a lower bound.",
+    });
   }
-  candidates.push({ key: "token:output", label: "Output", swatch: "signal", tokens: split.output });
+  parts.push({
+    key: "output", label: "Output", swatch: "signal", item: tokens.output,
+    detail: "This includes generated output and reasoning tokens.",
+  });
   if (metric === "all") {
-    candidates.push({ key: "token:cache_read", label: "Cache read", swatch: "stone", tokens: split.cacheRead });
+    parts.push({
+      key: "cache_read", label: "Cache read", swatch: "teal", item: cachePart(tokens.cache_read, split.cacheRead),
+      detail: "These tokens came from the prompt cache.",
+    });
   }
-  return {
-    segments: candidates.filter((seg) => seg.tokens > 0),
-    anyUnsplit,
-  };
+  return parts;
 }
 
 function rankSeriesByMetric(
@@ -331,64 +364,38 @@ export function buildDailyUsageChart(
 
   const useTokenKindStack = breakdown === "token_kind" || selectedSeriesKey !== null;
 
-  if (breakdown !== "token_kind") {
-    const ranked = rankSeriesByMetric(seriesListForDimension(data, breakdown), metric);
-    ranked.forEach((item, index) => {
-      const isUnreported = item.key === "no_model" || item.key === "no_runtime";
-      const swatch = !isUnreported && index < MAX_STACKED_SERIES ? (SERIES_SWATCHES[index] ?? "stone") : "stone";
-      swatchBySeriesKey.set(item.key, swatch);
-    });
-  }
+  const ranked = breakdown === "token_kind" ? [] : rankSeriesByMetric(seriesListForDimension(data, breakdown), metric);
+  const topSeries = ranked.filter((item) => item.key !== "no_model" && item.key !== "no_runtime").slice(0, MAX_STACKED_SERIES);
+  topSeries.forEach((item, index) => swatchBySeriesKey.set(item.key, SERIES_SWATCHES[index] ?? "stone"));
 
   let bars: ChartDayBar[];
   let legend: LegendEntry[];
 
   if (useTokenKindStack) {
-    let sawUnsplit = false;
+    const scope = ranked.find((item) => item.key === selectedSeriesKey)?.summary ?? data.total;
+    legend = tokenPartsForMetric(scope.tokens, metric).map(({ key, label, swatch }) => ({
+      key: `token:${key}`, label, swatch, selectableSeriesKey: null,
+    }));
     bars = data.days.map((day) => {
       let summary = day.total;
       if (selectedSeriesKey !== null && breakdown !== "token_kind") {
         const found = daySlicesForDimension(day, breakdown).find((slice) => slice.key === selectedSeriesKey);
         summary = found?.summary ?? EMPTY_SUMMARY;
       }
-      const { segments, anyUnsplit } = tokenKindLegendAndSegments(summary.tokens, metric);
-      if (anyUnsplit) sawUnsplit = true;
-      const totalTokens = metricTokensOf(summary.tokens, metric);
+      const segments = tokenPartsForMetric(summary.tokens, metric).flatMap(({ key, label, swatch, item }) =>
+        item.value !== null && item.value > 0 ? [{ key: `token:${key}`, label, swatch, tokens: item.value }] : [],
+      );
       return {
         date: day.date,
         shortDate: formatShortUsageDate(day.date),
         fullDate: formatFullUsageDate(day.date),
         summary,
-        totalTokens,
+        totalTokens: metricTokensOf(summary.tokens, metric),
+        value: metricValue(summary.tokens, metric),
         segments,
       };
     });
-
-    const newLabel = sawUnsplit ? "New / unsplit input" : "New input";
-    legend = [
-      ...(metric === "output"
-        ? []
-        : [
-            { key: "token:input_new", label: newLabel, swatch: "sky" as const, selectableSeriesKey: null },
-            { key: "token:cache_write", label: "Cache written", swatch: "amber" as const, selectableSeriesKey: null },
-          ]),
-      { key: "token:output", label: "Output", swatch: "signal" as const, selectableSeriesKey: null },
-      ...(metric === "all"
-        ? [{ key: "token:cache_read", label: "Cache read", swatch: "stone" as const, selectableSeriesKey: null }]
-        : []),
-    ];
   } else {
-    const ranked = rankSeriesByMetric(seriesListForDimension(data, breakdown), metric);
-    const topSeries = ranked.filter((item) => item.key !== "no_model" && item.key !== "no_runtime").slice(0, MAX_STACKED_SERIES);
-    // Reassign top swatches strictly to the top named series in rank order so colors never collide.
-    swatchBySeriesKey.clear();
-    topSeries.forEach((item, index) => {
-      swatchBySeriesKey.set(item.key, SERIES_SWATCHES[index] ?? "stone");
-    });
-    for (const item of ranked) {
-      if (!swatchBySeriesKey.has(item.key)) swatchBySeriesKey.set(item.key, "stone");
-    }
-
     const topKeySet = new Set(topSeries.map((item) => item.key));
     const otherCount = ranked.length - topSeries.length;
     const otherLabel =
@@ -433,13 +440,15 @@ export function buildDailyUsageChart(
       }
 
       const segmentSum = segments.reduce((sum, seg) => sum + seg.tokens, 0);
-      const totalTokens = slices.length > 0 ? segmentSum : metricTokensOf(day.total.tokens, metric);
+      const value = metricValue(day.total.tokens, metric);
+      const totalTokens = slices.length > 0 ? segmentSum : value.value ?? 0;
       return {
         date: day.date,
         shortDate: formatShortUsageDate(day.date),
         fullDate: formatFullUsageDate(day.date),
         summary: day.total,
         totalTokens,
+        value: value.value === null || value.value === totalTokens ? value : { value: totalTokens, status: "partial" },
         segments,
       };
     });
@@ -491,6 +500,7 @@ export interface RankedBreakdownRow {
   readonly label: string;
   readonly swatch: BarSwatch;
   readonly metricTokens: number;
+  readonly value: UsageValue;
   /** `0`..`100` share of the active scope's metric tokens. */
   readonly sharePercent: number;
 }
@@ -564,6 +574,7 @@ export function buildActiveUsageScope(
       label: seriesDisplayLabel(item),
       swatch: swatchBySeriesKey.get(item.key) ?? "stone",
       metricTokens,
+      value: metricValue(item.summary.tokens, metric),
       sharePercent,
     };
   });
@@ -580,4 +591,12 @@ export function formatSharePercent(percent: number): string {
 
 export function formatCompactTokens(count: number): string {
   return compactCount(count);
+}
+
+/** A gap in reporting must never look like a drop to zero in a summary trend. */
+export function trendPoints(values: readonly (number | null)[]): string | null {
+  if (values.length < 2 || values.includes(null)) return null;
+  const max = Math.max(...values.map((value) => value ?? 0));
+  if (max <= 0) return null;
+  return values.map((value, index) => `${100 * index / (values.length - 1)},${30 - 28 * (value ?? 0) / max}`).join(" ");
 }

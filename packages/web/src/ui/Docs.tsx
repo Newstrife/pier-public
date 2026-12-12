@@ -448,6 +448,33 @@ export function Docs({
     (filter.home === "all" && filter.query.trim() === "" && serverHasUnreadDocs);
   const waitingForDocInbox = filter.unreadOnly && docInboxResponse === undefined;
 
+  // On a phone it sits beside the search field; the after: box stretches its touch target to 44px.
+  const unreadPill = (
+    <button
+      type="button"
+      aria-pressed={filter.unreadOnly}
+      onClick={() => setFilter((current) => ({ ...current, unreadOnly: !current.unreadOnly }))}
+      className={`relative inline-flex h-6 items-center justify-center gap-1.5 rounded-md border px-2 sm:px-2.5 text-xs font-medium transition-colors max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-[11px] ${
+        filter.unreadOnly
+          ? "border-amber-500/60 bg-amber-50 text-amber-950 shadow-2xs dark:border-amber-400/50 dark:bg-amber-950/50 dark:text-amber-100"
+          : "border-ink-200 bg-white text-ink-700 shadow-2xs hover:bg-ink-50 hover:text-ink-950 dark:border-ink-700 dark:bg-ink-800/70 dark:text-ink-200 dark:hover:bg-ink-800"
+      }`}
+    >
+      <span>Unread</span>
+      {arranged.counts.unreadInStatus > 0 && (
+        <span
+          className={`inline-flex min-w-4 items-center justify-center rounded px-1 text-center font-mono text-[11px] leading-4 font-semibold tabular-nums ${
+            filter.unreadOnly
+              ? "bg-amber-500 text-white"
+              : "bg-ink-200/90 text-ink-700 dark:bg-ink-700 dark:text-ink-100"
+          }`}
+        >
+          {arranged.counts.unreadInStatus}
+        </span>
+      )}
+    </button>
+  );
+
   return (
     <>
       <header className={HEADER}>
@@ -568,73 +595,79 @@ export function Docs({
             <>
               <div className="space-y-2.5">
                 {folder !== undefined && <DocFolderBreadcrumb folder={folder} status={status} current />}
+                {/* On a phone: search and Unread on one line, the three pickers on the next (T-355); wider, one wrapping row. */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex min-w-0 flex-1 basis-56 items-center">
-                    <span className="pointer-events-none absolute left-2.5 flex items-center">
-                      <SearchIcon />
-                    </span>
-                    <input
-                      type="search"
-                      aria-label="Search Docs"
-                      placeholder="Search title, D-n, #channel, @author…"
-                      value={filter.query}
-                      onChange={(event) => setFilter((current) => ({ ...current, query: event.target.value }))}
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape" && filter.query !== "" && !isImeComposing(event.nativeEvent)) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setFilter((current) => ({ ...current, query: "" }));
+                  <div className="flex min-w-0 basis-full items-center gap-2 sm:contents">
+                    <div className="relative flex min-w-0 flex-1 basis-56 items-center">
+                      <span className="pointer-events-none absolute left-2.5 flex items-center">
+                        <SearchIcon />
+                      </span>
+                      <input
+                        type="search"
+                        aria-label="Search Docs"
+                        placeholder="Search title, D-n, #channel, @author…"
+                        value={filter.query}
+                        onChange={(event) => setFilter((current) => ({ ...current, query: event.target.value }))}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape" && filter.query !== "" && !isImeComposing(event.nativeEvent)) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setFilter((current) => ({ ...current, query: "" }));
+                          }
+                        }}
+                        className={`${FIELD} w-full pl-8 ${filter.query !== "" ? "pr-8" : ""}`}
+                      />
+                      {filter.query !== "" && (
+                        <button
+                          type="button"
+                          aria-label="Clear search"
+                          onClick={() => setFilter((current) => ({ ...current, query: "" }))}
+                          className={`${ICON_BUTTON_SM} absolute right-1`}
+                        >
+                          <Icon name="close" className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {showUnreadPill && <div className="flex shrink-0 sm:hidden">{unreadPill}</div>}
+                  </div>
+                  <div className="flex min-w-0 basis-full items-center gap-2 sm:contents">
+                    {arranged.homeOptions.length > 0 && (
+                      <Select
+                        label="Filter Docs by Home channel"
+                        value={effectiveHomeFilter}
+                        options={arranged.homeOptions}
+                        onChange={(home) => setFilter((current) => ({ ...current, home }))}
+                        className={`${FIELD} max-w-full min-w-36 max-sm:min-w-0 max-sm:px-2 max-sm:text-sm`}
+                      />
+                    )}
+                    {hasFolders && (
+                      <Select
+                        label="Filter Docs by folder"
+                        value={folderPickerValue}
+                        options={folderPickerOptions}
+                        onChange={(value) =>
+                          goTo(
+                            { folder: value === "all" ? undefined : value === "unfiled" ? null : value.slice("folder:".length) },
+                            "push",
+                          )
                         }
-                      }}
-                      className={`${FIELD} w-full pl-8 ${filter.query !== "" ? "pr-8" : ""}`}
-                    />
-                    {filter.query !== "" && (
-                      <button
-                        type="button"
-                        aria-label="Clear search"
-                        onClick={() => setFilter((current) => ({ ...current, query: "" }))}
-                        className={`${ICON_BUTTON_SM} absolute right-1`}
-                      >
-                        <Icon name="close" className="size-3.5" />
+                        className={`${FIELD} max-w-full min-w-36 max-sm:min-w-0 max-sm:px-2 max-sm:text-sm ${foldersHidden ? "" : "md:hidden"}`}
+                      />
+                    )}
+                    {hasFolders && foldersHidden && (
+                      <button type="button" className={`${QUIET_BUTTON} max-md:hidden`} onClick={() => hideFolders(false)}>
+                        <Icon name="folder" className="size-3.5" />
+                        <span>Show folders</span>
                       </button>
                     )}
+                    <Select
+                      label="Sort Docs"
+                      value={filter.sort}
+                      options={SORT_OPTIONS}
+                      onChange={(sort) => setFilter((current) => ({ ...current, sort }))}
+                      className={`${FIELD} max-w-full min-w-40 max-sm:min-w-0 max-sm:px-2 max-sm:text-sm`}
+                    />
                   </div>
-                  {arranged.homeOptions.length > 0 && (
-                    <Select
-                      label="Filter Docs by Home channel"
-                      value={effectiveHomeFilter}
-                      options={arranged.homeOptions}
-                      onChange={(home) => setFilter((current) => ({ ...current, home }))}
-                      className={`${FIELD} max-w-full min-w-36`}
-                    />
-                  )}
-                  {hasFolders && (
-                    <Select
-                      label="Filter Docs by folder"
-                      value={folderPickerValue}
-                      options={folderPickerOptions}
-                      onChange={(value) =>
-                        goTo(
-                          { folder: value === "all" ? undefined : value === "unfiled" ? null : value.slice("folder:".length) },
-                          "push",
-                        )
-                      }
-                      className={`${FIELD} max-w-full min-w-36 ${foldersHidden ? "" : "md:hidden"}`}
-                    />
-                  )}
-                  {hasFolders && foldersHidden && (
-                    <button type="button" className={`${QUIET_BUTTON} max-md:hidden`} onClick={() => hideFolders(false)}>
-                      <Icon name="folder" className="size-3.5" />
-                      <span>Show folders</span>
-                    </button>
-                  )}
-                  <Select
-                    label="Sort Docs"
-                    value={filter.sort}
-                    options={SORT_OPTIONS}
-                    onChange={(sort) => setFilter((current) => ({ ...current, sort }))}
-                    className={`${FIELD} max-w-full min-w-40`}
-                  />
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -670,31 +703,7 @@ export function Docs({
                     })}
                   </div>
 
-                  {showUnreadPill && (
-                    <button
-                      type="button"
-                      aria-pressed={filter.unreadOnly}
-                      onClick={() => setFilter((current) => ({ ...current, unreadOnly: !current.unreadOnly }))}
-                      className={`inline-flex h-6 items-center justify-center gap-1.5 rounded-md border px-2 sm:px-2.5 text-xs font-medium transition-colors ${
-                        filter.unreadOnly
-                          ? "border-amber-500/60 bg-amber-50 text-amber-950 shadow-2xs dark:border-amber-400/50 dark:bg-amber-950/50 dark:text-amber-100"
-                          : "border-ink-200 bg-white text-ink-700 shadow-2xs hover:bg-ink-50 hover:text-ink-950 dark:border-ink-700 dark:bg-ink-800/70 dark:text-ink-200 dark:hover:bg-ink-800"
-                      }`}
-                    >
-                      <span>Unread</span>
-                      {arranged.counts.unreadInStatus > 0 && (
-                        <span
-                          className={`inline-flex min-w-4 items-center justify-center rounded px-1 text-center font-mono text-[11px] leading-4 font-semibold tabular-nums ${
-                            filter.unreadOnly
-                              ? "bg-amber-500 text-white"
-                              : "bg-ink-200/90 text-ink-700 dark:bg-ink-700 dark:text-ink-100"
-                          }`}
-                        >
-                          {arranged.counts.unreadInStatus}
-                        </span>
-                      )}
-                    </button>
-                  )}
+                  {showUnreadPill && <div className="flex max-sm:hidden">{unreadPill}</div>}
                 </div>
               </div>
 

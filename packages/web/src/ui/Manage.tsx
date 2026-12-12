@@ -19,6 +19,7 @@ import {
 import { repeatingWakes, thenEvery } from "../runs/wakesSummary.ts";
 import { hashForConversation, hashForTarget, MANAGE_USAGE_HASH } from "../routes.ts";
 import { filterTimeZoneOptions, listTimeZoneOptions, type TimeZoneOption } from "../time.ts";
+import { metricValue } from "../usage/workspaceUsage.ts";
 import {
   BackLink,
   FIELD,
@@ -103,7 +104,7 @@ function OwnerManage({ pairCode }: { readonly pairCode: string | undefined }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-4xl space-y-5 px-3 py-3.5 sm:px-5 sm:py-4">
-        <TokenUsageEntry summary={usageSummary} />
+        <TokenUsageEntry summary={usageSummary} days={usageQuery.data?.days.map(({ total }) => metricValue(total.tokens, "all").value) ?? []} />
 
         <Computers
           key={pairCode}
@@ -377,7 +378,8 @@ function DisplayTimeZoneSection() {
   );
 }
 
-function TokenUsageEntry({ summary }: { readonly summary: string }) {
+function TokenUsageEntry({ summary, days }: { readonly summary: string; readonly days: readonly (number | null)[] }) {
+  const max = Math.max(0, ...days.map((value) => value ?? 0));
   return (
     <a
       href={MANAGE_USAGE_HASH}
@@ -390,6 +392,13 @@ function TokenUsageEntry({ summary }: { readonly summary: string }) {
         </span>
         <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>
       </span>
+      {max > 0 && !days.includes(null) && (
+        <span aria-hidden="true" className="ml-auto flex h-6 w-20 shrink-0 items-end gap-0.5 sm:w-28">
+          {days.map((value, index) => (
+            <span key={index} className="flex-1 rounded-t-xs bg-sky-700 dark:bg-sky-500" style={{ height: `${(value ?? 0) / max * 100}%` }} />
+          ))}
+        </span>
+      )}
       <Icon
         name="next"
         className="size-4 shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5 group-hover:text-ink-600 dark:text-ink-500 dark:group-hover:text-ink-300"

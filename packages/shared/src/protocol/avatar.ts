@@ -318,22 +318,25 @@ interface HorizontalSpan {
   readonly xEnd: number;
 }
 
+interface ExpressionSpec {
+  readonly name: Exclude<AvatarExpression, "normal">;
+  readonly y: number;
+  readonly rows: readonly string[];
+}
+
 interface SpeciesSpec {
   readonly name: AvatarSpecies;
   readonly rows: readonly string[];
   /** Row directly above the top of the head, used to anchor headgear cleanly. */
   readonly headY?: number;
   readonly allowedHead: readonly Exclude<AvatarHeadgear, "none">[];
-  readonly allowedExpressions: readonly Exclude<AvatarExpression, "normal">[];
-  readonly sparklePoints?: readonly Point[];
-  readonly winkPixels?: readonly { readonly x: number; readonly y: number; readonly slot: AvatarSlot }[];
-  readonly glassesPixels?: readonly { readonly x: number; readonly y: number; readonly slot: AvatarSlot }[];
+  /** Keep these in seed order so existing critters keep the same expression. */
+  readonly expressions: readonly ExpressionSpec[];
   readonly blushPoints?: readonly Point[];
   readonly scarf?: readonly HorizontalSpan[];
 }
 
-const CHAR_TO_SLOT: Readonly<Record<string, Cell>> = {
-  ".": null,
+const CHAR_TO_SLOT: Readonly<Record<string, AvatarSlot>> = {
   p: "primary",
   s: "shade",
   c: "cream",
@@ -345,43 +348,45 @@ const CHAR_TO_SLOT: Readonly<Record<string, Cell>> = {
   l: "leaf",
 };
 
+const SPARKLE: ExpressionSpec = {
+  name: "sparkle",
+  y: 4,
+  rows: ["..wkcppwkc..", "..kkkppkkk..", "..pkw..pkw.."],
+};
+const WINK: ExpressionSpec = {
+  name: "wink",
+  y: 4,
+  rows: [".......ppk..", ".......kkp..", ".......ppk.."],
+};
+const GLASSES: ExpressionSpec = {
+  name: "glasses",
+  y: 4,
+  rows: ["..fwffffwf..", "..kkk..kkk..", "..ppp..ppp.."],
+};
+
 const DEFAULT_SPECIES: SpeciesSpec = {
   name: "squid",
   rows: [
     "............",
     "............",
     "....pppp....",
-    "...ppppcp...",
-    "..pppppppp..",
-    ".sppkppkpps.",
-    "..pppppppp..",
-    "..pppppppp..",
-    "...pppppp...",
-    "..s.p..p.s..",
-    ".s.p...p..s.",
-    "............",
+    "..pppppcpp..",
+    ".pcccppcccp.",
+    ".pckcppckcp.",
+    ".pckcppckcp.",
+    "spppckkcppps",
+    ".ppppccpppp.",
+    "..spppppps..",
+    ".sp.p..p.ps.",
+    "....s..s....",
   ],
   headY: 1,
   allowedHead: ["sailor", "beret", "bucket", "kelp", "beacon"],
-  allowedExpressions: ["sparkle", "wink", "glasses"],
-  sparklePoints: [
-    { x: 4, y: 4 },
-    { x: 7, y: 4 },
-  ],
-  winkPixels: [{ x: 7, y: 5, slot: "shade" }],
-  glassesPixels: [
-    { x: 3, y: 5, slot: "frame" },
-    { x: 5, y: 5, slot: "frame" },
-    { x: 6, y: 5, slot: "frame" },
-    { x: 8, y: 5, slot: "frame" },
-  ],
-  blushPoints: [
-    { x: 3, y: 6 },
-    { x: 8, y: 6 },
-  ],
+  expressions: [SPARKLE, WINK, GLASSES],
+  blushPoints: [{ x: 2, y: 7 }, { x: 9, y: 7 }],
   scarf: [
-    { y: 8, xStart: 3, xEnd: 8 },
-    { y: 9, xStart: 4, xEnd: 4 },
+    { y: 8, xStart: 2, xEnd: 9 },
+    { y: 9, xStart: 7, xEnd: 7 },
   ],
 };
 
@@ -391,35 +396,27 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
     name: "cat",
     rows: [
       "............",
-      "............",
-      "....p....p..",
-      "....pp..pp..",
-      "....pkppkp..",
-      "...ppkppkpp.",
-      ".s.ppccccpp.",
-      ".s..pppppp..",
-      ".ss.ppccpp..",
-      "..sspssssp..",
-      "....s....s..",
+      "...p......p.",
+      "...pp....pp.",
+      "...pbppppbp.",
+      "...pccppccp.",
+      "...pckppckp.",
+      ".s.pppkkppp.",
+      ".p.ppcbbcpp.",
+      ".ps.ppccpp..",
+      "..ssspccps..",
+      "....ss..ss..",
       "............",
     ],
     allowedHead: [],
-    allowedExpressions: ["sparkle", "wink"],
-    sparklePoints: [
-      { x: 5, y: 4 },
-      { x: 8, y: 4 },
+    expressions: [
+      { name: "sparkle", y: 4, rows: ["....wk..wk..", "....kk..kk.."] },
+      { name: "wink", y: 4, rows: ["........kp..", ".......kpk.."] },
     ],
-    winkPixels: [
-      { x: 8, y: 4, slot: "primary" },
-      { x: 8, y: 5, slot: "shade" },
-    ],
-    blushPoints: [
-      { x: 4, y: 6 },
-      { x: 9, y: 6 },
-    ],
+    blushPoints: [{ x: 4, y: 6 }, { x: 9, y: 6 }],
     scarf: [
-      { y: 7, xStart: 4, xEnd: 9 },
-      { y: 8, xStart: 8, xEnd: 8 },
+      { y: 8, xStart: 4, xEnd: 9 },
+      { y: 9, xStart: 8, xEnd: 8 },
     ],
   },
   {
@@ -428,22 +425,22 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
       "............",
       "............",
       "....pppp....",
-      "...pppppp...",
-      "...pccccp...",
-      "...pcckcpaa.",
-      "...pccccpa..",
-      "..sppccpps..",
-      "..sppccpps..",
-      "...sppppss..",
-      "....a..a....",
-      "............",
+      "...ppccpp...",
+      "..ppcckcaa..",
+      "s.ppcckcaaak",
+      "sppccccckk..",
+      ".spppcccaa..",
+      ".spppccccs..",
+      "..spppccps..",
+      "...spppps...",
+      "...aa..aa...",
     ],
     headY: 1,
     allowedHead: ["sailor", "beret", "bucket", "beacon"],
-    allowedExpressions: [],
+    expressions: [],
     blushPoints: [{ x: 5, y: 6 }],
     scarf: [
-      { y: 7, xStart: 3, xEnd: 8 },
+      { y: 7, xStart: 3, xEnd: 7 },
       { y: 8, xStart: 4, xEnd: 4 },
     ],
   },
@@ -451,61 +448,45 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
     name: "crab",
     rows: [
       "............",
-      "..........a.",
-      ".aa......aa.",
-      "..a..pp..a..",
-      ".sppkppkpps.",
-      "..ppkppkcp..",
-      "..pppppppp..",
-      "..ppccccpp..",
-      "...ssssss...",
-      "..s.s..s.s..",
-      ".s..s..s..s.",
+      ".........a.a",
+      "a.a......aaa",
+      "aaa.pppp..a.",
+      ".apccppccpa.",
+      "..pckppckp..",
+      ".pppppppppp.",
+      "..ppkcckpp..",
+      "..pppkkppp..",
+      ".sspsssspss.",
+      ".s.s....s.s.",
       "............",
     ],
     headY: 2,
     allowedHead: ["sailor", "kelp", "beacon"],
-    allowedExpressions: ["wink", "glasses"],
-    winkPixels: [
-      { x: 7, y: 4, slot: "primary" },
-      { x: 7, y: 5, slot: "shade" },
+    expressions: [
+      { name: "wink", y: 4, rows: [".......pkp..", ".......kpk.."] },
+      GLASSES,
     ],
-    glassesPixels: [
-      { x: 4, y: 4, slot: "primary" },
-      { x: 7, y: 4, slot: "primary" },
-      { x: 3, y: 5, slot: "frame" },
-      { x: 5, y: 5, slot: "frame" },
-      { x: 6, y: 5, slot: "frame" },
-      { x: 8, y: 5, slot: "frame" },
-    ],
-    blushPoints: [
-      { x: 3, y: 6 },
-      { x: 8, y: 6 },
-    ],
+    blushPoints: [{ x: 2, y: 6 }, { x: 9, y: 6 }],
   },
   {
     name: "buoy",
     rows: [
-      ".....a......",
+      ".......aa...",
+      "......faa...",
       ".....f......",
-      "...pppppp...",
-      "..pffffffp..",
-      "..pfkcckfp..",
-      "..pfkcckfp..",
-      "..pffffffp..",
-      "...ssssss...",
-      "..sppapppps.",
-      "..sppppppps.",
-      "...s....s...",
-      "............",
+      "..pppppppp..",
+      ".pffffffffp.",
+      ".pfcffffcfp.",
+      "spfcffffcfps",
+      "spfffccfffps",
+      ".pffffffffp.",
+      "..pppppppp..",
+      "..sssaasss..",
+      "...ss..ss...",
     ],
     allowedHead: [],
-    allowedExpressions: ["wink"],
-    winkPixels: [
-      { x: 4, y: 4, slot: "cream" },
-      { x: 7, y: 4, slot: "cream" },
-      { x: 5, y: 5, slot: "frame" },
-      { x: 6, y: 5, slot: "frame" },
+    expressions: [
+      { name: "wink", y: 5, rows: [".......ccf..", ".......fff.."] },
     ],
   },
   {
@@ -513,80 +494,66 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
     rows: [
       "............",
       "............",
-      "..s......s..",
+      ".ss......ss.",
       ".spppppppps.",
-      "..pckcckcp..",
-      "..pckcckcp..",
-      "..pcckkccp..",
-      "..spppppps..",
-      "..spppppps..",
-      "..sppccpps..",
-      "...s....s...",
-      "............",
+      ".ppccppccpp.",
+      ".pckcccckcp.",
+      ".pccckkcccp.",
+      "..pccbbccp..",
+      "..pppccppp..",
+      "..pssccssp..",
+      "...pccccp...",
+      "....s..s....",
     ],
     headY: 2,
     allowedHead: ["kelp", "sailor", "beret", "beacon"],
-    allowedExpressions: ["wink", "glasses"],
-    winkPixels: [
-      { x: 7, y: 4, slot: "cream" },
-      { x: 7, y: 5, slot: "shade" },
+    expressions: [
+      { name: "wink", y: 4, rows: ["........k...", ".......kck.."] },
+      GLASSES,
     ],
-    glassesPixels: [
-      { x: 4, y: 4, slot: "cream" },
-      { x: 7, y: 4, slot: "cream" },
-      { x: 3, y: 5, slot: "frame" },
-      { x: 5, y: 5, slot: "frame" },
-      { x: 6, y: 5, slot: "frame" },
-      { x: 8, y: 5, slot: "frame" },
-    ],
-    blushPoints: [
-      { x: 3, y: 6 },
-      { x: 8, y: 6 },
-    ],
+    blushPoints: [{ x: 2, y: 6 }, { x: 9, y: 6 }],
     scarf: [
-      { y: 7, xStart: 3, xEnd: 8 },
-      { y: 8, xStart: 4, xEnd: 6 },
+      { y: 8, xStart: 3, xEnd: 8 },
+      { y: 9, xStart: 7, xEnd: 7 },
     ],
   },
   {
     name: "angler",
     rows: [
-      "............",
-      "....ss......",
-      "..a...s.....",
-      "......s.....",
-      "....pppp....",
-      "...pcpppp..s",
-      "..ppkpppppss",
-      "..ppcccpppss",
-      "...sppppss.s",
-      "....ssss....",
-      "............",
+      "....sss.....",
+      "...s...s....",
+      "..awa..s....",
+      "..aaa.ppp...",
+      "....ppppp...",
+      "..ppcccppp.s",
+      ".pppkccpppss",
+      ".pppkccpppss",
+      ".kckckkppp.s",
+      ".kkkkcpps...",
+      "..cccsss....",
       "............",
     ],
     allowedHead: [],
-    allowedExpressions: ["sparkle"],
-    sparklePoints: [{ x: 4, y: 5 }],
+    expressions: [{ name: "sparkle", y: 5, rows: ["....wkk.....", "....kkk.....", "....ckw....."] }],
   },
   {
     name: "whale",
     rows: [
-      "....w.w.....",
-      ".....w......",
-      "............",
-      "...pppppp...",
-      "..pcpppppp..",
-      "..pppppppp..",
-      "..ppkppppp.p",
-      "..ppppppppp.",
-      "..ccccccss..",
-      "...cccccs...",
-      "............",
+      "..aa.aa.....",
+      "..aaaaa.....",
+      "...aaa......",
+      "....a.......",
+      "..ppppp.....",
+      ".ppcccpp.p.p",
+      ".pckccpp.ppp",
+      ".pccccppppp.",
+      ".kpppkppps..",
+      ".ckkkccps...",
+      "..cccccs....",
       "............",
     ],
     allowedHead: [],
-    allowedExpressions: ["sparkle"],
-    sparklePoints: [{ x: 4, y: 5 }],
+    expressions: [{ name: "sparkle", y: 5, rows: ["...wkk......", "...kkk......", "...cwc......"] }],
     blushPoints: [{ x: 5, y: 7 }],
   },
   {
@@ -596,36 +563,22 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
       "............",
       "....pppp....",
       "...pcpppp...",
+      ".pcccppcccp.",
+      ".pckcppckcp.",
+      "spckcppckcps",
+      ".pppkkkkppp.",
+      "..pppbbppp..",
       "..pppppppp..",
-      "..ppkppkpp..",
-      ".spppppppps.",
-      "..pppppppp..",
-      "..pppppppp..",
-      "..pspspsps..",
+      "..ppsppspp..",
       "..p..p..p...",
-      "............",
     ],
     headY: 1,
     allowedHead: ["sailor", "beret", "bucket", "kelp", "beacon"],
-    allowedExpressions: ["sparkle", "wink", "glasses"],
-    sparklePoints: [
-      { x: 4, y: 4 },
-      { x: 7, y: 4 },
-    ],
-    winkPixels: [{ x: 7, y: 5, slot: "shade" }],
-    glassesPixels: [
-      { x: 3, y: 5, slot: "frame" },
-      { x: 5, y: 5, slot: "frame" },
-      { x: 6, y: 5, slot: "frame" },
-      { x: 8, y: 5, slot: "frame" },
-    ],
-    blushPoints: [
-      { x: 3, y: 6 },
-      { x: 8, y: 6 },
-    ],
+    expressions: [SPARKLE, WINK, GLASSES],
+    blushPoints: [{ x: 2, y: 7 }, { x: 9, y: 7 }],
     scarf: [
-      { y: 7, xStart: 2, xEnd: 9 },
-      { y: 8, xStart: 3, xEnd: 3 },
+      { y: 9, xStart: 2, xEnd: 9 },
+      { y: 10, xStart: 3, xEnd: 3 },
     ],
   },
 ];
@@ -678,6 +631,23 @@ function setSpan(grid: MutableGrid, y: number, xStart: number, xEnd: number, slo
   }
 }
 
+// Dots leave the pixels beneath a face, accessory or outfit untouched.
+function overlayRows<Slot extends string>(
+  grid: (Slot | null)[][],
+  rows: readonly string[],
+  map: Readonly<Record<string, Slot>>,
+  yOffset = 0,
+): void {
+  for (const [y, row] of rows.entries()) {
+    const target = grid[y + yOffset];
+    if (target === undefined) continue;
+    for (let x = 0; x < row.length; x += 1) {
+      const slot = map[row.charAt(x)];
+      if (slot !== undefined) target[x] = slot;
+    }
+  }
+}
+
 function decodeRows(rows: readonly string[]): MutableGrid {
   return rows.map((row) => Array.from(row, (ch) => CHAR_TO_SLOT[ch] ?? null));
 }
@@ -707,21 +677,6 @@ function applyHeadgear(grid: MutableGrid, headY: number, headgear: Exclude<Avata
       setPixel(grid, 5, headY - 1, "accent");
       setPixel(grid, 5, headY, "frame");
       break;
-  }
-}
-
-function applyExpression(grid: MutableGrid, spec: SpeciesSpec, expression: AvatarExpression): void {
-  if (expression === "normal") return;
-  if (expression === "sparkle" && spec.sparklePoints !== undefined) {
-    for (const point of spec.sparklePoints) setPixel(grid, point.x, point.y, "white");
-    return;
-  }
-  if (expression === "wink" && spec.winkPixels !== undefined) {
-    for (const pixel of spec.winkPixels) setPixel(grid, pixel.x, pixel.y, pixel.slot);
-    return;
-  }
-  if (expression === "glasses" && spec.glassesPixels !== undefined) {
-    for (const pixel of spec.glassesPixels) setPixel(grid, pixel.x, pixel.y, pixel.slot);
   }
 }
 
@@ -778,16 +733,15 @@ export function generatePixelAvatar(seed: string): PixelAvatar {
     }
   }
 
-  let expression: AvatarExpression = "normal";
-  if (spec.allowedExpressions.length > 0 && next() % 100 >= 55) {
-    expression = spec.allowedExpressions[next() % spec.allowedExpressions.length] ?? "normal";
-  }
-
+  const expression =
+    spec.expressions.length > 0 && next() % 100 >= 55
+      ? spec.expressions[next() % spec.expressions.length]
+      : undefined;
   const blush = spec.blushPoints !== undefined && next() % 100 < 45;
 
   let grid = decodeRows(spec.rows);
 
-  applyExpression(grid, spec, expression);
+  if (expression !== undefined) overlayRows(grid, expression.rows, CHAR_TO_SLOT, expression.y);
 
   if (blush && spec.blushPoints !== undefined) {
     for (const point of spec.blushPoints) setPixel(grid, point.x, point.y, "blush");
@@ -814,7 +768,7 @@ export function generatePixelAvatar(seed: string): PixelAvatar {
     flipped,
     headgear,
     scarf,
-    expression,
+    expression: expression?.name ?? "normal",
     blush,
     grid,
     rects: compressAvatarGrid(grid),
@@ -866,7 +820,7 @@ export const HUMAN_AVATAR_OUTFITS = [
 ] as const;
 export type HumanAvatarOutfit = (typeof HUMAN_AVATAR_OUTFITS)[number];
 
-export const HUMAN_AVATAR_EXPRESSIONS = ["normal", "glasses", "wink"] as const;
+export const HUMAN_AVATAR_EXPRESSIONS = ["normal", "glasses", "wink", "laugh", "surprise"] as const;
 export type HumanAvatarExpression = (typeof HUMAN_AVATAR_EXPRESSIONS)[number];
 
 /** Semantic pixel slots for H-1a human portraits, mapped to light/dark CSS tokens. */
@@ -1000,16 +954,29 @@ interface HumanOutfitSpec {
   readonly rows: readonly string[];
 }
 
+const HUMAN_CHAR_TO_SLOT: Readonly<Record<string, HumanAvatarSlot>> = {
+  S: "skin",
+  d: "skinShade",
+  H: "hair",
+  h: "hairHi",
+  R: "glassesRim",
+  E: "ink",
+  W: "cream",
+  A: "accent",
+  B: "blush",
+  C: "coat",
+  T: "coatTrim",
+};
+
 const DEFAULT_HUMAN_HAIR: HumanHairSpec = {
   name: "parted",
   rows: [
     "............",
-    "............",
     "...HhHHHH...",
     "..HHHHHHHH..",
-    "..HHH....H..",
-    "..H......H..",
-    "............",
+    ".HH.HH...HH.",
+    ".H........H.",
+    ".H..........",
   ],
 };
 
@@ -1018,62 +985,58 @@ const HUMAN_HAIR_SPECS: readonly HumanHairSpec[] = [
   {
     name: "beanie",
     rows: [
-      "............",
       "....AAAA....",
       "..AAAAAAAA..",
-      "..HHHHHHHH..",
-      "..H......H..",
-      "............",
-      "............",
+      ".HHhHhHhHhH.",
+      ".H........H.",
+      ".H........H.",
     ],
   },
   {
     name: "cap",
     rows: [
-      "............",
-      "....HHHH....",
-      "...HHAAHH...",
-      "..HHHHHHHHH.",
-      "..H.........",
-      "............",
-      "............",
+      "...HHHHH....",
+      "..HHHAAHH...",
+      ".HHHHHHHHHHH",
+      ".HH.........",
+      ".H..........",
+      ".H..........",
     ],
   },
   {
     name: "bob",
     rows: [
       "............",
-      "............",
       "...HhHHHH...",
       "..HHHHHHHH..",
-      "..HH....HH..",
-      "..H......H..",
-      "..H......H..",
-      "..HH....HH..",
+      ".HH......HH.",
+      ".H........H.",
+      ".H........H.",
+      ".H........H.",
+      ".HH......HH.",
+      ".HH......HH.",
     ],
   },
   {
     name: "curly",
     rows: [
-      "............",
-      "...HH..HH...",
+      "....HH.H....",
       "..HhHHHHHH..",
       ".HHHHHHHHHH.",
-      ".HH......HH.",
-      "..H......H..",
-      "..H......H..",
+      ".HH..HH..HH.",
+      ".H........H.",
+      ".H........H.",
     ],
   },
   {
     name: "bun",
     rows: [
-      ".....HH.....",
       "....HhHH....",
-      "...HHHHHH...",
+      "....HHHH....",
       "..HHHHHHHH..",
-      "..H......H..",
-      "..H......H..",
-      "............",
+      ".HH......HH.",
+      ".H........H.",
+      ".H........H.",
     ],
   },
   {
@@ -1081,36 +1044,35 @@ const HUMAN_HAIR_SPECS: readonly HumanHairSpec[] = [
     rows: [
       ".....AA.....",
       "..AAAAAAAA..",
-      "..AAAAAAAA..",
-      "...HHHHHH...",
-      "..H......H..",
-      "............",
-      "............",
+      ".AAAAAAAA...",
+      ".HH......H..",
+      ".H........H.",
     ],
   },
   {
     name: "bucket",
     rows: [
-      "............",
       "....AAAA....",
       "...AAHHAA...",
       ".AAAAAAAAAA.",
-      "..H......H..",
-      "............",
-      "............",
+      ".HH......HH.",
+      ".H........H.",
     ],
   },
   {
     name: "hood",
     rows: [
-      "............",
-      "...AAAAAA...",
-      "..AAHHHHAA..",
-      "..AH....HA..",
+      "....AAAA....",
+      "..AAAAAAAA..",
+      ".AAHHHHHHAA.",
       ".AH......HA.",
-      ".AH......HA.",
+      "AA........AA",
+      "AA........AA",
+      "AA........AA",
       ".AA......AA.",
       ".AAA....AAA.",
+      "..AA....AA..",
+      "....W..W....",
     ],
   },
 ];
@@ -1118,8 +1080,7 @@ const HUMAN_HAIR_SPECS: readonly HumanHairSpec[] = [
 const DEFAULT_HUMAN_OUTFIT: HumanOutfitSpec = {
   name: "breton",
   rows: [
-    "....WddW....",
-    "..WWWWWWWW..",
+    "...WWSSWW...",
     ".CCCCCCCCCC.",
     ".WWWWWWWWWW.",
   ],
@@ -1130,9 +1091,8 @@ const HUMAN_OUTFIT_SPECS: readonly HumanOutfitSpec[] = [
   {
     name: "collar",
     rows: [
-      "....WddW....",
-      "..CCWCCWCC..",
-      ".CCCCCCCCCC.",
+      "...WWSSWW...",
+      ".CCCWCCWCCC.",
       ".CCCCCCCCCC.",
     ],
   },
@@ -1140,33 +1100,65 @@ const HUMAN_OUTFIT_SPECS: readonly HumanOutfitSpec[] = [
     name: "scarf",
     rows: [
       "...AAAAAA...",
-      "..CCAAAACC..",
+      ".CCCAAAACCC.",
       ".CCCCCCACCC.",
-      ".CCCCCCCCCC.",
     ],
   },
   {
     name: "turtleneck",
     rows: [
       "....CCCC....",
-      "..CCCCCCCC..",
       ".CCCTTTCCTC.",
       ".CCCCCCCCCC.",
     ],
   },
 ];
 
-const HUMAN_BASE_FACE_ROWS: readonly string[] = [
-  "............",
-  "............",
-  "............",
-  "............",
+const HUMAN_BASE_FACE_ROWS = [
+  "..SSSSSSSS..",
+  "..SSSSSSSS..",
+  "..SSSSSSSS..",
+  ".dSSSSSSSSd.",
+  "..SSSSSSSS..",
   "...SSSSSS...",
-  "...SESSES...",
-  "...SSSSSS...",
-  "....SSSS....",
-  ".....dd.....",
 ];
+
+// Draw the eyes and mouth together so that each expression reads even at two pixels per cell.
+const HUMAN_FACES: Readonly<Record<HumanAvatarExpression, readonly string[]>> = {
+  normal: [
+    "...E....E...",
+    "...E....E...",
+    ".......E....",
+    "....EEE.....",
+  ],
+  laugh: [
+    "...E....E...",
+    "..E.E..E.E..",
+    "............",
+    "....EEEE....",
+    ".....BB.....",
+  ],
+  surprise: [
+    "...E....E...",
+    "...E....E...",
+    ".....EE.....",
+    ".....EE.....",
+  ],
+  glasses: [
+    "..EWEEEEWE..",
+    "..REE..REE..",
+    "............",
+    "....E..E....",
+    ".....EE.....",
+  ],
+  wink: [
+    "...E....E...",
+    "...E...E....",
+    "........E...",
+    "....E..E....",
+    ".....EE.....",
+  ],
+};
 
 const HEADWEAR_NO_SCARF: ReadonlySet<HumanAvatarHairStyle> = new Set([
   "hood",
@@ -1185,28 +1177,13 @@ function humanTraitSeedHash(seed: string): number {
   return hash >>> 0;
 }
 
-function setHumanPixel(grid: MutableHumanGrid, x: number, y: number, slot: HumanAvatarSlot): void {
-  if (y < 0 || y >= AVATAR_GRID_SIZE || x < 0 || x >= AVATAR_GRID_SIZE) return;
-  const row = grid[y];
-  if (row !== undefined) row[x] = slot;
-}
-
-function overlayHumanRows(
-  grid: MutableHumanGrid,
-  rows: readonly string[],
-  map: Readonly<Record<string, HumanAvatarSlot>>,
-  yOffset = 0,
-): void {
-  for (let y = 0; y < rows.length; y += 1) {
-    const row = rows[y];
-    if (row === undefined) continue;
-    for (let x = 0; x < row.length; x += 1) {
-      const ch = row[x];
-      if (ch === undefined || ch === "." || ch === " ") continue;
-      const slot = map[ch];
-      if (slot !== undefined) setHumanPixel(grid, x, y + yOffset, slot);
-    }
-  }
+// Split the old neutral range without changing which seeds have glasses or wink.
+function humanExpression(roll: number): HumanAvatarExpression {
+  if (roll < 20) return "normal";
+  if (roll < 40) return "laugh";
+  if (roll < 55) return "surprise";
+  if (roll < 78) return "glasses";
+  return "wink";
 }
 
 /** Generate the deterministic 12×12 Porthole Crew (H-1a) avatar for a human seed (or handle). */
@@ -1218,8 +1195,7 @@ export function generateHumanPixelAvatar(seed: string): HumanPixelAvatar {
   const hair = HUMAN_HAIR_SPECS[next() % HUMAN_HAIR_SPECS.length] ?? DEFAULT_HUMAN_HAIR;
   const rolledOutfit = HUMAN_OUTFIT_SPECS[next() % HUMAN_OUTFIT_SPECS.length] ?? DEFAULT_HUMAN_OUTFIT;
   const flipped = (next() & 1) === 1;
-  const exprRoll = next() % 100;
-  const expression: HumanAvatarExpression = exprRoll < 55 ? "normal" : exprRoll < 78 ? "glasses" : "wink";
+  const expression = humanExpression(next() % 100);
   const blush = next() % 100 < 55;
 
   // Avoid visual clutter when pairing a thick scarf with bulky headwear or a hood.
@@ -1232,54 +1208,11 @@ export function generateHumanPixelAvatar(seed: string): HumanPixelAvatar {
     Array.from({ length: AVATAR_GRID_SIZE }, () => null),
   );
 
-  // Base face (y=4..7) + neck (y=8)
-  overlayHumanRows(grid, HUMAN_BASE_FACE_ROWS, { S: "skin", d: "skinShade", E: "ink" });
-
-  // Outfit (y=8..11)
-  overlayHumanRows(
-    grid,
-    outfit.rows,
-    { C: "coat", W: "cream", A: "accent", T: "coatTrim", d: "skinShade" },
-    8,
-  );
-
-  // Hair / headwear overlay (y=0..7)
-  overlayHumanRows(grid, hair.rows, { H: "hair", h: "hairHi", A: "accent", W: "cream" }, 0);
-
-  // Ribbed knit cuff dots on beanie
-  if (hair.name === "beanie") {
-    setHumanPixel(grid, 3, 3, "hairHi");
-    setHumanPixel(grid, 5, 3, "hairHi");
-    setHumanPixel(grid, 7, 3, "hairHi");
-    setHumanPixel(grid, 9, 3, "hairHi");
-  }
-
-  // Parka hood collar & drawstrings
-  if (hair.name === "hood") {
-    setHumanPixel(grid, 2, 8, "accent");
-    setHumanPixel(grid, 3, 8, "accent");
-    setHumanPixel(grid, 8, 8, "accent");
-    setHumanPixel(grid, 9, 8, "accent");
-    setHumanPixel(grid, 4, 9, "cream");
-    setHumanPixel(grid, 7, 9, "cream");
-  }
-
-  // Expressions
-  if (expression === "wink") {
-    setHumanPixel(grid, 7, 5, "skinShade");
-  } else if (expression === "glasses") {
-    setHumanPixel(grid, 3, 5, "glassesRim");
-    setHumanPixel(grid, 4, 5, "ink");
-    setHumanPixel(grid, 5, 5, "glassesRim");
-    setHumanPixel(grid, 6, 5, "glassesRim");
-    setHumanPixel(grid, 7, 5, "ink");
-    setHumanPixel(grid, 8, 5, "glassesRim");
-  }
-
-  if (blush) {
-    setHumanPixel(grid, 3, 6, "blush");
-    setHumanPixel(grid, 8, 6, "blush");
-  }
+  overlayRows(grid, HUMAN_BASE_FACE_ROWS, HUMAN_CHAR_TO_SLOT, 3);
+  overlayRows(grid, outfit.rows, HUMAN_CHAR_TO_SLOT, 9);
+  overlayRows(grid, hair.rows, HUMAN_CHAR_TO_SLOT);
+  overlayRows(grid, HUMAN_FACES[expression], HUMAN_CHAR_TO_SLOT, 4);
+  if (blush) overlayRows(grid, ["..B......B.."], HUMAN_CHAR_TO_SLOT, 6);
 
   if (flipped) {
     grid = grid.map((row) => row.toReversed());

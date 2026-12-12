@@ -15,6 +15,9 @@ import {
   formatSharePercent,
   formatShortUsageDate,
   metricTokensOf,
+  metricValue,
+  tokenPartsForMetric,
+  trendPoints,
   niceAxisScale,
   OTHER_SERIES_KEY,
   pickDateAxisTicks,
@@ -317,5 +320,35 @@ describe("stacked daily bar chart and active scope", () => {
       { key: "runtime:scripted", label: "scripted", runtime: "scripted" },
       { key: "no_runtime", label: "No runtime", runtime: undefined },
     ]);
+  });
+});
+
+describe("usage summaries and daily comparisons", () => {
+  it("distinguishes missing counts, reported zeroes and incomplete totals", () => {
+    const unknown = { value: null, status: "unknown" } as const;
+    const tokens = { ...EMPTY_SUMMARY.tokens, input: unknown, input_new: unknown, output: unknown };
+    expect(metricValue(tokens, "all")).toEqual(unknown);
+    expect(metricValue({ ...tokens, input: { value: 20, status: "complete" } }, "all")).toEqual({ value: 20, status: "partial" });
+    expect(metricValue(EMPTY_SUMMARY.tokens, "all")).toEqual({ value: 0, status: "complete" });
+    expect(tokenPartsForMetric(tokens, "all")[0]?.item).toEqual(unknown);
+    expect(metricValue(tokens, "output")).toEqual(unknown);
+    expect(trendPoints([5, null, 10])).toBeNull();
+    expect(trendPoints([0, 0])).toBeNull();
+    expect(trendPoints([5, 0, 10])).toBe("0,16 50,30 100,2");
+  });
+
+  it("keeps the token breakdown and selected metric in step when cache reporting varies", () => {
+    const tokens = makeTokens({ input: 100, cacheRead: 75, cacheWrite: null, output: 12 });
+    const parts = tokenPartsForMetric(tokens, "uncached");
+    expect(parts.map(({ key }) => key)).toEqual(["input_new", "cache_write", "output"]);
+    expect(parts[0]?.item).toEqual({ value: 25, status: "partial" });
+    expect(parts[1]?.item).toEqual({ value: null, status: "unknown" });
+    expect(parts.reduce((sum, part) => sum + (part.item.value ?? 0), 0)).toBe(37);
+    expect(tokenPartsForMetric(tokens, "output").map(({ item }) => item)).toEqual([tokens.output]);
+    const missing = makeTokens({ input: 100, cacheRead: null, output: 12 });
+    expect(metricValue(missing, "uncached")).toEqual({ value: 112, status: "partial" });
+    expect(metricValue(missing, "all")).toEqual({ value: 112, status: "complete" });
+    const overlap = makeTokens({ input: 100, cacheRead: 90, cacheWrite: 20, output: 12 });
+    expect(tokenPartsForMetric(overlap, "all")[1]?.item).toEqual({ value: 10, status: "partial" });
   });
 });

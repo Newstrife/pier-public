@@ -63,9 +63,8 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   "packages/web/src/sidebar.ts": 979,
   "packages/web/src/ui/Activity.tsx": 834,
   "packages/web/src/ui/AgentDetails.tsx": 831,
-  "packages/web/src/ui/AgentUsage.tsx": 822,
-  // T-317: the card moved to ui/BoardCard.tsx; capped at what is left, plus header labels that fold to icons.
-  "packages/web/src/ui/Board.tsx": 869,
+  // T-317: the card moved to ui/BoardCard.tsx; T-355: the header's actions moved to ui/BoardHeaderActions.tsx.
+  "packages/web/src/ui/Board.tsx": 823,
   // T-212: passing `?m=<seq>` to the list and the open thread; the logic lives in focusMessage.ts.
   // T-235: another two's direct conversation shown read-only; the addressing lives in channelAddress.ts.
   // T-239: the other side of a direct message, for the composer to say it is archived.
@@ -78,7 +77,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-239: archived agents listed apart, and Archive… in the edit form; both live in ManageAgentArchive.tsx.
   "packages/web/src/ui/ManageAgents.tsx": 973,
   "packages/web/src/ui/ManageComputers.tsx": 1084,
-  "packages/web/src/ui/ManageUsage.tsx": 1176,
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.
   "packages/web/src/ui/MessageList.tsx": 1979,
   "packages/web/src/ui/Runs.tsx": 956,

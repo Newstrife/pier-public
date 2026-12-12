@@ -17,6 +17,8 @@ import {
   MAX_AVATAR_SEED_LENGTH,
   type AvatarSlot,
   type HumanAvatarSlot,
+  type HumanPixelAvatar,
+  type PixelAvatar,
   avatarColorIndex,
   compressAvatarGrid,
   effectiveAvatarSeed,
@@ -24,6 +26,15 @@ import {
   generatePixelAvatar,
   isValidAvatarSeed,
 } from "./protocol/avatar.ts";
+
+// Compare facial features in a common orientation. The buoy lights up a dark screen.
+function faceMarks(avatar: PixelAvatar | HumanPixelAvatar): string[] {
+  const ink = "species" in avatar && avatar.species === "buoy" ? "cream" : "ink";
+  return avatar.grid.slice(4, 9).map((row) => {
+    const pixels = avatar.flipped ? row.toReversed() : row;
+    return pixels.map((slot) => (slot === ink ? "#" : ".")).join("");
+  });
+}
 
 function legacyAvatarColorIndex(handle: string): number {
   let hash = 0;
@@ -120,6 +131,31 @@ describe("generatePixelAvatar", () => {
       }
       expect(reconstructed).toEqual(avatar.grid);
       expect(avatar.rects.length).toBeLessThan(filledPixels);
+    }
+  });
+
+  it("keeps established critters and accessories when their faces change", () => {
+    expect(generatePixelAvatar("marlow")).toMatchObject({
+      species: "squid", palette: "stone", flipped: true, headgear: "sailor", scarf: true, expression: "glasses",
+    });
+    expect(generatePixelAvatar("scout")).toMatchObject({
+      species: "otter", palette: "stone", flipped: true, scarf: true, expression: "wink", blush: true,
+    });
+  });
+
+  it("keeps each critter's expressions distinct under accessories, blush and mirroring", () => {
+    const samples = sampleSeeds.map(generatePixelAvatar);
+    for (const species of AVATAR_SPECIES) {
+      const faces = new Map<string, string>();
+      for (const avatar of samples) {
+        if (avatar.species !== species) continue;
+        const marks = faceMarks(avatar).join("\n");
+        expect(marks).toContain("#");
+        const previous = faces.get(avatar.expression);
+        if (previous !== undefined) expect(marks).toBe(previous);
+        faces.set(avatar.expression, marks);
+      }
+      expect(new Set(faces.values()).size).toBe(faces.size);
     }
   });
 
@@ -289,6 +325,29 @@ describe("generateHumanPixelAvatar", () => {
     }
   });
 
+  it("preserves the hair, outfits, winks and glasses of selected seeds", () => {
+    expect(generateHumanPixelAvatar("koala")).toMatchObject({
+      palette: "sky", hair: "beanie", outfit: "collar", flipped: true, expression: "wink", blush: false,
+    });
+    expect(generateHumanPixelAvatar("cove-7a3f")).toMatchObject({
+      palette: "teal", hair: "bucket", outfit: "collar", flipped: true, expression: "glasses", blush: false,
+    });
+  });
+
+  it("gives every expression a visible mouth and distinct facial features across hairstyles", () => {
+    const faces = new Map<string, string>();
+    for (const seed of sampleSeeds) {
+      const avatar = generateHumanPixelAvatar(seed);
+      const rows = faceMarks(avatar);
+      expect(rows.slice(2).some((row) => row.slice(4, 8).includes("#"))).toBe(true);
+      const marks = rows.join("\n");
+      const previous = faces.get(avatar.expression);
+      if (previous !== undefined) expect(marks).toBe(previous);
+      faces.set(avatar.expression, marks);
+    }
+    expect(new Set(faces.values()).size).toBe(HUMAN_AVATAR_EXPRESSIONS.length);
+  });
+
   it("never pairs scarf with bulky headwear or hood", () => {
     const bulky = new Set(["hood", "beanie", "beret", "bucket"]);
     for (const seed of sampleSeeds) {
@@ -299,7 +358,7 @@ describe("generateHumanPixelAvatar", () => {
     }
   });
 
-  it("covers all 8 palettes, 9 hair/headwear styles, 4 outfits, 3 expressions, flips and blush independently", () => {
+  it("covers all 8 palettes, 9 hair/headwear styles, 4 outfits, all expressions, flips and blush independently", () => {
     const palettes = new Set<string>();
     const hairs = new Set<string>();
     const outfits = new Set<string>();

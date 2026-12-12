@@ -21,7 +21,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { BOARD_HASH, COLLAB_HASH, hashForBoard, navigateHash } from "../routes.ts";
+import { BOARD_HASH, hashForBoard, navigateHash } from "../routes.ts";
 import {
   arrangeBoard,
   buildCreateTaskBody,
@@ -49,9 +49,6 @@ import {
   BackLink,
   FIELD,
   HEADER,
-  Icon,
-  OUTLINE_BUTTON,
-  PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
 } from "./bits.tsx";
@@ -75,6 +72,7 @@ import {
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { Card } from "./BoardCard.tsx";
+import { BoardHeaderActions } from "./BoardHeaderActions.tsx";
 import { useBoardPaneScroll } from "./useBoardPaneScroll.ts";
 import { boardColumnClasses, boardColumnLayout } from "./boardColumnClasses.ts";
 import { isArchived } from "../agents/archived.ts";
@@ -683,10 +681,10 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
     <div ref={rootRef} className="relative flex min-h-0 flex-1 overflow-hidden">
       <div ref={primaryPaneRef} className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
         <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className={HEADER}>
+          <header className={`${HEADER} max-sm:gap-y-0 max-sm:py-0`}>
             <BackLink />
             <h1 className="text-[15px] font-semibold">Board</h1>
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:order-last max-sm:basis-full max-sm:flex-nowrap max-sm:pb-2">
               <Select
                 label="Filter Tasks by assignee"
                 value={assignee}
@@ -704,73 +702,29 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
               {hasDropdownFilters && (
                 <button
                   type="button"
-                  className={`${QUIET_BUTTON} text-xs`}
+                  className={`${QUIET_BUTTON} shrink-0 text-xs`}
                   onClick={() => boardView.update({ assignee: "all", home: "all" })}
                 >
                   Reset
                 </button>
               )}
             </div>
-            <div className="order-last ml-auto flex flex-wrap items-center gap-1.5">
-              {hasUnreadTasks && (
-                <button
-                  type="button"
-                  className={QUIET_BUTTON}
-                  title="Mark all read"
-                  disabled={markingAllRead}
-                  onClick={() => void markAllTasksRead()}
-                >
-                  <Icon name="check" className="my-px hidden size-3.5 lg:@max-[40rem]:block" />
-                  <span className="lg:@max-[40rem]:sr-only">{markingAllRead ? "Marking…" : "Mark all read"}</span>
-                </button>
-              )}
-              {releaseTracked && (
-                <button
-                  type="button"
-                  aria-pressed={onlyNotInBuild}
-                  title="Done Tasks with merged pull requests not listed in this server build"
-                  onClick={() => boardView.update({ focus: onlyNotInBuild ? "all" : "not_in_build" })}
-                  className={onlyNotInBuild ? PRESSED_BUTTON : OUTLINE_BUTTON}
-                >
-                  <span className="lg:@max-[40rem]:hidden">Not listed in this build</span>
-                  <span className="hidden lg:@max-[40rem]:inline">Not in build</span>
-                  {undeployedTasks.length > 0 && (
-                    <span className="inline-flex min-w-4 items-center justify-center rounded bg-sky-600 px-1 text-center text-[11px] leading-4 font-semibold text-white tabular-nums dark:bg-sky-500">
-                      {undeployedTasks.length}
-                      {undeployed.data?.truncated === true ? "+" : ""}
-                    </span>
-                  )}
-                </button>
-              )}
-              <a href={COLLAB_HASH} title="Who reached whom: mentions, direct messages, Tasks given and questions asked" className={OUTLINE_BUTTON}>
-                Collab
-              </a>
-              <button
-                type="button"
-                aria-pressed={onlyMine}
-                onClick={() => boardView.update({ focus: onlyMine ? "all" : "waiting_on_me" })}
-                className={onlyMine ? PRESSED_BUTTON : OUTLINE_BUTTON}
-              >
-                Waiting on me
-                {waitingOnMe.length > 0 && (
-                  <span className="inline-flex min-w-4 items-center justify-center rounded bg-amber-500 px-1 text-center text-[11px] leading-4 font-semibold text-white tabular-nums">
-                    {waitingOnMe.length}
-                  </span>
-                )}
-              </button>
-              <button
-                ref={newTaskButtonRef}
-                type="button"
-                onClick={() => setCreatingTask(true)}
-                title="New Task"
-                className={OUTLINE_BUTTON}
-              >
-                <Icon name="plus" className="my-px size-3.5" />
-                <span className="lg:@max-[40rem]:sr-only">New Task</span>
-              </button>
-            </div>
+            <BoardHeaderActions
+              focus={effectiveFocus}
+              waitingCount={waitingOnMe.length}
+              undeployedCount={
+                undeployedTasks.length > 0 ? `${undeployedTasks.length}${undeployed.data?.truncated === true ? "+" : ""}` : ""
+              }
+              releaseTracked={releaseTracked}
+              hasUnreadTasks={hasUnreadTasks}
+              markingAllRead={markingAllRead}
+              onMarkAllRead={() => void markAllTasksRead()}
+              onFocus={(next) => boardView.update({ focus: next })}
+              onNewTask={() => setCreatingTask(true)}
+              newTaskButtonRef={newTaskButtonRef}
+            />
             {open.data?.truncated === true && (
-              <p className="text-xs text-ink-500">Only the {OPEN_TASKS_FETCHED} newest open Tasks are shown.</p>
+              <p className="text-xs text-ink-500 max-sm:order-last max-sm:pb-2">Only the {OPEN_TASKS_FETCHED} newest open Tasks are shown.</p>
             )}
           </header>
           <NewTaskDialog

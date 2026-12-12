@@ -24,7 +24,7 @@ import { UNKNOWN_USAGE } from "../agents/agentUsage.ts";
 import { formatChannelAttentionCounts, type ChannelWithAttention } from "../channels/channelDetails.ts";
 import { WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import type { ComputerRuntimeSlotGroup } from "../runs/slots.ts";
-import { formatCompactTokens } from "../usage/workspaceUsage.ts";
+import { formatCompactTokens, metricValue } from "../usage/workspaceUsage.ts";
 
 type ManageTone = "emerald" | "amber" | "neutral";
 
@@ -130,20 +130,10 @@ const isFutureIso = (iso: string | null | undefined, nowMs: number): iso is stri
 /** Compact single-line 14-day summary for the `#/manage` link into `#/manage/usage`. */
 export function formatManageUsageSummary(usage: WorkspaceUsageResponse | undefined): string {
   if (usage === undefined) return "Last 14 days";
-  const input = usage.total.tokens.input;
-  const output = usage.total.tokens.output;
-  const totalUnknown = input.value === null && output.value === null;
-  const totalPartial = !totalUnknown && (input.status !== "complete" || output.status !== "complete");
-  const totalTokens = (input.value ?? 0) + (output.value ?? 0);
-
-  if (totalUnknown) {
-    return usage.total.runs === 0 ? "No Runs in 14 days" : `${UNKNOWN_USAGE} in 14 days`;
-  }
-  if (totalTokens === 0 && usage.total.runs === 0) {
-    return "No Runs in 14 days";
-  }
-  const compact = formatCompactTokens(totalTokens);
-  return totalPartial ? `${compact} in 14 days (partial)` : `${compact} in 14 days`;
+  const total = metricValue(usage.total.tokens, "all");
+  if (usage.total.runs === 0 && !total.value) return "No Runs in 14 days";
+  const compact = total.value === null ? UNKNOWN_USAGE : formatCompactTokens(total.value);
+  return `${compact} in 14 days${total.status === "partial" ? " (partial)" : ""}`;
 }
 
 interface ComputersSectionSummary {

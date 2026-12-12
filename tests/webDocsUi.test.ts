@@ -6,7 +6,8 @@
  *    once Docs exist (`Escape` closes and restores focus), Home channel picker on create,
  *    default `Active` filter hiding `archived` Docs, instant search (`Escape` clears),
  *    `Unread` pill, `Pinned` top grouping without duplicate links, `Recently updated` vs
- *    `Newest` sort, `j`/`k` row focus navigation, and `>= 44px` mobile targets at `375x812`.
+ *    `Newest` sort, `j`/`k` row focus navigation, and `>= 44px` mobile targets at `375x812`
+ *    with the filters on three lines (T-355).
  * 2. `DocPage`: Document Masthead (conditional serif title, Home channel link, contributors
  *    from `created_by` + `blocks`, `Resume draft` / `Discard draft` banner), live prose
  *    selection -> `Quote & comment` auto-expanding a collapsed `Comments` sidebar,
@@ -26,6 +27,11 @@ import {
 import { seedNewerDocs, seedUnreadTasks } from "../packages/server/src/docs/testing.ts";
 
 import { describeWeb, webTest as it } from "./web/harness.ts";
+
+/** The vertical middle of a bounding box, to tell which line of the wrapped filters something sits on. */
+function middle(box: { y: number; height: number } | null): number {
+  return (box?.y ?? 0) + (box?.height ?? 0) / 2;
+}
 
 describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", () => {
   let teammate: TestActor;
@@ -214,6 +220,15 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       expect(Math.abs((mStatusGroupBox?.height ?? 0) - (mUnreadPillBox?.height ?? 99))).toBeLessThanOrEqual(1);
       expect((await mPage.locator(`main a[data-doc-row="${d2.ref}"]`).boundingBox())?.height).toBeGreaterThanOrEqual(44);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
+      // T-355: search and Unread share a line, the pickers the next, the status tabs the third.
+      const mSearchBox = await mPage.getByRole("searchbox", { name: "Search Docs" }).boundingBox();
+      const mSortBox = await mPage.getByRole("combobox", { name: "Sort Docs" }).boundingBox();
+      const mHomeBox = await mPage.getByRole("combobox", { name: "Filter Docs by Home channel" }).boundingBox();
+      expect(Math.abs(middle(mUnreadPillBox) - middle(mSearchBox))).toBeLessThanOrEqual(2);
+      expect(Math.abs(middle(mHomeBox) - middle(mSortBox))).toBeLessThanOrEqual(2);
+      expect(middle(mSortBox)).toBeGreaterThan(middle(mSearchBox) + 20);
+      expect(middle(mStatusGroupBox)).toBeGreaterThan(middle(mSortBox) + 20);
+      expect((mStatusGroupBox?.y ?? 999) - (mSearchBox?.y ?? 0)).toBeLessThanOrEqual(90);
 
       // 4. `DocPage` Masthead title deduplication, multi-contributor byline, and unsaved draft Resume/Discard banner.
       await page.goto(`${server.url}/#/d/${d2.ref}`, { waitUntil: "networkidle" });

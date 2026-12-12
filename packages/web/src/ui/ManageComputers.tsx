@@ -991,7 +991,7 @@ function InstallCli() {
     );
   };
 
-  const checkoutSteps = "“Running a computer from a checkout” in the repository’s README";
+  const checkoutSteps = "“Running a computer from a checkout” in the repository’s docs/computers.md";
 
   return (
     <div className="space-y-1.5">

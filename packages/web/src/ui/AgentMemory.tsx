@@ -23,7 +23,7 @@ import {
   type MemoryView,
 } from "../agents/agentMemory.ts";
 import { Markdown } from "../messages/Markdown.tsx";
-import { Segmented } from "./AgentUsage.tsx";
+import { Segmented } from "./Segmented.tsx";
 import { formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { messageOf, useAgentMemory, useAgentMemoryCommit, useAgentMemoryFile, useAgentMemoryLog } from "./session.ts";
 

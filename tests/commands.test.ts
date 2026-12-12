@@ -105,8 +105,9 @@ describe("the one list of pier's commands", () => {
     expect(unknownCommands(prompt)).toEqual([]);
   });
 
-  it("has every command that README.md and DESIGN.md §5.1 show", () => {
-    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  it("has every command that README.md, the guides it links to and DESIGN.md §5.1 show", () => {
+    const guides = ["README.md", "docs/self-hosting.md", "docs/computers.md", "docs/running-agents.md", "docs/development.md"];
+    const readme = guides.map((name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8")).join("\n");
     const design = readFileSync(new URL("../docs/DESIGN.md", import.meta.url), "utf8");
     const start = design.indexOf("### 5.1 ");
     const section = design.slice(start, design.indexOf("\n### ", start + 1));

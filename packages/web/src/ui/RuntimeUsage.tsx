@@ -24,8 +24,8 @@ import { reportFailure } from "./kit.tsx";
 import { LimitNotice } from "./Runs.tsx";
 import { messageOf, useNow, useSession } from "./session.ts";
 
-const NOTE = "text-xs text-ink-500";
-const BAR = { normal: "bg-ink-500 dark:bg-ink-400", high: "bg-amber-500", full: "bg-rose-500" } as const;
+const NOTE = "text-xs text-ink-500 dark:text-ink-400";
+const BAR = { normal: "bg-sky-700 dark:bg-sky-500", high: "bg-amber-500", full: "bg-rose-500" } as const;
 
 /** A card for each runtime on the computer: what it reported when last read, read again only on Refresh. */
 export function RuntimeUsage({ runner }: { readonly runner: RunnerDto }) {
@@ -77,13 +77,13 @@ function UsageCard({ runner, runtime }: { readonly runner: RunnerDto; readonly r
 
   const data = usage.data;
   return (
-    <article aria-label={`${name} usage`} className="min-w-0 rounded-lg border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-950">
+    <article aria-label={`${name} usage`} className="min-w-0 rounded-xl border border-ink-200 bg-white p-3 shadow-xs dark:border-ink-800 dark:bg-ink-950">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
           <RuntimeIcon runtime={runtime} className="size-4" />
           <span className="truncate">{name}</span>
         </h3>
-        {data?.usage.status === "available" && data.usage.plan !== undefined && <span className={`${CHIP} ${TONE.neutral}`}>{data.usage.plan}</span>}
+        {data?.usage.status === "available" && data.usage.plan !== undefined && <span className={`${CHIP} ${TONE.neutral} max-w-full wrap-anywhere`}>{data.usage.plan}</span>}
         {data?.usage.status === "available" && data.usage.rate_limited && <span className={`${CHIP} ${TONE.rose}`}>Rate limited</span>}
         <button
           type="button"
@@ -94,7 +94,7 @@ function UsageCard({ runner, runtime }: { readonly runner: RunnerDto; readonly r
           {refreshing ? "Reading…" : "Refresh"}
         </button>
       </header>
-      {data?.usage.status === "available" && data.usage.account !== undefined && <p className={`truncate ${NOTE}`}>{data.usage.account}</p>}
+      {data?.usage.status === "available" && data.usage.account !== undefined && <p className={`wrap-anywhere ${NOTE}`}>{data.usage.account}</p>}
       {data?.limit !== undefined && Date.parse(data.limit.until) > now.getTime() && <LimitNotice limit={data.limit} className="mt-2" />}
 
       {data === undefined ? (
@@ -112,14 +112,14 @@ function UsageCard({ runner, runtime }: { readonly runner: RunnerDto; readonly r
           {data.usage.windows.length === 0 ? (
             <p className={`mt-2 ${NOTE}`}>{name} reported no usage limits.</p>
           ) : (
-            <ul className="mt-2 space-y-2.5">
+            <ul className="mt-3 space-y-3 border-t border-ink-100 pt-3 dark:border-ink-800">
               {data.usage.windows.map((window, index) => (
                 <UsageWindow key={window.id ?? index} window={window} now={now} />
               ))}
             </ul>
           )}
           {data.usage.credits !== undefined && (
-            <p className="mt-3 flex justify-between gap-2 text-sm">
+            <p className="mt-3 flex justify-between gap-2 text-sm wrap-anywhere">
               <span className="text-ink-600 dark:text-ink-400">Credits</span>
               <span className="font-medium tabular-nums">
                 {data.usage.credits.unlimited === true
@@ -165,21 +165,21 @@ function UsageWindow({ window, now }: { readonly window: RuntimeUsageWindowDto; 
   return (
     <li>
       <div className="flex items-baseline justify-between gap-2 text-sm">
-        <span className="min-w-0 truncate text-ink-700 dark:text-ink-300">{window.label}</span>
-        <span className={`shrink-0 font-medium tabular-nums ${level === "full" ? "text-rose-700 dark:text-rose-400" : ""}`}>{percent}</span>
+        <span className="min-w-0 font-medium wrap-anywhere text-ink-700 dark:text-ink-300">{window.label}</span>
+        <span className={`shrink-0 font-semibold tabular-nums ${level === "full" ? "text-rose-700 dark:text-rose-400" : level === "high" ? "text-amber-800 dark:text-amber-300" : ""}`}>{percent} <span className="text-xs font-normal">used</span></span>
       </div>
       <div
         role="meter"
         aria-label={window.label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(window.used_ratio * 100)}
+        aria-valuenow={window.used_ratio * 100}
         aria-valuetext={`${percent} used`}
-        className="mt-1 h-1.5 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800"
+        className="mt-1.5 h-2 overflow-hidden rounded-sm bg-ink-100 dark:bg-ink-800"
       >
-        <div className={`h-full rounded-full ${BAR[level]}`} style={{ width: `${Math.min(100, Math.max(0, window.used_ratio * 100))}%` }} />
+        <div className={`h-full rounded-sm ${BAR[level]}`} style={{ width: `${Math.min(100, Math.max(0, window.used_ratio * 100))}%` }} />
       </div>
-      {note !== undefined && <p className={`mt-0.5 ${NOTE}`}>{note}</p>}
+      {note !== undefined && <p className={`mt-1 ${NOTE}`}>{note}</p>}
     </li>
   );
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CollabActorDto, CollabEdgeDto } from "@pier/shared/protocol";
 
 import { startOfDay } from "../time.ts";
-import { dealingsOf, describeCounts, layout, sinceOf } from "./graph.ts";
+import { dealingsOf, describeCounts, interactionCounts, layout, lineOpacity, MAP_SIZE, MAP_WIDTH, ringLabels, sinceOf } from "./graph.ts";
 
 const edge = (from: string, to: string, counts: Partial<CollabEdgeDto> = {}): CollabEdgeDto => ({
   from,
@@ -85,5 +85,40 @@ describe("dealingsOf", () => {
     expect(pick.reachedBy).toEqual([{ handle: "scout", total: 2 }]);
     expect([pick.waitedOnOthers, pick.othersWaited, pick.stillWaiting]).toEqual([60_000, 5_000, 0]);
     expect(describeCounts(pick.out)).toBe("3 @ · 2 asks");
+  });
+});
+
+describe("the collaboration overview", () => {
+  it("counts every direction and kind once, excluding the wait duration and open count", () => {
+    expect(interactionCounts([
+      edge("ada", "keel", { mention: 3, task: 5 }),
+      edge("keel", "ada", { mention: 1, dm: 2, ask: 1, ask_open: 1, ask_waited_ms: 600 }),
+    ])).toEqual({ mention: 4, dm: 2, task: 5, ask: 1 });
+    expect(interactionCounts([])).toEqual({ mention: 0, dm: 0, task: 0, ask: 0 });
+  });
+
+  it("leaves space for arrows, fits long names, and prioritizes the chosen participant on a busy map", () => {
+    const actors = Array.from({ length: 40 }, (_, index) => agent(`person-with-a-very-long-name-${String(index).padStart(2, "0")}`));
+    const { nodes, paths } = layout(actors, actors.map(({ handle }, index) => edge(handle, actors[(index + 1) % actors.length]!.handle, { dm: 300 })));
+    expect(paths).toHaveLength(40);
+    expect(paths.every((path) => !path.fitsCount)).toBe(true);
+    for (const [index, node] of nodes.entries()) {
+      const next = nodes[(index + 1) % nodes.length]!;
+      expect(Math.hypot(next.x - node.x, next.y - node.y)).toBeGreaterThan(next.r + node.r);
+    }
+    const visible = ringLabels(nodes, []);
+    const hidden = nodes.find(({ actor }) => !visible.has(actor.handle))!.actor.handle;
+    const chosen = ringLabels(nodes, [hidden]);
+    expect(chosen.has(hidden)).toBe(true);
+    for (const [name, label] of chosen) {
+      expect(Math.abs(label.x - MAP_SIZE / 2) + label.width / 2).toBeLessThan(MAP_WIDTH / 2);
+      expect(label.text.endsWith("…")).toBe(true);
+      for (const [other, neighbor] of chosen) {
+        if (name === other || Math.abs(label.y - neighbor.y) >= 22) continue;
+        expect(Math.abs(label.x - neighbor.x)).toBeGreaterThanOrEqual((label.width + neighbor.width) / 2);
+      }
+    }
+    expect(lineOpacity(1, 100, 500)).toBeLessThan(lineOpacity(1, 100, 20));
+    expect(lineOpacity(100, 100, 500)).toBeGreaterThan(lineOpacity(5, 100, 500));
   });
 });

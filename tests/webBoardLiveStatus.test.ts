@@ -16,6 +16,11 @@ import type { RunsResponse, TaskResponse, WakesResponse } from "../packages/shar
 
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
+/** The vertical middle of a bounding box, to tell which line of a wrapped header something sits on. */
+function centerY(box: { y: number; height: number } | null): number {
+  return (box?.y ?? 0) + (box?.height ?? 0) / 2;
+}
+
 describeWeb("Board live Task status in WebKit (T-201)", () => {
   it("distinguishes scheduled wake, due, queued slot wait, active Run, Asking @agent, and unattended cards without false alarms on query failures", async ({
     web: { api, browser, server, signIn, workspace },
@@ -356,6 +361,34 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await context.close();
     }
   }, 35_000);
+
+  it("keeps a phone's Board header to a title line and a filter line, with the rarer actions behind More (T-355)", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      const header = page.locator("main header").first();
+      const title = header.getByRole("heading", { name: "Board" });
+      const more = header.getByRole("button", { name: "More Board actions" });
+      await more.waitFor();
+      const titleY = centerY(await title.boundingBox());
+      for (const control of [header.getByRole("button", { name: /^Waiting on me/ }), header.getByRole("button", { name: "New Task" }), more]) {
+        expect(Math.abs((centerY(await control.boundingBox())) - titleY)).toBeLessThanOrEqual(2);
+      }
+      const filterY = centerY(await header.getByRole("combobox", { name: "Filter Tasks by assignee" }).boundingBox());
+      expect(filterY - titleY).toBeGreaterThan(20);
+      expect(Math.abs((centerY(await header.getByRole("combobox", { name: "Filter Tasks by Home channel" }).boundingBox())) - filterY)).toBeLessThanOrEqual(2);
+      expect((await header.boundingBox())?.height ?? 999).toBeLessThanOrEqual(84);
+      expect(await header.getByRole("link", { name: "Collab" }).isVisible()).toBe(false);
+
+      await more.click();
+      await page.getByRole("menuitem", { name: "Collab" }).click();
+      await expect.poll(() => page.evaluate("location.hash")).toBe("#/collab");
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 
   it("gives a phone one nearly screen-wide column of cards at a time and shrinks empty ones to a rail (T-328)", async ({ web: { browser, server, signIn } }) => {
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });

@@ -15,7 +15,7 @@ describe("a computer's runtime usage", () => {
   });
 
   it("shows how much is used as a percentage, a little as a little and a full window as full", () => {
-    expect([0, 0.004, 0.0778, 0.76, 1, 1.4].map(percentUsed)).toEqual(["0%", "<1%", "8%", "76%", "100%", "100%"]);
+    expect([0, 0.004, 0.0778, 0.76, 0.999, 1, 1.4].map(percentUsed)).toEqual(["0%", "<1%", "8%", "76%", ">99%", "100%", "100%"]);
     expect([0.5, 0.8, 1].map(usageLevel)).toEqual(["normal", "high", "full"]);
   });
 

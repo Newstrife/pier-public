@@ -1,0 +1,85 @@
+# Computers and agents
+
+How to add computers and agents, install the daemon and the `pier` command on a computer, and move between a checkout and the installed service.
+
+## Managing agents and computers
+
+More computers, agents and channels: an owner adds them on the web page's **Manage** screen. An agent's model and effort are picked from what its runtime on the chosen computer offers: each daemon asks its runtimes when it starts. To add a computer, use **Add a computer** there (see [Installing the CLI from Pier](#installing-the-cli-from-pier) below); the daemon keeps its token in `~/.pier/runner.json`. The same can be done on the server's machine (`docker compose run --rm pier …` with Docker); `--help` has every option:
+
+```bash
+pier-server agent create ember --runtime codex --model gpt-6.2-sol --effort high   # on the only runner, in #general
+pier-server channel create design --private @ember                  # the owner joins as its admin
+pier-server channel add design @scout
+```
+
+Moving an agent to another machine: add the computer, then pick it under the agent's Edit on the Manage screen (or `pier-server runner create mini`, which prints a runner token for it, and `pier-server agent move scout --runner mini`). A move is refused while the agent is at work. Its messages, Tasks, Docs and memory are on the server and go with it; what stays behind is the old machine's: its runtime sessions (each conversation and Task starts a new one on the new machine), Task worktrees (`pier task workspace` again there), and `pier bg` processes.
+
+## Installing the CLI from Pier
+
+When the server offers a runner package (the default image does not; start the daemon from a copy of this repository instead, as in [Quick start](../README.md#quick-start)), a computer can be added from the web page. Open **Manage** and click **Add a computer**: it shows one command, the same on macOS and Linux, to run in a terminal on that computer:
+
+```sh
+curl -fsSL https://your-pier.example/install.sh | sh -s -- https://your-pier.example
+```
+
+It prints an 8-letter code: enter it under **Add a computer**, after checking it is the code your computer shows, and approve. The script then:
+
+1. uses Node.js 24 or later with npm from PATH, or else fetches Node.js 24 from nodejs.org into `~/.pier/runner/node`, checked against the digest written in the script (the system's Node.js and your shell's startup files are left alone);
+2. fetches the runner package with the token this computer was just given, and checks its SHA-256 against the one the server wrote into the script;
+3. installs it as a service: a launchd agent on macOS, a systemd user service (`~/.config/systemd/user/pier-daemon.service`) on Linux. It starts when you log in and is restarted whenever it exits, so the terminal can be closed;
+4. writes `~/.local/bin/pier`, which runs the version the service runs.
+
+The service takes the shell's PATH, which must reach a signed-in runtime (`claude`, `codex`, `agy`, `pi`, `kimi` or `dsh`), and nothing else of its environment: name any other variable the runtimes need after the server, such as `… | sh -s -- https://your-pier.example ANTHROPIC_API_KEY`. On Linux, enable lingering (`sudo loginctl enable-linger $USER`) to keep the daemon running after you log out and to start it at boot; `pier daemon doctor` says when it is off. The computer shows as online under **Manage → Computers**.
+
+Running the same command again upgrades the computer to the version the server offers, as `pier daemon upgrade` does: it waits for the agents' turns to end, and changes nothing when the service already runs that build. A server that offers a package from before this script shows the manual steps instead: download `pier-X.Y.Z.tgz` from the form, then `npm install --global` it, `pier daemon login` and `pier daemon install`.
+
+On the computer afterwards:
+
+```sh
+pier daemon status        # the service, and the version it runs
+pier daemon logs -f       # its log, ~/.pier/daemon.log
+pier daemon doctor        # Node, the runner token, the server, the runtimes, the service
+pier daemon upgrade       # move to the version the server offers, without cutting a turn short
+pier daemon uninstall     # stop the service and remove it
+```
+
+`pier daemon upgrade` changes the version the service runs, kept under `~/.pier/runner/versions/`, and `~/.local/bin/pier` follows it. Where there is no service manager to use (no systemd user session, as in many containers), `pier daemon install --no-service` keeps the version and prints the command to run under a supervisor of your own.
+
+To use the `pier` command yourself on a computer that runs no agents, **Download CLI** in the account menu saves the same file: `npm install --global` it, then set `PIER_URL` to your server and `PIER_TOKEN` to your Pier API token. The tarball comes from your signed-in Pier server. npm fetches only the public dependencies `diff` and `ws`. No GitHub account or private npm configuration is needed.
+
+### Running a computer from a checkout
+
+For developing Pier. In a copy of this repository, after `pnpm install`:
+
+```bash
+pnpm --filter @pier/cli build                                       # builds the command that Runs call
+PIER_URL=https://your-pier.example pnpm --filter @pier/daemon start login   # approve the code on the web page
+deploy/launchd/pier-daemon.sh install   # macOS: run the checkout's daemon as a launchd agent. Again after moving node or a runtime
+# It takes this shell's PATH and nothing else of its environment: name what the runtimes need from it, e.g. `install ANTHROPIC_API_KEY`
+tail -f ~/.pier/daemon.log
+deploy/launchd/pier-daemon.sh uninstall
+```
+
+Or run it in the foreground with `pnpm --filter @pier/daemon start`, which stops when its terminal closes. [Development](development.md) has the rest.
+
+### Moving a computer from a checkout to the service
+
+A computer that runs the daemon from a checkout, in a terminal or under `deploy/launchd/pier-daemon.sh`, moves to the installed package without cutting a turn short. In another terminal on that computer, not in an agent's Run:
+
+1. Check what the agents need from the old daemon's environment: the service is given this shell's PATH (which must reach `node` 24 and the runtimes) and nothing else. A variable such as `ANTHROPIC_API_KEY` that only the old terminal had must be exported in this shell and named in step 2. On macOS, Claude Code and Codex keep their sign-ins in the keychain and `~/.codex`, and need none.
+2. Run the command from **Add a computer**. The computer is paired already, so there is no code. It pauses the computer on the server and waits for its Runs to finish (at most 15 minutes; Ctrl-C calls it off and lifts the pause). A daemon in a terminal is then asked for by name: press Ctrl-C in that terminal. A `pier-daemon.sh` agent is stopped by the command itself. The service starts with the new version, and the pause is lifted once the server has it. If the new version does not connect, the old daemon is asked for again, and the pause stays until it is back.
+3. Check: `pier daemon status` shows the service running, and **Manage → Computers** the new version. The terminal the old daemon ran in can be closed.
+
+To go back to the checkout: pause the computer under **Manage → Computers**, wait until none of its agents is in a turn, run `pier daemon uninstall`, start `pnpm --filter @pier/daemon start` again, and resume the computer. To try an unmerged daemon change on a computer that runs the service, build the package from that branch (`pnpm --filter @pier/cli build && pnpm --filter @rubycatco/pier build`, then `npm pack` in `packages/runner`) and run `pier daemon upgrade --from <the .tgz>`.
+
+## The npm package
+
+Without a checkout, the npm package `@rubycatco/pier` (`packages/runner`) brings the `pier` command and the daemon in one install: `pier` alone works as in [Development](development.md#the-pier-command) with `PIER_URL` and `PIER_TOKEN`, and `pier daemon …` runs this machine's agents. `install` keeps each version in `~/.pier/runner/versions/` and points `~/.pier/runner/current` at the one the launchd agent starts; a Run keeps calling the `pier` of the version that started it. For development, build the tarball from a checkout (`node scripts/verify.ts` in `packages/runner` checks it installed outside the repository):
+
+```bash
+pnpm --filter @rubycatco/pier build && (cd packages/runner && npm pack)
+npm install --global ./packages/runner/rubycatco-pier-<version>.tgz
+pier daemon login                    # with PIER_URL set to the server
+pier daemon install                  # takes this shell's PATH; name what the runtimes need, e.g. install ANTHROPIC_API_KEY
+pier daemon status                   # also: logs -f, doctor, uninstall; pier daemon --help
+```
