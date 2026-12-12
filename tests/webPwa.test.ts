@@ -238,7 +238,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
     }
   }, 30_000);
 
-  it("serves manifest, apple-touch-icon, safe-area insets, >=44px list/menu rows with compact controls, no autoFocus, newline Return, and visualViewport keyboard layout", async ({ web }) => {
+  it("serves manifest, apple-touch-icon, safe-area insets, >=44px DM tiles and menu rows with compact controls, no autoFocus, newline Return, and visualViewport keyboard layout", async ({ web }) => {
     const { api: apiCall, browser, database, server, signIn, workspace } = web;
     const htmlRes = await fetch(`${server.url}/`);
     const html = await htmlRes.text();
@@ -311,14 +311,16 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       // Only Composer's own 8px (`p-2`) padding separates the input box from the bottom bar — zero extra 34px `--safe-bottom`.
       expect((bottomNavBox?.y ?? 999) - ((composerWrapperBox?.y ?? 0) + (composerWrapperBox?.height ?? 0))).toBeLessThanOrEqual(12);
 
-      // Tapping Channels in the bottom bar opens `#/` and stays there; conversation rows keep >= 44px touch targets.
+      // Tapping Channels in the bottom bar opens `#/` and stays there; the compact channel rows now precede the 44px DM tiles.
       await mobileBottomNav.locator('a[data-mobile-nav="channels"]').click();
       await page.waitForURL("**/#/");
       const sidebarNav = page.locator('nav[aria-label="Conversations"]');
       await sidebarNav.waitFor();
       expect(await sidebarNav.locator('a[href="#/activity"]').isVisible()).toBe(false);
-      const firstSidebarItem = await sidebarNav.locator("a:visible").first().boundingBox();
-      expect(firstSidebarItem?.height).toBeGreaterThanOrEqual(44);
+      const channelRow = await sidebarNav.locator(`a[href="${hashForTarget(channel)}"]`).boundingBox();
+      expect(channelRow?.height).toBeGreaterThanOrEqual(34);
+      const firstDm = await sidebarNav.locator("a[data-mobile-dm-tile]").first().boundingBox();
+      expect(firstDm?.height).toBeGreaterThanOrEqual(44);
       const sidebarBox = await sidebarNav.boundingBox();
       expect(Math.round((sidebarBox?.y ?? 0) + (sidebarBox?.height ?? 0))).toBe(Math.round(bottomNavBox?.y ?? 0));
 

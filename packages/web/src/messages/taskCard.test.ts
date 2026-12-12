@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseProjection, showsLiveStatus, summarizeProjectionDetail, taskCardWords } from "./taskCard.ts";
+import { parseProjection, projectionLabel, showsLiveStatus, summarizeProjectionDetail, taskCardWords } from "./taskCard.ts";
 
 describe("the words of a Task's card", () => {
   it("are a headline alone when the Task was closed without a conclusion", () => {
@@ -42,6 +42,18 @@ describe("the words of a Task's card", () => {
     expect(taskCardWords("T-7 is done: Fix the build\nIts conversation is T-7.", undefined).where).toBeUndefined();
   });
 
+  it("keeps earlier requests in the past tense and retains the original assignee on creation", () => {
+    for (const [verb, label] of [
+      ["waits for a person's approval", "Asked for approval"],
+      ["waits for a person's answer", "Asked for an answer"],
+      ["was created for @scout", "was created for @scout"],
+      ["is done", "Done"],
+      ["was canceled", "Canceled"],
+    ]) {
+      expect(projectionLabel(parseProjection(`T-9 ${verb}: Clean up`, "T-9"))).toBe(label);
+    }
+  });
+
   it("parses structured action, status, title and plain-text preview for compact rows", () => {
     const parsed = parseProjection(
       "T-41 waits for a person's approval: Compact cards\n## Plan\n- Ship [PR #62](https://example.com)\n```mermaid\ngraph TD; A-->B\n```\nIts conversation is T-41.",
@@ -53,7 +65,7 @@ describe("the words of a Task's card", () => {
       title: "Compact cards",
       projectedStatus: "waiting",
       projectedWaitingOn: "approval",
-      preview: "Plan · Ship PR #62 [diagram]",
+      preview: "Plan",
       where: "Its conversation is T-41.",
     });
 
@@ -66,6 +78,8 @@ describe("the words of a Task's card", () => {
     });
 
     expect(summarizeProjectionDetail("![chart](/api/attachments/1/chart.png)")).toBe("[chart]");
+    expect(summarizeProjectionDetail("\n**Fixed** in [PR #3](https://example.com).\nMore details.")).toBe("Fixed in PR #3.");
+    expect(summarizeProjectionDetail("```mermaid\ngraph TD\n```\nDetails")).toBe("[diagram]");
   });
 });
 

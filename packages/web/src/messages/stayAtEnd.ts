@@ -28,6 +28,8 @@ export function keepEnd(height: number, atEnd: boolean, viewHeight = 0): EndKeep
       if (now === seenHeight && viewNow === seenViewHeight) kept = end;
     },
     resized(now, viewNow = seenViewHeight) {
+      // A fold already recorded these dimensions to preserve the reader's position. The observer can report them again.
+      if (now === seenHeight && viewNow === seenViewHeight) return false;
       seenHeight = now;
       seenViewHeight = viewNow;
       return kept;

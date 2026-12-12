@@ -50,6 +50,16 @@ const inlineReleaseNote = (deployed: boolean | undefined, includeRelease: boolea
   return deployed ? " (on this server)" : " (not listed in this build)";
 };
 
+/** An untracked PR supplies no evidence for either release label. */
+export function mergedPrRelease(prs: readonly TaskMergedPrDto[]) {
+  const unlistedCount = prs.filter((pr) => pr.deployed === false).length;
+  return {
+    allOnServer: prs.length > 0 && prs.every((pr) => pr.deployed === true),
+    allUnlisted: prs.length > 0 && unlistedCount === prs.length,
+    unlistedCount,
+  };
+}
+
 /**
  * What a card says of its merged pull requests: `#113 +1`, with release status on a `done` Task when the server's
  * manifest can judge it, and every pull request in full on hover; null when there are none.
@@ -66,16 +76,15 @@ export function mergedPrsChip(
   const title = `Merged: ${all.map((pr) => `${pr.repo}#${pr.number}${inlineReleaseNote(pr.deployed, includeRelease)}`).join(", ")}`;
   if (!includeRelease) return { text: base, title, tone: "neutral" };
 
-  const deployedCount = all.filter((pr) => pr.deployed === true).length;
-  const unlistedCount = all.filter((pr) => pr.deployed === false).length;
-  if (unlistedCount === all.length) {
+  const { allOnServer, allUnlisted, unlistedCount } = mergedPrRelease(all);
+  if (allUnlisted) {
     return { text: `${base} · Not listed in this build`, title, tone: "sea" };
   }
   if (unlistedCount > 0) {
     return { text: `${base} · ${unlistedCount} not listed in this build`, title, tone: "sea" };
   }
   // Mixed "on this server" + external-repo unknown PRs do not stamp "On this server" onto the whole group.
-  if (deployedCount === all.length) {
+  if (allOnServer) {
     return { text: `${base} · On this server`, title, tone: "neutral" };
   }
   return { text: base, title, tone: "neutral" };
@@ -89,8 +98,7 @@ export function describeTaskMergedPrs(
   const all = prs ?? [];
   if (all.length === 0) return null;
   const includeRelease = status === "done";
-  const allOnServer = includeRelease && all.every((pr) => pr.deployed === true);
-  const allUnlisted = includeRelease && all.every((pr) => pr.deployed === false);
+  const { allOnServer, allUnlisted } = mergedPrRelease(includeRelease ? all : []);
   const sharedStatus = allOnServer ? "On this server" : allUnlisted ? "Not listed in this build" : null;
   return {
     items: all.map((pr) => {

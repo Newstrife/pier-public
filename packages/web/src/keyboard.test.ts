@@ -3,14 +3,22 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createCompositionTracker,
   createEscapeStack,
+  createFocusHold,
+  createGoSequence,
   enterKeyAction,
+  GO_SEQUENCE_MS,
+  isApplePlatform,
+  isCommandPaletteKey,
   isEditableTarget,
   isImeComposing,
   parentListHashForHash,
   SHORTCUT_SECTIONS,
   shouldNavigateUpOnKey,
   shouldOpenSearchOnKey,
+  shouldStartNewTaskOnKey,
   shouldToggleShortcutsOnKey,
+  sidebarStepForKey,
+  stepSidebarRow,
 } from "./keyboard.ts";
 
 describe("IME composition detection", () => {
@@ -294,6 +302,8 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     const titles = SHORTCUT_SECTIONS.map((section) => section.title);
     expect(titles).toEqual([
       "Everywhere",
+      "Go to",
+      "Command palette",
       "Messages & Task replies",
       "Sidebar",
       "Activity",
@@ -304,9 +314,13 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     ]);
     const everywhereSection = SHORTCUT_SECTIONS.find((section) => section.title === "Everywhere");
     const everywhereKeys = everywhereSection?.items.flatMap((item) => item.keys.flat()) ?? [];
-    expect(everywhereKeys).toEqual(expect.arrayContaining(["Esc", "U", "/", "?"]));
+    expect(everywhereKeys).toEqual(expect.arrayContaining(["Esc", "U", "/", "?", "⌘", "Ctrl", "K", "C"]));
+    const goKeys = SHORTCUT_SECTIONS.find((section) => section.title === "Go to")?.items.map((item) => item.keys) ?? [];
+    expect(goKeys).toEqual([[["G", "A"]], [["G", "B"]], [["G", "D"]], [["G", "S"]], [["G", "R"]]]);
     const sidebarSection = SHORTCUT_SECTIONS.find((section) => section.title === "Sidebar");
     expect(sidebarSection?.items.map((item) => item.keys.map((group) => group.join("+")))).toEqual([
+      ["⌥+↑", "⌥+↓"],
+      ["⌥+Shift+↑", "⌥+Shift+↓"],
       ["⌘+Shift+↑", "Ctrl+Shift+↑"],
       ["⌘+Shift+↓", "Ctrl+Shift+↓"],
     ]);
@@ -322,5 +336,155 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     const runsSection = SHORTCUT_SECTIONS.find((section) => section.title === "Runs");
     const runsKeys = runsSection?.items.flatMap((item) => item.keys.flat()) ?? [];
     expect(runsKeys).toEqual(expect.arrayContaining(["↑", "↓", "J", "K", "Enter"]));
+  });
+});
+
+const plain = { editableTarget: false, composing: false, hasOpenPopup: false };
+
+describe("command palette key (T-425)", () => {
+  it("is ⌘K on Apple platforms and Ctrl+K elsewhere, in text fields too, but not while composing", () => {
+    expect(isCommandPaletteKey({ key: "k", metaKey: true }, { apple: true })).toBe(true);
+    expect(isCommandPaletteKey({ key: "K", metaKey: true }, { apple: true })).toBe(true);
+    // Ctrl+K deletes to the end of the line in a Mac text field.
+    expect(isCommandPaletteKey({ key: "k", ctrlKey: true }, { apple: true })).toBe(false);
+    expect(isCommandPaletteKey({ key: "k", ctrlKey: true }, { apple: false })).toBe(true);
+    expect(isCommandPaletteKey({ key: "k", metaKey: true }, { apple: false })).toBe(false);
+    expect(isCommandPaletteKey({ key: "k" }, { apple: true })).toBe(false);
+    expect(isCommandPaletteKey({ key: "k", metaKey: true, shiftKey: true }, { apple: true })).toBe(false);
+    expect(isCommandPaletteKey({ key: "k", metaKey: true, altKey: true }, { apple: true })).toBe(false);
+    expect(isCommandPaletteKey({ key: "k", metaKey: true, repeat: true }, { apple: true })).toBe(false);
+    expect(isCommandPaletteKey({ key: "k", metaKey: true, defaultPrevented: true }, { apple: true })).toBe(false);
+    expect(isCommandPaletteKey({ key: "k", metaKey: true, keyCode: 229 }, { apple: true })).toBe(false);
+    expect(isCommandPaletteKey({ key: "k", metaKey: true }, { apple: true, composing: true })).toBe(false);
+  });
+
+  it("tells Apple platforms by platform or user agent", () => {
+    expect(isApplePlatform({ platform: "MacIntel" })).toBe(true);
+    expect(isApplePlatform({ platform: "iPad" })).toBe(true);
+    expect(isApplePlatform({ platform: "", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" })).toBe(true);
+    expect(isApplePlatform({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" })).toBe(false);
+    expect(isApplePlatform({ platform: "Linux x86_64" })).toBe(false);
+    expect(
+      isApplePlatform({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15" }),
+    ).toBe(false);
+  });
+});
+
+describe("g then a letter, and c (T-425)", () => {
+  it("opens the page for the letter pressed within the window after g", () => {
+    const go = createGoSequence();
+    expect(go.onKey({ key: "g" }, plain, 1_000)).toBe("pending");
+    expect(go.onKey({ key: "b" }, plain, 1_000 + GO_SEQUENCE_MS)).toBe("#/board");
+    expect(go.onKey({ key: "g" }, plain, 5_000)).toBe("pending");
+    expect(go.onKey({ key: "a" }, plain, 5_100)).toBe("#/activity");
+    expect(go.onKey({ key: "g" }, plain, 6_000)).toBe("pending");
+    expect(go.onKey({ key: "D" }, plain, 6_100)).toBe("#/docs");
+    expect(go.onKey({ key: "g" }, plain, 7_000)).toBe("pending");
+    expect(go.onKey({ key: "s" }, plain, 7_100)).toBe("#/saved");
+    expect(go.onKey({ key: "g" }, plain, 8_000)).toBe("pending");
+    expect(go.onKey({ key: "r" }, plain, 8_100)).toBe("#/runs");
+  });
+
+  it("lets a late, unknown or second letter do what it does alone", () => {
+    const go = createGoSequence();
+    expect(go.onKey({ key: "b" }, plain, 0)).toBeUndefined();
+    go.onKey({ key: "g" }, plain, 1_000);
+    expect(go.onKey({ key: "b" }, plain, 1_001 + GO_SEQUENCE_MS)).toBeUndefined();
+    go.onKey({ key: "g" }, plain, 5_000);
+    expect(go.onKey({ key: "j" }, plain, 5_100)).toBeUndefined();
+    // The sequence is over: b alone does nothing.
+    expect(go.onKey({ key: "b" }, plain, 5_200)).toBeUndefined();
+    go.onKey({ key: "g" }, plain, 6_000);
+    expect(go.onKey({ key: "g" }, plain, 6_100)).toBe("pending");
+    expect(go.onKey({ key: "b" }, plain, 6_200)).toBe("#/board");
+  });
+
+  it("ignores g and its letter in text fields, popups, composition, and with modifiers", () => {
+    const go = createGoSequence();
+    expect(go.onKey({ key: "g" }, { ...plain, editableTarget: true }, 0)).toBeUndefined();
+    expect(go.onKey({ key: "b" }, plain, 10)).toBeUndefined();
+    expect(go.onKey({ key: "g" }, { ...plain, hasOpenPopup: true }, 20)).toBeUndefined();
+    expect(go.onKey({ key: "g", metaKey: true }, plain, 30)).toBeUndefined();
+    expect(go.onKey({ key: "g", keyCode: 229 }, plain, 40)).toBeUndefined();
+    go.onKey({ key: "g" }, plain, 100);
+    // The letter typed into a field that took focus meanwhile stays text.
+    expect(go.onKey({ key: "b" }, { ...plain, editableTarget: true }, 200)).toBeUndefined();
+    expect(go.onKey({ key: "b" }, plain, 300)).toBeUndefined();
+  });
+
+  it("starts a new Task on c only outside text fields and popups", () => {
+    expect(shouldStartNewTaskOnKey({ key: "c" }, plain)).toBe(true);
+    expect(shouldStartNewTaskOnKey({ key: "C" }, plain)).toBe(true);
+    expect(shouldStartNewTaskOnKey({ key: "c" }, { ...plain, editableTarget: true })).toBe(false);
+    expect(shouldStartNewTaskOnKey({ key: "c" }, { ...plain, hasOpenPopup: true })).toBe(false);
+    expect(shouldStartNewTaskOnKey({ key: "c", metaKey: true }, plain)).toBe(false);
+    expect(shouldStartNewTaskOnKey({ key: "c", ctrlKey: true }, plain)).toBe(false);
+    expect(shouldStartNewTaskOnKey({ key: "c", repeat: true }, plain)).toBe(false);
+    expect(shouldStartNewTaskOnKey({ key: "c", isComposing: true }, plain)).toBe(false);
+    expect(shouldStartNewTaskOnKey({ key: "x" }, plain)).toBe(false);
+  });
+});
+
+describe("stepping through the sidebar (T-425)", () => {
+  it("reads Option/Alt with ↑ ↓, and Shift for unread rows, outside text fields only", () => {
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true }, plain)).toEqual({ direction: 1, unreadOnly: false });
+    expect(sidebarStepForKey({ key: "ArrowUp", altKey: true }, plain)).toEqual({ direction: -1, unreadOnly: false });
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true, shiftKey: true }, plain)).toEqual({ direction: 1, unreadOnly: true });
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true, repeat: true }, plain)).toEqual({ direction: 1, unreadOnly: false });
+    expect(sidebarStepForKey({ key: "ArrowDown" }, plain)).toBeUndefined();
+    // Text fields keep Option+↑ ↓ for moving the caret and selecting by paragraph.
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true }, { ...plain, editableTarget: true })).toBeUndefined();
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true, shiftKey: true }, { ...plain, editableTarget: true })).toBeUndefined();
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true }, { ...plain, hasOpenPopup: true })).toBeUndefined();
+    // ⌘⇧↑ ↓ on a focused sidebar row reorders it (T-421); it never steps.
+    expect(sidebarStepForKey({ key: "ArrowDown", metaKey: true, shiftKey: true }, plain)).toBeUndefined();
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true, metaKey: true }, plain)).toBeUndefined();
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true, ctrlKey: true }, plain)).toBeUndefined();
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true, isComposing: true }, plain)).toBeUndefined();
+    expect(sidebarStepForKey({ key: "ArrowDown", altKey: true, defaultPrevented: true }, plain)).toBeUndefined();
+  });
+
+  const rows = [
+    { open: false, unread: false }, // Activity
+    { open: false, unread: true }, // Board
+    { open: true, unread: false }, // #dev
+    { open: false, unread: false }, // #general
+    { open: false, unread: true }, // @keel
+  ];
+
+  it("moves one row from the highlighted one and stops at either end", () => {
+    expect(stepSidebarRow(rows, { direction: 1, unreadOnly: false })).toBe(3);
+    expect(stepSidebarRow(rows, { direction: -1, unreadOnly: false })).toBe(1);
+    const atEnd = rows.map((row, index) => ({ ...row, open: index === rows.length - 1 }));
+    expect(stepSidebarRow(atEnd, { direction: 1, unreadOnly: false })).toBeUndefined();
+    const atStart = rows.map((row, index) => ({ ...row, open: index === 0 }));
+    expect(stepSidebarRow(atStart, { direction: -1, unreadOnly: false })).toBeUndefined();
+  });
+
+  it("skips to the next row with something unread", () => {
+    expect(stepSidebarRow(rows, { direction: 1, unreadOnly: true })).toBe(4);
+    expect(stepSidebarRow(rows, { direction: -1, unreadOnly: true })).toBe(1);
+    const noneBelow = rows.map((row, index) => ({ ...row, unread: index < 2 && row.unread }));
+    expect(stepSidebarRow(noneBelow, { direction: 1, unreadOnly: true })).toBeUndefined();
+  });
+
+  it("starts at the first row going down and the last going up when none is highlighted", () => {
+    const none = rows.map((row) => ({ ...row, open: false }));
+    expect(stepSidebarRow(none, { direction: 1, unreadOnly: false })).toBe(0);
+    expect(stepSidebarRow(none, { direction: -1, unreadOnly: false })).toBe(4);
+    expect(stepSidebarRow(none, { direction: 1, unreadOnly: true })).toBe(1);
+    expect(stepSidebarRow([], { direction: 1, unreadOnly: false })).toBeUndefined();
+  });
+
+  it("holds focus on the row a step opened until the page shows another fragment", () => {
+    const hold = createFocusHold();
+    expect(hold.mayTakeFocus("#/c/dev")).toBe(true);
+    hold.hold("#/c/dev");
+    hold.observe("#/c/dev");
+    expect(hold.mayTakeFocus("#/c/dev")).toBe(false);
+    expect(hold.mayTakeFocus("#/search")).toBe(true);
+    hold.observe("#/board");
+    // Coming back to #dev by a click lets the message box take focus again.
+    expect(hold.mayTakeFocus("#/c/dev")).toBe(true);
   });
 });

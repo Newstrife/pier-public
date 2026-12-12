@@ -32,6 +32,13 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain(`"May I delete the old backups (<link>)? Approve and I delete them"`);
   });
 
+  it("asks for what the reader can now do or what was found, and any action or limit, before the PRs, in a result", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain("Lead the result with one short sentence on what the reader can now do or what you found.");
+    expect(prompt).toContain("Include any action they need to take or limit that matters, such as a fix still awaiting release.");
+    expect(prompt).toContain("Put PRs and checks on the next line.");
+  });
+
   it("asks for a reply to a message in a channel or a direct conversation in the thread under it", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });
     expect(prompt).toContain("When replying to a message in a channel or a direct conversation, send to the thread under that message, even for its first reply.");

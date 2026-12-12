@@ -7,10 +7,13 @@ import {
   describeActivityGroup,
   formatDayDivider,
   formatHourMinute,
+  groupedTaskUpdates,
   originMessageBatches,
   originTaskChips,
   parseJoinEvent,
   projectedTaskRefBatches,
+  releaseLabel,
+  visibleOriginTasks,
 } from "./activity.ts";
 import { firstNewSeq, type Timeline } from "./timeline.ts";
 
@@ -38,6 +41,7 @@ function makeTask(overrides: Partial<TaskDto> & { readonly ref: string }): TaskD
     depends_on: [],
     blocked: overrides.blocked ?? false,
     workspaces: [],
+    merged_prs: overrides.merged_prs,
     active_run: null,
     queued_wake: null,
     created_at: "2026-12-07T09:00:00.000Z",
@@ -89,7 +93,7 @@ describe("originTaskChips", () => {
       ["T-41", "Waiting on you", "amber", true],
       ["T-39", "In progress", "sea", false],
       ["T-40", "Asking @tibo", "sea", false],
-      ["T-38", "Done ✓", "emerald", false],
+      ["T-38", "Done ✓", "neutral", false],
     ]);
 
     // After approval, the Task returns to in_progress without a new projection: amber is withdrawn immediately.
@@ -127,7 +131,71 @@ describe("originTaskChips", () => {
   });
 });
 
+const done = (prs: TaskDto["merged_prs"]) => makeTask({ ref: "T-41", status: "done", merged_prs: prs });
+
+describe("release labels", () => {
+  const merged = { repo: "org/app", number: 1, merge_commit: "abcdef", url: "https://example.com/1" };
+  const live = { ...merged, deployed: true };
+  const absent = { ...merged, number: 2, deployed: false };
+  it("only calls the whole Task live when the build lists every recorded PR", () => {
+    expect(releaseLabel(undefined)).toBeUndefined();
+    expect(releaseLabel(done([]))).toBeUndefined();
+    expect(releaseLabel(done([merged]))).toBeUndefined();
+    expect(releaseLabel(done([live, merged]))).toBeUndefined();
+    expect(releaseLabel(done([live]))).toBe("Live");
+    expect(releaseLabel(done([absent]))).toBe("Not listed in this build");
+    expect(releaseLabel(done([absent, live]))).toBe("1 PR not listed in this build");
+    expect(releaseLabel(done([absent, merged]))).toBe("1 PR not listed in this build");
+    expect(releaseLabel({ ...done([live]), status: "todo" })).toBeUndefined();
+    expect(originTaskChips([done([live])], "marlow")[0]?.statusText).toBe("Done · Live");
+  });
+});
+
 describe("buildTimelineItems", () => {
+  it("only omits a duplicate chip when the adjacent result gives the reader the same direct link", () => {
+    const tasks = [done([]), makeTask({ ref: "T-20", status: "waiting" })];
+    const options = { newFrom: undefined, myHandle: "marlow", tasksByRef: new Map() };
+    const result = makeMessage(1, "projection", "T-41 is done: Receipts");
+    const [row] = buildTimelineItems([result], options);
+    expect(visibleOriginTasks(tasks, row)).toEqual([tasks[1]]);
+    expect(visibleOriginTasks(tasks, buildTimelineItems([result], { ...options, newFrom: 1 })[0])).toEqual(tasks);
+    expect(visibleOriginTasks(tasks, buildTimelineItems([result, makeMessage(2, "event", "Another update")], options)[0])).toEqual(tasks);
+    const reopened = makeTask({ ref: "T-41", status: "in_progress" });
+    expect(visibleOriginTasks([reopened], row)).toEqual([reopened]);
+  });
+
+  it("keeps each failure visible and only flags a Run when Pier has stopped retrying", () => {
+    const retry = "Run failed (connection lost). Pier will try again in 15 s.";
+    const stopped = "Run failed 3 times in a row (bad input). Pier has stopped retrying";
+    const restart = "; a new message starts a new attempt.";
+    const items = buildTimelineItems([
+      makeMessage(1, "event", retry),
+      makeMessage(2, "event", stopped + " the messages up to [1] here" + restart),
+      makeMessage(3, "event", stopped + restart),
+      makeMessage(4, "chat", stopped + restart),
+      makeMessage(5, "event", "Run failed is mentioned in the title"),
+      makeMessage(6, "event", "todo → in progress"),
+    ], { newFrom: undefined, myHandle: "marlow", tasksByRef: new Map() });
+    expect(items.map((row) => row.kind === "activity" && row.entry.kind === "event" ? row.entry.failure : row.kind))
+      .toEqual(["retrying", "stopped", "stopped", "chat", "activity_group"]);
+  });
+
+  it("uses the last report per Task, preferring a known current status after a reopen", () => {
+    const items = buildTimelineItems([
+      makeMessage(1, "projection", "T-14 waits for a person's answer: Receipts"),
+      makeMessage(2, "projection", "T-14 is done: Receipts"),
+      makeMessage(3, "projection", "T-16 was canceled: Mobile"),
+      makeMessage(4, "projection", "T-21 is done: Sidebar"),
+    ], {
+      newFrom: undefined, myHandle: "marlow",
+      tasksByRef: new Map([["T-21", makeTask({ ref: "T-21", status: "in_progress" })]]),
+    });
+    expect(items[0]?.kind).toBe("activity_group");
+    if (items[0]?.kind !== "activity_group") return;
+    expect(groupedTaskUpdates(items[0].entries).map(({ ref, label }) => [ref, label]))
+      .toEqual([["T-14", "Done"], ["T-16", "Canceled"], ["T-21", "In progress"]]);
+  });
+
   it("supersedes earlier projections of the same Task and folds consecutive settled projections into one summary row", () => {
     const messages = [
       makeMessage(1, "chat", "Please ship both", { sender_id: "u-marlow", sender_handle: "marlow" }),

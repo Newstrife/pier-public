@@ -23,7 +23,9 @@ import {
   MAX_VISIBLE_ORIGIN_TASKS,
   originTaskChips,
   parseJoinEvent,
+  visibleOriginTasks,
   type ActivityEntry,
+  type EventEntry,
   type ProjectionEntry,
 } from "../messages/activity.ts";
 import {
@@ -39,7 +41,7 @@ import {
 } from "../messages/listEnd.ts";
 import { INLINE_REF_TAG, Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
-import { showsLiveStatus } from "../messages/taskCard.ts";
+import { formatFullDateTime } from "../time.ts";
 import {
   buildReceiptDetails,
   formatInlineReceiptTitle,
@@ -65,7 +67,7 @@ import {
   type Timeline,
 } from "../messages/timeline.ts";
 import { hashForTarget, navigateHash } from "../routes.ts";
-import { mayAnswer, mayDecideApproval, statusLabel } from "../tasks/board.ts";
+import { mayAnswer, mayDecideApproval } from "../tasks/board.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import {
@@ -95,6 +97,7 @@ import {
 } from "./session.ts";
 import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
+import { ActivitySummary, TaskUpdate, useActivityFold } from "./TaskUpdates.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
@@ -244,6 +247,8 @@ export function MessageMoreMenu({
   );
 }
 
+const QUIET_LINK = "inline-flex min-w-0 max-w-full items-center gap-1 rounded py-px text-[11px] font-medium no-underline hover:underline";
+
 /** Live status badges for the Tasks spawned from a message, folding past 3 into `+N`. */
 export function OriginTaskChips({
   tasks,
@@ -266,7 +271,9 @@ export function OriginTaskChips({
           taskRef={chip.ref}
           data-origin-task={chip.ref}
           title={chip.promptHeadline !== undefined ? `${chip.ref}: ${chip.promptHeadline}` : `${chip.ref}: ${chip.title}`}
-          className={`${CHIP} max-w-full min-w-0 gap-1 no-underline transition-opacity hover:opacity-85 ${TONE[chip.tone]}`}
+          className={chip.tone === "neutral"
+            ? `${QUIET_LINK} text-ink-600 dark:text-ink-300`
+            : `${CHIP} max-w-full min-w-0 gap-1 no-underline ${TONE[chip.tone]}`}
         >
           {chip.waitingOnMe && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-amber-500" />}
           {chip.tone === "sea" && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-sky-500" />}
@@ -293,7 +300,7 @@ export function OriginTaskChips({
 
 const THREAD_CHIP = `${CHIP} max-w-full min-w-0 gap-1 no-underline transition-colors`;
 
-/** Under a message: graded compact thread badge matching `OriginTaskChips` (quiet read, active open, signal unread, red `@` mention, or hover/tap starter). */
+/** Under a message: graded compact thread badge matching `OriginTaskChips` (quiet read, active open, unread dot, red `@` mention, or hover/tap starter). */
 function ThreadLink({
   seq,
   presentation,
@@ -360,9 +367,9 @@ function ThreadLink({
         data-thread-tone={presentation.tone}
         onClick={handleClick}
         aria-current={open ? "true" : undefined}
-        className={`${THREAD_CHIP} bg-signal-50 text-signal-700 ring-signal-500/30 hover:bg-signal-100 dark:bg-signal-950/60 dark:text-signal-300 dark:ring-signal-400/35 dark:hover:bg-signal-900/60`}
+        className={`${QUIET_LINK} text-ink-800 dark:text-ink-100`}
       >
-        <Icon name="thread" className="size-3 text-signal-600 dark:text-signal-400" />
+        <Icon name="thread" className="size-3 text-ink-500 dark:text-ink-300" />
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-signal-500" />
         <span className="truncate font-semibold tabular-nums">{presentation.label}</span>
       </a>
@@ -424,26 +431,15 @@ function ThreadWorkingIndicator({
   );
 }
 
-function projectionDotClass(entry: ProjectionEntry): string {
-  if (entry.superseded) return "size-1.5 bg-ink-300 dark:bg-ink-600";
-  if (entry.waitingOnMe) return "size-2 bg-amber-500 ring-2 ring-amber-500/25";
-  if (entry.activeWaiting) return "size-2 bg-amber-400";
-  const effective = entry.liveTask?.status ?? entry.parsed.projectedStatus;
-  if (effective === "done") return "size-2 bg-emerald-500";
-  if (effective === "canceled") return "size-2 bg-ink-400 dark:bg-ink-500";
-  if (effective === "in_progress") return "size-2 bg-sky-500";
-  return "size-1.5 bg-ink-300 dark:bg-ink-600";
-}
-
 function EventRow({
-  message,
+  entry,
   debugOpen,
   onDebug,
   coarsePointer,
   touchSelected,
   onTouchSelect,
 }: {
-  readonly message: MessageDto;
+  readonly entry: EventEntry;
   readonly debugOpen: boolean;
   readonly onDebug: MessageDebugHandler | undefined;
   readonly coarsePointer: boolean;
@@ -451,6 +447,7 @@ function EventRow({
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
   // What the system says about a conversation: a mention joining someone, a Task transition, a Doc version, a due pier wake, a Run that failed.
+  const { message, failure } = entry;
   const join = parseJoinEvent(message.content);
   return (
     <li
@@ -463,7 +460,7 @@ function EventRow({
             }
           : undefined
       }
-      className={`group flex items-start gap-3 px-4 py-0.5 text-xs text-ink-400 dark:text-ink-500 ${
+      className={`group flex items-start gap-2.5 px-3 text-xs text-ink-600 sm:gap-3 sm:px-4 dark:text-ink-300 ${failure ? "py-1.5" : "py-0.5"} ${
         debugOpen
           ? "bg-signal-50 dark:bg-signal-900/30"
           : touchSelected
@@ -471,15 +468,26 @@ function EventRow({
             : ""
       }`}
     >
-      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-1.5">
-        <span className="size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
+      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
+        {failure === "stopped" ? (
+          <Icon name="alert" className="size-5 text-red-700 dark:text-red-300" />
+        ) : failure === "retrying" ? (
+          <Icon name="clock" className="size-4 text-ink-500 dark:text-ink-300" />
+        ) : (
+          <span className="mt-1.5 size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
+        )}
       </span>
       <p className="min-w-0 flex-1 break-words">
         {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
         <span className="font-medium text-ink-500 dark:text-ink-400">
           {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
         </span>{" "}
-        {join === undefined ? (
+        {failure !== undefined ? (
+          <>
+            <strong className={failure === "stopped" ? "text-red-700 dark:text-red-300" : ""}>Run failed</strong>
+            {message.content.slice("Run failed".length)}
+          </>
+        ) : join === undefined ? (
           message.content
         ) : (
           <>
@@ -493,7 +501,7 @@ function EventRow({
             to <span className="font-medium text-ink-500 dark:text-ink-400">#{join.channel}</span>
           </>
         )}{" "}
-        · <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
+        · <MessageTime at={message.created_at} />
       </p>
       {(!coarsePointer || touchSelected || debugOpen) && (
         <MessageMoreMenu
@@ -514,18 +522,20 @@ function ProjectionRow({
   coarsePointer,
   touchSelected,
   onTouchSelect,
+  onUserBodyResize,
 }: {
   readonly entry: ProjectionEntry;
   readonly debugOpen: boolean;
   readonly onDebug: MessageDebugHandler | undefined;
   readonly coarsePointer: boolean;
   readonly touchSelected: boolean;
+  readonly onUserBodyResize: () => void;
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
   const { me, taskDrafts } = useSession();
   const openTaskSidebar = useContext(TaskSidebarContext);
-  const { message, parsed, liveTask, superseded, activeWaiting, waitingOnMe } = entry;
-  const [expanded, setExpanded] = useState(false);
+  const { message, parsed, liveTask, activeWaiting, waitingOnMe } = entry;
+  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize);
 
   const activeNote = activeWaiting && liveTask !== undefined ? (liveTask.waiting_note ?? parsed.detail) : undefined;
   const wholeNote = liveTask?.waiting_action != null || (liveTask?.waiting_options?.length ?? 0) > 0;
@@ -552,6 +562,7 @@ function ProjectionRow({
     return (
       <li
         data-conv-seq={message.conv_seq}
+        ref={anchor}
         data-projection-waiting={liveTask.ref}
         onClick={
           coarsePointer && onDebug !== undefined && onTouchSelect !== undefined
@@ -561,7 +572,7 @@ function ProjectionRow({
               }
             : undefined
         }
-        className={`group flex items-start gap-3 px-4 py-1 ${
+        className={`group flex items-start gap-2.5 px-3 py-2 sm:gap-3 sm:px-4 ${
           debugOpen
             ? "bg-signal-50 dark:bg-signal-900/30"
             : touchSelected
@@ -569,8 +580,8 @@ function ProjectionRow({
               : ""
         }`}
       >
-        <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-2.5">
-          <span className={`rounded-full ${projectionDotClass(entry)}`} />
+        <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-1">
+          <span className={`grid size-5 place-items-center rounded-full text-sm font-bold ${actionable ? TONE.amber : TONE.neutral}`}>?</span>
         </span>
         <div
           className={`min-w-0 flex-1 rounded-md px-3 py-2 ring-1 ring-inset ${
@@ -590,9 +601,7 @@ function ProjectionRow({
               {liveTask.ref}
             </TaskLink>
             <span className="min-w-0 text-ink-600 dark:text-ink-300">{liveTask.title}</span>
-            <span className="text-ink-400 dark:text-ink-500">
-              · <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
-            </span>
+            <MessageTime at={message.created_at} />
           </p>
           {shownPrompt !== null && (
             <div
@@ -648,7 +657,7 @@ function ProjectionRow({
                 <button
                   type="button"
                   aria-expanded={expanded}
-                  onClick={() => setExpanded((now) => !now)}
+                  onClick={toggle}
                   className={`${QUIET_BUTTON} px-2 py-1 text-xs font-medium`}
                 >
                   {expanded ? "Show less" : "Show full request"}
@@ -669,11 +678,9 @@ function ProjectionRow({
     );
   }
 
-  const showLiveNow = showsLiveStatus(parsed.projectedStatus, liveTask?.status, superseded);
-  const actionWords = parsed.action;
-
   return (
     <li
+      ref={anchor}
       data-conv-seq={message.conv_seq}
       onClick={
         coarsePointer && onDebug !== undefined && onTouchSelect !== undefined
@@ -683,7 +690,7 @@ function ProjectionRow({
             }
           : undefined
       }
-      className={`group flex items-start gap-3 px-4 py-0.5 ${
+      className={`group flex items-start gap-2.5 px-3 py-1.5 sm:gap-3 sm:px-4 ${
         debugOpen
           ? "bg-signal-50 dark:bg-signal-900/30"
           : touchSelected
@@ -691,82 +698,7 @@ function ProjectionRow({
             : ""
       }`}
     >
-      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-1.5">
-        <span className={`rounded-full ${projectionDotClass(entry)}`} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p
-          className={`min-w-0 break-words text-xs ${
-            superseded ? "text-ink-400 dark:text-ink-500" : "text-ink-600 dark:text-ink-300"
-          }`}
-        >
-          {parsed.ref !== undefined && actionWords !== undefined && parsed.title !== undefined ? (
-            <>
-              <TaskLink taskRef={parsed.ref} data-pier-ref={parsed.ref} className={INLINE_REF_TAG}>
-                {parsed.ref}
-              </TaskLink>{" "}
-              <span>{actionWords}:</span>{" "}
-              <span
-                className={
-                  superseded
-                    ? "text-ink-500 dark:text-ink-400"
-                    : "font-medium text-ink-900 dark:text-ink-100"
-                }
-              >
-                {parsed.title}
-              </span>
-            </>
-          ) : (
-            <>
-              {parsed.ref !== undefined && (
-                <>
-                  <TaskLink taskRef={parsed.ref} data-pier-ref={parsed.ref} className={INLINE_REF_TAG}>
-                    {parsed.ref}
-                  </TaskLink>{" "}
-                </>
-              )}
-              <span className={superseded ? "" : "font-medium text-ink-900 dark:text-ink-100"}>{parsed.headline}</span>
-            </>
-          )}
-          <span className="text-ink-400 dark:text-ink-500">
-            {" · "}@{message.sender_handle} · <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
-            {showLiveNow && liveTask !== undefined && (
-              <>
-                {" · "}
-                <span className="font-medium text-ink-600 dark:text-ink-300">Now: {statusLabel(liveTask)}</span>
-              </>
-            )}
-            {parsed.detail !== undefined && (
-              <>
-                {" · "}
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => setExpanded((now) => !now)}
-                  className="cursor-pointer font-medium text-ink-500 underline decoration-ink-300 underline-offset-2 hover:text-ink-900 dark:text-ink-400 dark:decoration-ink-600 dark:hover:text-ink-100"
-                >
-                  {expanded ? "Hide" : "Details"}
-                </button>
-              </>
-            )}
-          </span>
-        </p>
-        {!expanded && !superseded && parsed.projectedStatus !== "waiting" && parsed.preview !== undefined && (
-          <button
-            type="button"
-            onClick={() => setExpanded(true)}
-            className="mt-0.5 line-clamp-2 w-full cursor-pointer text-left text-xs break-words text-ink-500 hover:text-ink-700 dark:text-ink-400 dark:hover:text-ink-200"
-          >
-            {parsed.preview}
-          </button>
-        )}
-        {expanded && parsed.detail !== undefined && (
-          <div className="mt-1.5 rounded-md border border-ink-200/80 bg-ink-50/60 px-3 py-2 text-sm text-ink-900 dark:border-ink-800 dark:bg-ink-900/70 dark:text-ink-100">
-            <Markdown text={parsed.detail} />
-            {parsed.where !== undefined && <p className="mt-1 text-xs break-words text-ink-500">{parsed.where}</p>}
-          </div>
-        )}
-      </div>
+      <TaskUpdate entry={entry} expanded={expanded} toggle={toggle} />
       {(!coarsePointer || touchSelected || debugOpen) && (
         <MessageMoreMenu
           message={message}
@@ -786,12 +718,14 @@ function ActivityRow({
   coarsePointer,
   touchActiveSeq,
   onTouchSelect,
+  onUserBodyResize,
 }: {
   readonly entry: ActivityEntry;
   readonly debugMessageId: string | undefined;
   readonly onDebug: MessageDebugHandler | undefined;
   readonly coarsePointer: boolean;
   readonly touchActiveSeq: number | undefined;
+  readonly onUserBodyResize: () => void;
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
   const debugOpen = debugMessageId === entry.message.id;
@@ -799,6 +733,7 @@ function ActivityRow({
   return entry.kind === "projection" ? (
     <ProjectionRow
       entry={entry}
+      onUserBodyResize={onUserBodyResize}
       debugOpen={debugOpen}
       onDebug={onDebug}
       coarsePointer={coarsePointer}
@@ -807,7 +742,7 @@ function ActivityRow({
     />
   ) : (
     <EventRow
-      message={entry.message}
+      entry={entry}
       debugOpen={debugOpen}
       onDebug={onDebug}
       coarsePointer={coarsePointer}
@@ -818,7 +753,6 @@ function ActivityRow({
 }
 
 function ActivityGroupRows({
-  id,
   entries,
   summary,
   latestAt,
@@ -827,8 +761,8 @@ function ActivityGroupRows({
   coarsePointer,
   touchActiveSeq,
   onTouchSelect,
+  onUserBodyResize,
 }: {
-  readonly id: string;
   readonly entries: readonly ActivityEntry[];
   readonly summary: string;
   readonly latestAt: string;
@@ -836,69 +770,29 @@ function ActivityGroupRows({
   readonly onDebug: MessageDebugHandler | undefined;
   readonly coarsePointer: boolean;
   readonly touchActiveSeq: number | undefined;
+  readonly onUserBodyResize: () => void;
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
-  const [open, setOpen] = useState(false);
+  const { expanded: open, anchor, toggle } = useActivityFold(onUserBodyResize);
   const hasDebug = debugMessageId !== undefined && entries.some((entry) => entry.message.id === debugMessageId);
   const expanded = open || hasDebug;
-
-  if (!expanded) {
-    return (
-      <li
-        data-conv-seq={entries[0]?.message.conv_seq}
-        className="group flex items-center gap-3 px-4 py-0.5 text-xs text-ink-500 dark:text-ink-400"
-      >
-        <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
-          <span className="inline-flex items-center gap-0.5">
-            <span className="size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
-            <span className="size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
-          </span>
-        </span>
-        <button
-          type="button"
-          aria-expanded={false}
-          onClick={() => setOpen(true)}
-          className="-mx-1.5 inline-flex min-w-0 cursor-pointer items-baseline gap-1.5 rounded px-1.5 py-0.5 text-left transition-colors hover:bg-ink-100 hover:text-ink-800 dark:hover:bg-ink-800/70 dark:hover:text-ink-200"
-        >
-          <span aria-hidden="true" className="text-[10px] text-ink-400">
-            ▸
-          </span>
-          <span className="truncate font-medium">{summary}</span>
-          <span className="shrink-0 text-ink-400 dark:text-ink-500">
-            · <time dateTime={latestAt}>{formatTime(latestAt)}</time>
-          </span>
-        </button>
-      </li>
-    );
-  }
-
   return (
     <>
-      <li key={`${id}:head`} className="flex items-center gap-3 px-4 pt-1 pb-0.5 text-xs text-ink-500 dark:text-ink-400">
-        <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
-          <span className="inline-flex items-center gap-0.5">
-            <span className="size-1 rounded-full bg-ink-400 dark:bg-ink-500" />
-            <span className="size-1 rounded-full bg-ink-400 dark:bg-ink-500" />
-          </span>
-        </span>
-        <button
-          type="button"
-          aria-expanded={true}
-          disabled={hasDebug}
-          onClick={() => setOpen(false)}
-          className="-mx-1.5 inline-flex min-w-0 cursor-pointer items-baseline gap-1.5 rounded px-1.5 py-0.5 text-left transition-colors hover:bg-ink-100 hover:text-ink-800 disabled:cursor-default dark:hover:bg-ink-800/70 dark:hover:text-ink-200"
-        >
-          <span aria-hidden="true" className="text-[10px] text-ink-400">
-            ▾
-          </span>
-          <span className="truncate font-medium">{summary}</span>
-          {!hasDebug && <span className="shrink-0 text-ink-400">· Hide</span>}
-        </button>
+      <li ref={anchor} data-conv-seq={expanded ? undefined : entries[0]?.message.conv_seq} className="px-3 py-0.5 sm:px-4">
+        <ActivitySummary
+          entries={entries}
+          summary={summary}
+          latestAt={latestAt}
+          expanded={expanded}
+          hasDebug={hasDebug}
+          toggle={toggle}
+        />
       </li>
-      {entries.map((entry) => (
+      {expanded && entries.map((entry) => (
         <ActivityRow
           key={entry.message.id}
           entry={entry}
+          onUserBodyResize={onUserBodyResize}
           debugMessageId={debugMessageId}
           onDebug={onDebug}
           coarsePointer={coarsePointer}
@@ -979,10 +873,6 @@ function ChatRow({
     [isLatestOwnReceiptMessage, ownReceipts],
   );
   const rowOnReceipts = ownReceipts !== undefined ? onReceipts : undefined;
-  const leftAccent =
-    threadOpen || debugOpen || located
-      ? "before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-signal-500 dark:before:bg-signal-400"
-      : "";
   const highlight = located
     ? "bg-signal-100/80 ring-1 ring-signal-400/50 ring-inset dark:bg-signal-900/45 dark:ring-signal-500/45"
     : threadOpen || debugOpen
@@ -1039,7 +929,7 @@ function ChatRow({
       onClick={onRowClick}
       className={`group relative flex gap-2.5 px-3 transition-colors sm:gap-3 sm:px-4 ${
         continued ? (hasPersistentFooter ? "pt-0.5 pb-2" : "py-0.5") : "pt-2.5 pb-1.5"
-      } ${leftAccent} ${highlight}`}
+      } ${highlight}`}
     >
       {continued ? (
         <span className="flex w-9 shrink-0 items-start justify-end pt-0.5 select-none">
@@ -1047,8 +937,8 @@ function ChatRow({
             dateTime={message.created_at}
             title={
               threads === undefined
-                ? formatTime(message.created_at)
-                : `#${message.conv_seq} · ${formatTime(message.created_at)}`
+                ? formatFullDateTime(message.created_at)
+                : `#${message.conv_seq} · ${formatFullDateTime(message.created_at)}`
             }
             className="font-mono text-[10px] leading-4 text-ink-400 tabular-nums opacity-0 transition-opacity group-hover:opacity-100 dark:text-ink-500"
           >
@@ -1088,26 +978,20 @@ function ChatRow({
               {sender?.display_name ?? message.sender_handle}
             </MemberFingerPopover>
             {agent && <span className="sr-only">Agent</span>}
-            <MessageTime at={message.created_at} />
-            {threads !== undefined &&
-              (threadHref !== undefined ? (
-                <a
-                  href={threadHref}
-                  data-seq-anchor={message.conv_seq}
-                  title={threads.readOnly === true ? `Open thread (#${message.conv_seq})` : `Reply in thread (#${message.conv_seq})`}
-                  onClick={(event) => threads.onOpen?.(event.currentTarget)}
-                  className="inline-flex items-center gap-1 rounded font-mono text-[11px] text-ink-500 tabular-nums no-underline transition-colors hover:text-signal-700 hover:underline dark:text-ink-400 dark:hover:text-signal-300"
-                >
-                  <Icon name="thread" className="size-3" />#{message.conv_seq}
-                </a>
-              ) : (
-                <span
-                  data-seq-anchor={message.conv_seq}
-                  className="font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500"
-                >
-                  #{message.conv_seq}
-                </span>
-              ))}
+            {threads !== undefined && threadHref !== undefined ? (
+              <a
+                href={threadHref}
+                data-seq-anchor={message.conv_seq}
+                title={`${threads.readOnly === true ? "Open thread" : "Reply in thread"} (#${message.conv_seq}) · ${formatFullDateTime(message.created_at)}`}
+                onClick={(event) => threads.onOpen?.(event.currentTarget)}
+                className="rounded no-underline hover:underline focus-visible:underline"
+              >
+                <span className="sr-only">{threads.readOnly === true ? "Open thread" : "Reply in thread"} #{message.conv_seq} · </span>
+                <MessageTime at={message.created_at} linked />
+              </a>
+            ) : (
+              <MessageTime at={message.created_at} />
+            )}
             {coarsePointer && (
               <span className="ml-auto flex items-center">
                 <MessageMoreMenu
@@ -1868,7 +1752,7 @@ export function MessageList({
             </div>
           ) : null}
           <ol ref={list} aria-label={`Messages in ${title}`}>
-            {items.flatMap((item) => {
+            {items.flatMap((item, index) => {
               const itemSeq =
                 item.kind === "chat"
                   ? item.message.conv_seq
@@ -1887,7 +1771,7 @@ export function MessageList({
                     mentionsMe={item.message.mentions.includes(myId)}
                     myId={myId}
                     isLatestOwnReceiptMessage={item.message.id === latestReceiptMsgId}
-                    originTasks={tasksByOrigin.get(item.message.id)}
+                    originTasks={visibleOriginTasks(tasksByOrigin.get(item.message.id), items[index + 1])}
                     threads={threads}
                     enclosingThreadHash={enclosingThreadHash}
                     located={locatedSeq === item.message.conv_seq}
@@ -1904,6 +1788,7 @@ export function MessageList({
                   <ActivityRow
                     key={item.entry.message.id}
                     entry={item.entry}
+                    onUserBodyResize={onUserBodyResize}
                     debugMessageId={debugMessageId}
                     onDebug={onDebug}
                     coarsePointer={coarsePointer}
@@ -1913,7 +1798,7 @@ export function MessageList({
                 ) : (
                   <ActivityGroupRows
                     key={item.id}
-                    id={item.id}
+                    onUserBodyResize={onUserBodyResize}
                     entries={item.entries}
                     summary={item.summary}
                     latestAt={item.latestAt}

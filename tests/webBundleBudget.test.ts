@@ -58,6 +58,8 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/TaskPane-",
   "/assets/TaskPanel-",
   "/assets/TaskFlow-",
+  "/assets/CommandPalette-",
+  "/assets/NewTaskDialog-",
 ] as const;
 
 describe("web bundle size and SW font precache budget", () => {

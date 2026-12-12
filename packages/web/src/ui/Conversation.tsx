@@ -718,26 +718,15 @@ function Stream({
                   className={`${CHIP} shrink-0 gap-1 font-semibold no-underline transition-colors ${
                     headerUnreadThreads.mentioned
                       ? "bg-red-50 text-red-700 ring-red-600/25 hover:bg-red-100 dark:bg-red-950/60 dark:text-red-300 dark:ring-red-400/35 dark:hover:bg-red-900/50"
-                      : "bg-signal-50 text-signal-700 ring-signal-500/30 hover:bg-signal-100 dark:bg-signal-950/60 dark:text-signal-300 dark:ring-signal-400/35 dark:hover:bg-signal-900/60"
+                      : "text-signal-700 ring-transparent hover:bg-signal-50 dark:text-signal-300 dark:hover:bg-signal-950/60"
                   }`}
                 >
-                  {headerUnreadThreads.mentioned ? (
-                    <span
-                      aria-hidden="true"
-                      className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full bg-red-600 text-[9.5px] leading-none font-bold text-white"
-                    >
-                      @
-                    </span>
-                  ) : (
-                    <>
-                      <Icon name="thread" className="size-3 text-signal-600 dark:text-signal-400" />
-                      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-signal-500" />
-                    </>
-                  )}
-                  <span className="hidden tabular-nums sm:inline">{headerUnreadThreads.text}</span>
+                  <Icon name="thread" className="size-3.5" />
+                  {headerUnreadThreads.mentioned && <span aria-hidden="true">@</span>}
+                  <span className="tabular-nums max-sm:hidden">{headerUnreadThreads.text}</span>
                   <span className="tabular-nums sm:hidden">
                     {headerUnreadThreads.threadCount === 1
-                      ? `#${headerUnreadThreads.nextSeq} · ${headerUnreadThreads.unreadCount}${headerUnreadThreads.unreadCapped ? "+" : ""}`
+                      ? headerUnreadThreads.text
                       : `${headerUnreadThreads.threadCount} threads`}
                   </span>
                 </a>
@@ -771,7 +760,7 @@ function Stream({
                   title={directPinned ? `Unpin @${direct.handle}` : `Pin @${direct.handle}`}
                   aria-pressed={directPinned}
                   onClick={() => toggleDmPin({ id: direct.id, target: `@${direct.handle}`, kind: "dm" })}
-                  className={`${directPinned ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0 max-sm:px-2`}
+                  className={`${directPinned ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0 max-sm:border-transparent max-sm:bg-transparent max-sm:px-2 max-sm:shadow-none dark:max-sm:border-transparent dark:max-sm:bg-transparent`}
                 >
                   <PinIcon
                     pinned={directPinned}

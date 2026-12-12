@@ -338,7 +338,7 @@ export function summarizeChannelHeaderUnreadThreads(
       mentioned,
       nextSeq: primary.seq,
       href,
-      text: `#${primary.seq} · ${unreadText} new`,
+      text: `${unreadText} unread`,
       label: `${nextTarget}${topicPart} (${unreadText} unread${mentionPart})`,
     };
   }

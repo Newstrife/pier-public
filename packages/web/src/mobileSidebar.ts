@@ -1,5 +1,5 @@
 /**
- * Pure presentation, prioritization, preview formatting, DM rail ordering, and
+ * Pure presentation, prioritization, preview formatting, DM grid ordering, and
  * quick-filter matching for the narrow-screen (`< 768px`) conversation list (T-150).
  */
 
@@ -11,7 +11,7 @@ import type {
   RunDto,
 } from "@pier/shared/protocol";
 
-import { dmParentOfThread, hashForDoc, hashForTarget, isDmThreadConversation } from "./routes.ts";
+import { dmParentOfThread, isDmThreadConversation } from "./routes.ts";
 import { channelBareName, type PinnedSidebarEntry } from "./sidebar.ts";
 import { compareSidebarPlaces } from "./sidebarOrder.ts";
 import { formatCompactSidebarTime } from "./time.ts";
@@ -22,6 +22,10 @@ export interface MobileUnread {
   readonly count: number;
   readonly capped: boolean;
   readonly mentioned: boolean;
+}
+
+export function describeMobileUnread(unread: MobileUnread): string {
+  return `${unread.count}${unread.capped ? " or more" : ""} unread${unread.mentioned ? ", you are mentioned" : ""}`;
 }
 
 export interface MobilePreview {
@@ -65,84 +69,53 @@ export type MobileInboxLookupEntry = Pick<
   "unread" | "unread_capped" | "mentioned" | "last_chat_at" | "last_message"
 >;
 
-export type MobileActiveItem<
+export interface MobileRowDetails {
+  readonly unread?: MobileUnread | undefined;
+  readonly working?: string | undefined;
+  readonly preview?: MobilePreview | undefined;
+  readonly timeLabel?: string | undefined;
+}
+
+type MobileActiveItem<
   TChannel extends MobileChannelCandidate,
   TDoc extends MobileDocCandidate,
   TActor extends MobileActorCandidate,
-> =
-  | {
-      readonly kind: "channel";
-      readonly key: string;
-      readonly href: string;
-      readonly label: string;
-      readonly pinned: boolean;
-      readonly isPrivate: boolean;
-      readonly channel: TChannel;
-      readonly unread?: MobileUnread | undefined;
-      readonly working?: string | undefined;
-      readonly preview?: MobilePreview | undefined;
-      readonly timeLabel?: string | undefined;
-      readonly lastChatAt: string | null;
-    }
-  | {
-      readonly kind: "doc";
-      readonly key: string;
-      readonly href: string;
-      readonly label: string;
-      readonly isPrivate: boolean;
-      readonly doc: TDoc;
-      readonly unread?: MobileUnread | undefined;
-      readonly working?: string | undefined;
-      readonly preview?: MobilePreview | undefined;
-      readonly timeLabel?: string | undefined;
-      readonly lastChatAt: string | null;
-    }
-  | {
-      readonly kind: "dm";
-      readonly key: string;
-      readonly href: string;
-      readonly label: string;
-      readonly pinned: boolean;
-      readonly actor: TActor;
-      readonly unread?: MobileUnread | undefined;
-      readonly working?: string | undefined;
-      readonly preview?: MobilePreview | undefined;
-      readonly timeLabel?: string | undefined;
-      readonly lastChatAt: string | null;
-    };
+> = MobileRowDetails & {
+  readonly key: string;
+  readonly label: string;
+  readonly lastChatAt: string | null;
+} & (
+  | { readonly kind: "channel"; readonly channel: TChannel; readonly pinned: boolean }
+  | { readonly kind: "doc"; readonly doc: TDoc }
+  | { readonly kind: "dm"; readonly actor: TActor; readonly pinned: boolean }
+);
 
-export interface MobileDmRailItem<TActor extends MobileActorCandidate> {
+// A pinned agent can be working elsewhere without the DM itself moving to Active.
+type QuietPin<
+  TChannel extends MobileChannelCandidate,
+  TDoc extends MobileDocCandidate,
+  TActor extends MobileActorCandidate,
+> = PinnedSidebarEntry<TChannel, TDoc, TActor> & { readonly working?: string | undefined };
+
+export interface MobileDmItem<TActor extends MobileActorCandidate> {
   readonly actor: TActor;
   readonly target: string;
-  readonly href: string;
   readonly unread?: MobileUnread | undefined;
   readonly working?: string | undefined;
   readonly lastChatAt: string | null;
 }
 
-export interface MobileFilteredChannel<TChannel extends MobileChannelCandidate> {
+interface MobileFilteredChannel<TChannel extends MobileChannelCandidate> extends MobileRowDetails {
   readonly channel: TChannel;
   readonly pinned: boolean;
-  readonly unread?: MobileUnread | undefined;
-  readonly working?: string | undefined;
-  readonly preview?: MobilePreview | undefined;
-  readonly timeLabel?: string | undefined;
 }
 
-export interface MobileFilteredDoc<TDoc extends MobileDocCandidate> {
+interface MobileFilteredDoc<TDoc extends MobileDocCandidate> extends MobileRowDetails {
   readonly doc: TDoc;
-  readonly unread?: MobileUnread | undefined;
-  readonly working?: string | undefined;
-  readonly preview?: MobilePreview | undefined;
-  readonly timeLabel?: string | undefined;
 }
 
-export interface MobileFilteredDm<TActor extends MobileActorCandidate> {
+interface MobileFilteredDm<TActor extends MobileActorCandidate> extends MobileRowDetails {
   readonly actor: TActor;
-  readonly unread?: MobileUnread | undefined;
-  readonly working?: string | undefined;
-  readonly preview?: MobilePreview | undefined;
-  readonly timeLabel?: string | undefined;
 }
 
 export interface MobileConversationListModel<
@@ -152,8 +125,8 @@ export interface MobileConversationListModel<
 > {
   readonly filtering: boolean;
   readonly active: readonly MobileActiveItem<TChannel, TDoc, TActor>[];
-  readonly dmRail: readonly MobileDmRailItem<TActor>[];
-  readonly quietPinned: readonly PinnedSidebarEntry<TChannel, TDoc, TActor>[];
+  readonly directMessages: readonly MobileDmItem<TActor>[];
+  readonly quietPinned: readonly QuietPin<TChannel, TDoc, TActor>[];
   readonly quietChannels: readonly TChannel[];
   readonly filteredChannels: readonly MobileFilteredChannel<TChannel>[];
   readonly filteredDocs: readonly MobileFilteredDoc<TDoc>[];
@@ -252,18 +225,18 @@ function compareActiveItems<
   return a.label.localeCompare(b.label);
 }
 
-function dmRailTier<TActor extends MobileActorCandidate>(item: MobileDmRailItem<TActor>): number {
+function dmTier<TActor extends MobileActorCandidate>(item: MobileDmItem<TActor>): number {
   if (item.unread?.mentioned === true) return 0;
   if ((item.unread?.count ?? 0) > 0) return 1;
   if (item.working !== undefined) return 2;
   return 3;
 }
 
-function compareDmRailItems<TActor extends MobileActorCandidate>(
-  a: MobileDmRailItem<TActor>,
-  b: MobileDmRailItem<TActor>,
+function compareDmItems<TActor extends MobileActorCandidate>(
+  a: MobileDmItem<TActor>,
+  b: MobileDmItem<TActor>,
 ): number {
-  const tierDiff = dmRailTier(a) - dmRailTier(b);
+  const tierDiff = dmTier(a) - dmTier(b);
   if (tierDiff !== 0) return tierDiff;
   // Within a tier, the owner's order (Reorder) first; unplaced ones as before.
   const placeDiff = compareSidebarPlaces(a.actor.sidebar_position, b.actor.sidebar_position);
@@ -318,7 +291,7 @@ export interface BuildMobileConversationListInput<
  * - Hoists unread, mentioned, or actively-worked channels, pinned Docs, and DMs into `active`
  *   with single-line message previews and compact timestamps, removing hoisted channels, pinned Docs,
  *   and pinned DMs from `quietPinned` / `quietChannels` so each appears once.
- * - Sorts unpinned direct-message peers into a compact horizontal `dmRail` (mentioned -> unread -> working -> idle)
+ * - Sorts unpinned direct-message peers in the Direct messages grid (mentioned -> unread -> working -> idle)
  *   while keeping quiet pinned DMs in `quietPinned` alongside pinned channels and Docs.
  * - When `query` is non-empty, returns flat filtered matches across all channels, pinned Docs, and DMs.
  */
@@ -411,7 +384,7 @@ export function buildMobileConversationListModel<
     return {
       filtering: true,
       active: [],
-      dmRail: [],
+      directMessages: [],
       quietPinned: [],
       quietChannels: [],
       filteredChannels,
@@ -421,7 +394,7 @@ export function buildMobileConversationListModel<
   }
 
   const active: MobileActiveItem<TChannel, TDoc, TActor>[] = [];
-  const quietPinned: PinnedSidebarEntry<TChannel, TDoc, TActor>[] = [];
+  const quietPinned: QuietPin<TChannel, TDoc, TActor>[] = [];
   const quietChannels: TChannel[] = [];
   const pinnedActorIds = new Set<string>();
 
@@ -435,10 +408,8 @@ export function buildMobileConversationListModel<
         active.push({
           kind: "channel",
           key: `channel:${channel.id}`,
-          href: hashForTarget(channel.target),
           label: channelBareName(channel),
           pinned: true,
-          isPrivate: channel.kind === "private",
           channel,
           unread,
           working,
@@ -458,9 +429,7 @@ export function buildMobileConversationListModel<
         active.push({
           kind: "doc",
           key: `doc:${doc.conversation_id}`,
-          href: hashForDoc(doc.ref),
           label: `${doc.ref} ${doc.title}`,
-          isPrivate: doc.home?.kind === "private",
           doc,
           unread,
           working,
@@ -483,7 +452,6 @@ export function buildMobileConversationListModel<
         active.push({
           kind: "dm",
           key: `dm:${actor.id}`,
-          href: hashForTarget(target),
           label: actor.handle,
           pinned: true,
           actor,
@@ -494,7 +462,7 @@ export function buildMobileConversationListModel<
           lastChatAt: inboxEntry?.last_chat_at ?? null,
         });
       } else {
-        quietPinned.push(entry);
+        quietPinned.push({ ...entry, working: anyWork });
       }
     }
   }
@@ -507,10 +475,8 @@ export function buildMobileConversationListModel<
       active.push({
         kind: "channel",
         key: `channel:${channel.id}`,
-        href: hashForTarget(channel.target),
         label: channelBareName(channel),
         pinned: false,
-        isPrivate: channel.kind === "private",
         channel,
         unread,
         working,
@@ -523,7 +489,7 @@ export function buildMobileConversationListModel<
     }
   }
 
-  const dmRail: MobileDmRailItem<TActor>[] = [];
+  const directMessages: MobileDmItem<TActor>[] = [];
   for (const actor of others) {
     if (pinnedActorIds.has(actor.id)) continue;
     const target = `@${actor.handle}`;
@@ -536,7 +502,6 @@ export function buildMobileConversationListModel<
       active.push({
         kind: "dm",
         key: `dm:${actor.id}`,
-        href: hashForTarget(target),
         label: actor.handle,
         pinned: false,
         actor,
@@ -548,22 +513,21 @@ export function buildMobileConversationListModel<
       });
     }
 
-    dmRail.push({
+    directMessages.push({
       actor,
       target,
-      href: hashForTarget(target),
       unread,
       working: anyWork,
       lastChatAt: inboxEntry?.last_chat_at ?? null,
     });
   }
-  dmRail.sort(compareDmRailItems);
+  directMessages.sort(compareDmItems);
   active.sort(compareActiveItems);
 
   return {
     filtering: false,
     active,
-    dmRail,
+    directMessages,
     quietPinned,
     quietChannels,
     filteredChannels: [],

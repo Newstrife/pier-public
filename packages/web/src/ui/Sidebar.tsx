@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
 import type { ActorDto, ChannelsResponse, DocDto, InboxEntry } from "@pier/shared/protocol";
 
@@ -27,7 +27,6 @@ import {
   channelBareName,
   sidebarFooterPlaces,
   summarizeCollapsedSection,
-  type CollapsedSectionSummary,
   type SidebarFooterPlaceItem,
   type SidebarSectionId,
 } from "../sidebar.ts";
@@ -50,6 +49,7 @@ import { cliFileName } from "../manage/cliInstall.ts";
 import { saveBlobAs } from "./ImagePreview.tsx";
 import type { SortableItemProps } from "./useSortableList.ts";
 import { MENU_ITEM, POP, reportFailure, SURFACE } from "./kit.tsx";
+import { SidebarSection } from "./SidebarSection.tsx";
 import { MobileConversationList } from "./MobileConversationList.tsx";
 import { StaleReleaseBanner, useReleaseState } from "./ReleaseInfo.tsx";
 import { SORTABLE_ROW, SortableRows, useSidebarSections } from "./SidebarOrder.tsx";
@@ -102,7 +102,7 @@ function NavItem({ href, open, sigil, label, action }: NavItemProps) {
   return (
     <li>
       <a
-        href={href}
+        href={href} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={open ? "page" : undefined}
         className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 pointer-coarse:min-h-11 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
@@ -141,7 +141,7 @@ function ChannelSidebarItem({
   return (
     <li {...sortable} className={`group relative flex items-center ${sortable === undefined ? "" : SORTABLE_ROW}`}>
       <a
-        href={hashForTarget(channel.target)}
+        href={hashForTarget(channel.target)} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={current ? "page" : undefined}
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
         className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention, !channel.member)}`}
@@ -196,7 +196,7 @@ function DocSidebarItem({
   return (
     <li {...sortable} className={`group relative flex items-center ${sortable === undefined ? "" : SORTABLE_ROW}`}>
       <a
-        href={hashForDoc(doc.ref)}
+        href={hashForDoc(doc.ref)} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         title={`${doc.ref} · ${doc.title}`}
         aria-current={current ? "page" : undefined}
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
@@ -247,7 +247,7 @@ function DirectMessageSidebarItem({
   return (
     <li {...sortable} className={`group relative flex items-center ${sortable === undefined ? "" : SORTABLE_ROW}`}>
       <a
-        href={hashForTarget(`@${actor.handle}`)}
+        href={hashForTarget(`@${actor.handle}`)} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={current ? "page" : undefined}
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
         className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg ${pinned ? "py-1.5" : "py-1"} pr-2.5 pl-2.5 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
@@ -269,54 +269,6 @@ function DirectMessageSidebarItem({
         <PinIcon pinned={pinned} className={`size-3.5 ${pinned ? "text-signal-600 dark:text-signal-400" : ""}`} />
       </button>
     </li>
-  );
-}
-
-/** Collapsible group header with small mono capitals, chevron disclosure, and collapsed unread/working summary. */
-function SidebarSection({
-  id,
-  title,
-  collapsed,
-  summary,
-  onToggle,
-  children,
-}: {
-  readonly id: SidebarSectionId;
-  readonly title: string;
-  readonly collapsed: boolean;
-  readonly summary: CollapsedSectionSummary;
-  onToggle(section: SidebarSectionId): void;
-  readonly children: ReactNode;
-}) {
-  const panelId = `sidebar-section-${id}`;
-  return (
-    <section className="border-t border-ink-200 pt-2.5 dark:border-ink-800">
-      <h2>
-        <button
-          type="button"
-          data-sidebar-section={id}
-          aria-expanded={!collapsed}
-          aria-controls={panelId}
-          onClick={() => onToggle(id)}
-          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 pointer-coarse:min-h-11 text-left transition-colors outline-none select-none hover:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 dark:hover:bg-ink-800/60"
-        >
-          <Icon
-            name="chevronDown"
-            className={`size-3 text-ink-400 transition-transform duration-150 dark:text-ink-500 ${
-              collapsed ? "-rotate-90" : ""
-            }`}
-          />
-          <span className="min-w-0 truncate font-mono text-[11px] font-medium tracking-[0.08em] text-ink-600 uppercase dark:text-ink-400">
-            {title}
-          </span>
-          {collapsed && summary.working !== undefined && <Working label={summary.working} />}
-          {collapsed && <UnreadBadge unread={summary.unread} className="ml-auto" />}
-        </button>
-      </h2>
-      <div id={panelId} hidden={collapsed} className="mt-1">
-        {!collapsed && children}
-      </div>
-    </section>
   );
 }
 
@@ -582,14 +534,6 @@ export function Sidebar({
       working: working.has(actor.handle) ? `@${actor.handle} is working` : undefined,
     })),
   );
-  const mobileDmsSummary = summarizeCollapsedSection(
-    unpinnedOthers.map((actor) => ({
-      current: false,
-      unread: unreadOf(mobileInboxByTarget.get(`@${actor.handle}`)),
-      working: working.has(actor.handle) ? `@${actor.handle} is working` : undefined,
-    })),
-  );
-
   const pinnedKey = pinnedEntries.map((entry) => entry.key).join(",");
   useLayoutEffect(() => {
     const pending = pendingFocusPinRef.current;
@@ -643,7 +587,7 @@ export function Sidebar({
     <nav
       ref={navRef}
       aria-label="Conversations"
-      className={`w-full shrink-0 flex-col border-r border-ink-200 bg-ink-100 pt-[var(--safe-top)] md:w-60 md:pb-[var(--safe-bottom)] dark:border-ink-800 dark:bg-ink-950 ${
+      className={`w-full shrink-0 flex-col border-ink-200 bg-ink-100 pt-[var(--safe-top)] md:w-60 md:border-r md:pb-[var(--safe-bottom)] dark:border-ink-800 dark:bg-ink-950 ${
         place === undefined && !resolvingMobileLanding ? "flex" : "hidden md:flex"
       }`}
     >
@@ -666,7 +610,6 @@ export function Sidebar({
           channelWorking={channelWorking}
           dmWorking={dmWorking}
           workingHandles={working}
-          dmsSummary={mobileDmsSummary}
           sections={sections}
           onToggleSection={toggleSection}
         />
@@ -686,7 +629,6 @@ export function Sidebar({
             {pinnedEntries.length > 0 && (
               <SidebarSection
                 id="pinned"
-                title="Pinned"
                 collapsed={collapsed.pinned}
                 summary={pinnedSummary}
                 onToggle={toggleSection}
@@ -737,7 +679,6 @@ export function Sidebar({
             {(unpinnedChannels.length > 0 || effectiveChannels.length === 0) && (
               <SidebarSection
                 id="channels"
-                title="Channels"
                 collapsed={collapsed.channels}
                 summary={channelsSummary}
                 onToggle={toggleSection}
@@ -762,7 +703,6 @@ export function Sidebar({
             {(unpinnedOthers.length > 0 || effectiveOthers.length === 0) && (
               <SidebarSection
                 id="dms"
-                title="Direct messages"
                 collapsed={collapsed.dms}
                 summary={dmsSummary}
                 onToggle={toggleSection}

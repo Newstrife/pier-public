@@ -571,6 +571,27 @@ export function resolveNewTaskChoice(
   return current !== null && options.some((option) => option.value === current) ? current : null;
 }
 
+export interface NewTaskHome {
+  readonly value: string | null;
+  /** The choices to show, with the asked-for channel kept among them while it is not (yet) a valid home. */
+  readonly options: readonly NewTaskChoice[];
+  /**
+   * Set while the asked-for channel is not a choice: `"loading"` before the channels arrive, `"missing"` once they
+   * have and it is not among them. Either way the Task is not added, rather than quietly going to everyone.
+   */
+  readonly unavailable?: "loading" | "missing" | undefined;
+}
+
+/** The Home channel of a new Task: the one asked for (such as the channel the dialog was opened in) or everyone. */
+export function resolveNewTaskHome(home: string | null, options: readonly NewTaskChoice[], channelsLoaded: boolean): NewTaskHome {
+  if (home === null || options.some((option) => option.value === home)) return { value: home, options };
+  return {
+    value: home,
+    options: [...options, { value: home, label: `In ${home}` }],
+    unavailable: channelsLoaded ? "missing" : "loading",
+  };
+}
+
 /** Builds the request body for creating a Task from the Board dialog, or `undefined` while the title is blank. */
 export function buildCreateTaskBody({ title, assignee, home }: NewTaskDraft): CreateTaskBody | undefined {
   const wanted = title.trim();

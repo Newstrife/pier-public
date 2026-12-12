@@ -398,7 +398,12 @@ export function formatTime(iso: string, now: Date = new Date(), timeZone?: strin
 
 /** The first message of an older day can appear without a day divider, including a thread root. */
 export function formatMessageTime(iso: string, now: Date = new Date(), timeZone?: string): string {
-  return sameCalendarDay(new Date(iso), now, timeZone) ? formatHourMinute(iso, timeZone) : formatTime(iso, now, timeZone);
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  const clock = formatHourMinute(iso, timeZone);
+  if (sameCalendarDay(at, now, timeZone)) return clock;
+  const date = cachedDateTimeFormat(undefined, { timeZone: resolveTimeZone(timeZone), month: "short", day: "numeric" });
+  return `${date.format(at)} · ${clock}`;
 }
 
 /** Deterministic 24-hour `HH:mm` timestamp in `timeZone` for compact gutters and activity rows. */

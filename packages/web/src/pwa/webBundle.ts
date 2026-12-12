@@ -128,6 +128,8 @@ export function packageNameFromModuleId(moduleId: string): string | null {
  * and lazy-loaded routes/panels. Grouping them into a dedicated chunk with
  * `includeDependenciesRecursively: false` ensures no lazy route imports from `index-*.js`,
  * so editing `Conversation` or one lazy page never invalidates unrelated lazy chunks.
+ * Keep tasks/mergedPrs.ts with the session's timeline logic. Forcing it into shared-ui
+ * creates a cycle that reads the board filters before the session initializes them.
  */
 const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/shared/src/protocol/tldr.ts",
@@ -142,9 +144,9 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/messages/stayAtEnd.ts",
   "packages/web/src/messages/tldrFold.ts",
   "packages/web/src/pwa/lazyChunk.ts",
+  "packages/web/src/recentPlaces.ts",
   "packages/web/src/saved/saved.ts",
   "packages/web/src/sidePane.ts",
-  "packages/web/src/tasks/mergedPrs.ts",
   "packages/web/src/tasks/taskFormDrafts.ts",
   "packages/web/src/tasks/waitingOptions.ts",
   "packages/web/src/ui/Composer.tsx",
@@ -156,11 +158,13 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/References.tsx",
   "packages/web/src/ui/SidePane.tsx",
   "packages/web/src/ui/StopButton.tsx",
+  "packages/web/src/ui/TaskUpdates.tsx",
   "packages/web/src/ui/TaskViewSwitch.tsx",
   "packages/web/src/ui/WaitingOptions.tsx",
   "packages/web/src/ui/Wakes.tsx",
   "packages/web/src/ui/focusMessage.ts",
   "packages/web/src/ui/kit.tsx",
+  "packages/web/src/ui/pageIntents.ts",
   "packages/web/src/ui/savedActions.ts",
   "packages/web/src/ui/stayAtEnd.ts",
   "packages/web/src/ui/useLiveWork.ts",

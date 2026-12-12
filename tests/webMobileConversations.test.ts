@@ -1,11 +1,4 @@
-/**
- * High-density, focus-first mobile conversation list (`< 768px`) verified in WebKit
- * at `375x812` (iPhone) and `1280x800` (desktop) (T-150):
- * - Active / Unread / Mentioned / Working conversations hoisted with single-line message previews & short times.
- * - Compact horizontal `Direct messages` avatar rail (`snap-x`) preventing 12+ idle agents from flooding the screen.
- * - Compact single-line top bar (`40px`, `N working` capsule, `>= 16px` quick filter) and `32–36px` row/header density.
- * - Desktop (`>= 768px`) sidebar layout and pin controls remain untouched.
- */
+/** WebKit coverage of the phone conversation list, its responsive DM grid and the separate desktop layout. */
 
 import { expect } from "vitest";
 
@@ -19,17 +12,8 @@ const IPHONE_USER_AGENT =
 const INSPECT_MOBILE_FIT_SCRIPT = `(() => {
   const docEl = document.documentElement;
   const clientWidth = docEl.clientWidth;
-  const isInsideIntentionalHorizontalScroller = (element) => {
-    let current = element;
-    while (current !== null && current !== docEl) {
-      if (current.classList.contains("snap-x")) return true;
-      current = current.parentElement;
-    }
-    return false;
-  };
   const overflowing = [];
   for (const element of document.querySelectorAll("*")) {
-    if (isInsideIntentionalHorizontalScroller(element)) continue;
     const style = getComputedStyle(element);
     if (style.display === "none" || style.visibility === "hidden") continue;
     if (style.textOverflow === "ellipsis" && style.overflowX === "hidden") continue;
@@ -65,7 +49,7 @@ const INSPECT_MOBILE_FIT_SCRIPT = `(() => {
   };
 })()`;
 
-describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
+describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
   let extraAgents: TestActor[] = [];
 
   it.beforeAll(async ({ web: { api: apiCall, database, workspace } }) => {
@@ -128,7 +112,7 @@ describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
 
     // Start 2 active runs:
     // 1. workingChannelAgent running directly inside `#dev` (0 unread -> hoisted to Active as working).
-    // 2. taskBusyAgent running on a Task (0 unread in DM -> shown working in DM rail, NOT polluting Active DM).
+    // 2. taskBusyAgent running on a Task (0 unread in DM -> shown working in DM grid, NOT polluting Active DM).
     const devChannel = (await apiCall<{ channels: { id: string; name: string }[] }>("GET", "/api/channels")).channels.find(
       (c) => c.name === "dev",
     )!;
@@ -157,7 +141,7 @@ describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
     });
   }, 60_000);
 
-  it("hoists active conversations with previews, compacts 13 agents into a horizontal rail, enforces 32-36px density, filters cleanly, and preserves desktop", async ({ web: { browser, server, signIn, workspace } }) => {
+  it("hoists active conversations with previews, lays out 13 agents in a responsive grid, enforces 32-36px density, filters cleanly, and preserves desktop", async ({ web: { browser, server, signIn, workspace } }) => {
     const alertAgent = extraAgents[0]!;
     const workingChannelAgent = extraAgents[1]!;
     const dmUnreadAgent = extraAgents[2]!;
@@ -173,7 +157,7 @@ describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
     });
     const page = await mobileContext.newPage();
 
-    const assertMobileFit = async (label: string) => {
+    const assertMobileFit = async (label: string, width = 375) => {
       const fit = (await page.evaluate(INSPECT_MOBILE_FIT_SCRIPT)) as {
         clientWidth: number;
         docScrollWidth: number;
@@ -183,9 +167,9 @@ describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
         undersized: string[];
         zoomed: string[];
       };
-      expect(fit.clientWidth, label).toBe(375);
-      expect(fit.docScrollWidth, `${label}: docScrollWidth`).toBeLessThanOrEqual(375);
-      expect(fit.bodyScrollWidth, `${label}: bodyScrollWidth`).toBeLessThanOrEqual(375);
+      expect(fit.clientWidth, label).toBe(width);
+      expect(fit.docScrollWidth, `${label}: docScrollWidth`).toBeLessThanOrEqual(width);
+      expect(fit.bodyScrollWidth, `${label}: bodyScrollWidth`).toBeLessThanOrEqual(width);
       expect(fit.overflowing, `${label}: overflowing`).toEqual([]);
       expect(fit.undersized, `${label}: undersized`).toEqual([]);
       expect(fit.zoomed, `${label}: zoomed`).toEqual([]);
@@ -245,19 +229,44 @@ describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
       expect(await sidebar.locator('#sidebar-section-channels a[href="#/c/dev"]').count()).toBe(0);
       expect(await sidebar.locator('#sidebar-section-channels a[href="#/c/ops"]').count()).toBe(1);
 
-      // 3. Compact horizontal DM rail fits 13 agents into a single compact strip (< 80px tall) instead of 570px+.
-      const dmRail = sidebar.locator("[data-mobile-dm-rail]");
-      await dmRail.waitFor();
-      expect(await dmRail.locator("a[data-mobile-dm-tile]").count()).toBe(13);
-      const dmRailBox = await dmRail.boundingBox();
-      expect(dmRailBox?.height).toBeLessThan(80);
-
-      // Unread DM agent is first, followed by working agents (`workingChannelAgent`, `taskBusyAgent`).
-      const railOrder = await dmRail
-        .locator("a[data-mobile-dm-tile]")
-        .evaluateAll((els) => els.map((el) => el.getAttribute("data-mobile-dm-tile")));
-      expect(railOrder[0]).toBe(dmUnreadAgent.handle);
-      expect(railOrder.slice(1, 3)).toEqual([workingChannelAgent.handle, taskBusyAgent.handle].toSorted());
+      // 3. The three reorderable sections follow Active in the same order as on desktop.
+      expect(await sidebar.locator("section").evaluateAll((sections) => sections.map((section) =>
+        section.hasAttribute("data-mobile-active-section") ? "active" : section.querySelector("button")?.dataset.sidebarSection,
+      ))).toEqual(["active", "pinned", "channels", "dms"]);
+      expect(await sidebar.getByRole("button", { name: "Reorder sidebar" }).innerText()).toBe("Reorder");
+      const grid = sidebar.locator("[data-mobile-dm-grid]");
+      const tiles = grid.locator("a[data-mobile-dm-tile]");
+      await grid.waitFor();
+      expect(await tiles.count()).toBe(13);
+      const order = await tiles.evaluateAll((els) => els.map((el) => el.getAttribute("data-mobile-dm-tile")));
+      expect(order[0]).toBe(dmUnreadAgent.handle);
+      expect(order.slice(1, 3)).toEqual([workingChannelAgent.handle, taskBusyAgent.handle].toSorted());
+      expect(await tiles.first().getAttribute("aria-label")).toContain("1 unread");
+      expect(await tiles.nth(1).getAttribute("aria-label")).toContain("working");
+      const assertGrid = async (columns: number) => {
+        const positions = await tiles.evaluateAll((links) => links.map((link) => {
+          const { x, y, right, height } = link.getBoundingClientRect();
+          return { x, y, right, height, overflow: link.scrollWidth - link.clientWidth };
+        }));
+        const bounds = (await grid.boundingBox())!;
+        for (const [index, tile] of positions.entries()) {
+          expect(tile.x).toBe(positions[index % columns]!.x);
+          expect(tile.y).toBe(positions[0]!.y + Math.floor(index / columns) * tile.height);
+          expect(tile.right).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
+          expect(tile.overflow).toBeLessThanOrEqual(1);
+          expect(tile.height).toBeGreaterThanOrEqual(44);
+        }
+        expect(new Set(positions.map((tile) => tile.x)).size).toBe(columns);
+      };
+      await assertGrid(3);
+      const dms = sidebar.locator('button[data-sidebar-section="dms"]');
+      await dms.click();
+      expect(await dms.getAttribute("aria-expanded")).toBe("false");
+      expect(await tiles.count()).toBe(0);
+      expect(await dms.locator('[aria-label="1 unread"]').count()).toBe(1);
+      expect(await activeSection.locator(`a[href="#/dm/${dmUnreadAgent.handle}"]`).count()).toBe(1);
+      await dms.click();
+      await grid.waitFor();
 
       // 4. Compact 32-36px density for quiet rows & section headers (no 44px bloat).
       const sectionHeaderBox = await sidebar.locator('button[data-sidebar-section="channels"]').boundingBox();
@@ -269,6 +278,16 @@ describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
 
       // 5. Verify zero horizontal overflow & valid >=16px inputs without iOS zoom.
       await assertMobileFit("Mobile high-density conversation list");
+      await page.setViewportSize({ width: 320, height: 568 });
+      await assertGrid(2);
+      await assertMobileFit("Narrow phone with long handles", 320);
+      // A pasted URL with no spaces must leave the empty state and the full-search link on screen.
+      await filterInput.fill("https://example.com/" + "x".repeat(200));
+      await sidebar.locator("[data-mobile-search-link]").waitFor();
+      await assertMobileFit("Long filter with no matches", 320);
+      await filterInput.press("Escape");
+      await grid.waitFor();
+      await page.setViewportSize({ width: 375, height: 812 });
 
       // 6. Quick filter narrows across channels and DMs, and clears cleanly.
       await filterInput.fill("ops");
@@ -280,8 +299,8 @@ describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
       await sidebar.getByRole("button", { name: "Clear filter" }).click();
       await sidebar.locator("[data-mobile-active-section]").waitFor();
 
-      // 7. Tapping an avatar tile in the DM rail opens that DM directly.
-      await dmRail.locator(`a[data-mobile-dm-tile="${taskBusyAgent.handle}"]`).click();
+      // 7. Tapping an avatar tile in the DM grid opens that DM directly.
+      await grid.locator(`a[data-mobile-dm-tile="${taskBusyAgent.handle}"]`).tap();
       await page.waitForURL(`**/#/dm/${taskBusyAgent.handle}`);
     } finally {
       await mobileContext.close();
@@ -302,7 +321,7 @@ describeWeb("mobile high-density conversation list in WebKit (T-150)", () => {
       const dSidebar = dPage.locator('nav[aria-label="Conversations"]');
       expect(await dSidebar.locator("[data-mobile-conversations-header]").count()).toBe(0);
       expect(await dSidebar.locator("[data-mobile-active-section]").count()).toBe(0);
-      expect(await dSidebar.locator("[data-mobile-dm-rail]").count()).toBe(0);
+      expect(await dSidebar.locator("[data-mobile-dm-grid]").count()).toBe(0);
       expect(await dSidebar.locator('a[href="#/activity"]').isVisible()).toBe(true);
       expect(await dSidebar.locator('#sidebar-section-pinned a[href="#/c/dogfooding"]').count()).toBe(1);
       expect(await dSidebar.locator('#sidebar-section-channels a[href="#/c/ops"]').count()).toBe(1);

@@ -15,15 +15,23 @@ import {
 import {
   createCompositionTracker,
   createEscapeStack,
+  createGoSequence,
+  isApplePlatform,
+  isCommandPaletteKey,
   isEditableTarget,
+  pageFocusHold,
   parentListHashForHash,
   SHORTCUT_SECTIONS,
   shouldNavigateUpOnKey,
   shouldOpenSearchOnKey,
+  shouldStartNewTaskOnKey,
   shouldToggleShortcutsOnKey,
+  sidebarStepForKey,
+  stepSidebarRow,
   type CompositionTracker,
   type EscapeLayerTier,
   type EscapeStack,
+  type SidebarStep,
 } from "../keyboard.ts";
 import { navigateHash, placeFromHash, SEARCH_HASH } from "../routes.ts";
 import { ModalDialog } from "./kit.tsx";
@@ -92,16 +100,44 @@ export function useCompositionTracker(): {
 export interface KeyboardShortcutsProviderProps {
   readonly shortcutsOpen: boolean;
   onSetShortcutsOpen(next: boolean): void;
+  readonly paletteOpen: boolean;
+  onSetPaletteOpen(next: boolean): void;
+  onNewTask(): void;
   readonly children: ReactNode;
 }
 
 /**
- * Coordinates global `Escape` layer dismissal and the `?` keyboard shortcuts toggle
- * across the signed-in workspace.
+ * Opens the sidebar row `step` moves to, in the order the desktop sidebar shows its rows (collapsed sections and the
+ * phone's list have none), and keeps focus on that row so the next step works from it. False when there is no row.
+ */
+function stepSidebar(step: SidebarStep): boolean {
+  const rows = [...document.querySelectorAll<HTMLAnchorElement>("a[data-sidebar-row]")].filter(
+    (row) => row.getClientRects().length > 0,
+  );
+  if (rows.length === 0) return false;
+  const index = stepSidebarRow(
+    rows.map((row) => ({ open: row.hasAttribute("data-sidebar-open"), unread: row.hasAttribute("data-sidebar-unread") })),
+    step,
+  );
+  const row = index === undefined ? undefined : rows[index];
+  const href = row?.getAttribute("href");
+  if (row === undefined || href === null || href === undefined) return true;
+  pageFocusHold.hold(href);
+  navigateHash(href, "push");
+  row.focus();
+  return true;
+}
+
+/**
+ * Coordinates global `Escape` layer dismissal, the `?` keyboard shortcuts toggle, and the other workspace-wide keys
+ * (`⌘K`, `/`, `U`, `G` then a letter, `C`, `Option`+`↑` `↓`) across the signed-in workspace.
  */
 export function KeyboardShortcutsProvider({
   shortcutsOpen,
   onSetShortcutsOpen,
+  paletteOpen,
+  onSetPaletteOpen,
+  onNewTask,
   children,
 }: KeyboardShortcutsProviderProps) {
   const stack = useMemo(() => createEscapeStack(), []);
@@ -109,6 +145,12 @@ export function KeyboardShortcutsProvider({
   openRef.current = shortcutsOpen;
   const setOpenRef = useRef(onSetShortcutsOpen);
   setOpenRef.current = onSetShortcutsOpen;
+  const paletteOpenRef = useRef(paletteOpen);
+  paletteOpenRef.current = paletteOpen;
+  const setPaletteOpenRef = useRef(onSetPaletteOpen);
+  setPaletteOpenRef.current = onSetPaletteOpen;
+  const newTaskRef = useRef(onNewTask);
+  newTaskRef.current = onNewTask;
 
   useEffect(() => {
     const composition = createCompositionTracker();
@@ -116,13 +158,57 @@ export function KeyboardShortcutsProvider({
     const onCompositionEnd = (): void => composition.onCompositionEnd();
     const onKeyUp = (): void => composition.onKeyUp();
 
+    const apple = isApplePlatform(navigator);
+    const goSequence = createGoSequence();
+    const onNavigated = (): void => pageFocusHold.observe(location.hash);
+
     const onKeyDown = (event: KeyboardEvent): void => {
       const composingNow = composition.isComposingKey(event);
+      // The one global key that also works in text fields. Another dialog on screen keeps it, to keep one modal at a time.
+      if (isCommandPaletteKey(event, { apple, composing: composingNow })) {
+        if (paletteOpenRef.current) {
+          event.preventDefault();
+          setPaletteOpenRef.current(false);
+        } else if (document.querySelector(OPEN_MODAL_SELECTOR) === null) {
+          event.preventDefault();
+          setPaletteOpenRef.current(true);
+        }
+        return;
+      }
+
       if (event.key === "Escape") {
         const hasOpenPopup = document.querySelector(OPEN_POPUP_SELECTOR) !== null;
         if (stack.handleKeyDown(event, { composing: composingNow, hasOpenPopup })) {
           event.preventDefault();
         }
+        return;
+      }
+
+      const keyTarget = event.target instanceof Element ? event.target : document.activeElement;
+      const inField = isEditableTarget(keyTarget);
+      const keyOptions = {
+        editableTarget: inField,
+        composing: composingNow,
+        hasOpenPopup: !inField && document.querySelector(OPEN_POPUP_SELECTOR) !== null,
+      };
+
+      const step = sidebarStepForKey(event, keyOptions);
+      if (step !== undefined) {
+        if (stepSidebar(step)) event.preventDefault();
+        return;
+      }
+
+      const go = goSequence.onKey(event, keyOptions, event.timeStamp);
+      if (go === "pending") return;
+      if (go !== undefined) {
+        event.preventDefault();
+        navigateHash(go, "push");
+        return;
+      }
+
+      if (shouldStartNewTaskOnKey(event, keyOptions)) {
+        event.preventDefault();
+        newTaskRef.current();
         return;
       }
 
@@ -169,7 +255,11 @@ export function KeyboardShortcutsProvider({
     window.addEventListener("compositionend", onCompositionEnd, true);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("popstate", onNavigated);
+    window.addEventListener("hashchange", onNavigated);
     return () => {
+      window.removeEventListener("popstate", onNavigated);
+      window.removeEventListener("hashchange", onNavigated);
       composition.dispose();
       window.removeEventListener("compositionstart", onCompositionStart, true);
       window.removeEventListener("compositionend", onCompositionEnd, true);
@@ -181,7 +271,7 @@ export function KeyboardShortcutsProvider({
   return <EscapeStackContext value={stack}>{children}</EscapeStackContext>;
 }
 
-const MODIFIER_KEYS = new Set(["Shift", "⌘", "Ctrl", "Alt"]);
+const MODIFIER_KEYS = new Set(["Shift", "⌘", "Ctrl", "Alt", "⌥"]);
 
 const KEYCAP =
   "inline-flex min-w-5 items-center justify-center rounded border border-ink-300/90 bg-ink-50 px-1.5 py-0.5 font-mono text-[11px] leading-4 font-medium text-ink-800 shadow-[0_1px_0_0_oklch(21.6%_0.017_255/0.12)] dark:border-ink-600 dark:bg-ink-900 dark:text-ink-100 dark:shadow-[0_1px_0_0_rgb(0_0_0/0.45)]";

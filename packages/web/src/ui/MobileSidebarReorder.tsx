@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { SIDEBAR_SECTIONS, type SidebarSection } from "@pier/shared/protocol";
 
 import { SIDEBAR_SECTION_TITLES } from "../sidebarOrder.ts";
+import { SECTION_HEADING } from "./SidebarSection.tsx";
 import { Icon } from "./bits.tsx";
 import { MENU_ITEM, POP, SURFACE } from "./kit.tsx";
 import { SORTABLE_ROW, SortableRows, type SidebarSections, type SortRow } from "./SidebarOrder.tsx";
@@ -28,7 +29,7 @@ export function MobileSidebarReorder({ sections }: { readonly sections: SidebarS
   const returnFocusRef = useRef<HTMLElement | null>(null);
   return (
     <div data-mobile-reorder="" className="space-y-3">
-      <p className="px-2 text-xs text-ink-500 dark:text-ink-400">
+      <p className="px-1 pt-2 text-xs text-ink-500 dark:text-ink-400">
         Drag a row by its handle, or tap the handle to move it up or down.
       </p>
       {SIDEBAR_SECTIONS.map((section) =>
@@ -36,7 +37,7 @@ export function MobileSidebarReorder({ sections }: { readonly sections: SidebarS
           <section key={section} aria-labelledby={`reorder-${section}`}>
             <h2
               id={`reorder-${section}`}
-              className="flex h-7 items-center px-2 font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-500 uppercase dark:text-ink-400"
+              className={SECTION_HEADING}
             >
               {SIDEBAR_SECTION_TITLES[section]}
             </h2>
@@ -46,7 +47,7 @@ export function MobileSidebarReorder({ sections }: { readonly sections: SidebarS
               enabled={sections.ready[section]}
               grab="handle"
               reorder={sections.reorder}
-              className="space-y-0.5 rounded-lg bg-white/85 p-1 ring-1 ring-ink-200/85 dark:bg-ink-900/75 dark:ring-ink-800"
+              className="divide-y divide-ink-200/70 dark:divide-ink-800"
             >
               {(sortable) =>
                 sections.rows[section].map((row, index, all) => (
@@ -104,7 +105,7 @@ function ReorderRow({
   onOpenMenu(anchor: HTMLElement): void;
 }) {
   return (
-    <li {...sortableProps} data-reorder-section={section} className={`flex min-h-11 items-center gap-2.5 rounded-lg pl-2.5 ${SORTABLE_ROW}`}>
+    <li {...sortableProps} data-reorder-section={section} className={`flex min-h-11 items-center gap-2.5 pl-1 ${SORTABLE_ROW}`}>
       <Icon name={KIND_ICON[row.kind]} className="size-4 text-ink-500 dark:text-ink-400" />
       <span className="min-w-0 flex-1 truncate text-sm text-ink-800 dark:text-ink-100">{row.name}</span>
       <button

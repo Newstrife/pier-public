@@ -12,7 +12,8 @@ import {
   type TaskDto,
 } from "@pier/shared/protocol";
 
-import { asksAnAgent } from "../tasks/board.ts";
+import { asksAnAgent, statusLabel } from "../tasks/board.ts";
+import { mergedPrRelease } from "../tasks/mergedPrs.ts";
 import { splitWaitingPrompt } from "../tasks/waitingPrompt.ts";
 import {
   formatDayDivider,
@@ -27,7 +28,7 @@ export const SAME_BREATH_MS = 5 * 60_000;
 /** How many origin Task chips appear beside `ThreadLink` before folding into `+N`. */
 export const MAX_VISIBLE_ORIGIN_TASKS = 3;
 
-export type TaskChipTone = "amber" | "sea" | "emerald" | "neutral";
+export type TaskChipTone = "amber" | "sea" | "neutral";
 
 export interface OriginTaskChip {
   readonly ref: string;
@@ -57,6 +58,7 @@ export interface ProjectionEntry {
 export interface EventEntry {
   readonly kind: "event";
   readonly message: MessageDto;
+  readonly failure?: "retrying" | "stopped" | undefined;
 }
 
 export type ActivityEntry = ProjectionEntry | EventEntry;
@@ -101,6 +103,14 @@ export function waitsForMe(
 }
 
 const isClosedStatus = (status: string | undefined): boolean => status === "done" || status === "canceled";
+
+/** Omit a duplicate link only when the very next row already shows that result and opens the same Task. */
+export function visibleOriginTasks(tasks: readonly TaskDto[] | undefined, next: TimelineItem | undefined) {
+  if (!tasks || next?.kind !== "activity" || next.startsNew || next.dayDivider !== undefined) return tasks;
+  const { entry } = next;
+  if (entry.kind !== "projection" || entry.superseded || !isClosedStatus(entry.parsed.projectedStatus)) return tasks;
+  return tasks.filter((task) => task.ref !== entry.parsed.ref || task.status !== entry.parsed.projectedStatus);
+}
 
 function originSortTier(task: TaskDto, myHandle: string): number {
   if (waitsForMe(task, myHandle)) return 0;
@@ -167,7 +177,9 @@ export function originTaskChips(tasks: readonly TaskDto[], myHandle: string): Or
       return { ref: task.ref, title: task.title, statusText: "In progress", tone: "sea", waitingOnMe: false };
     }
     if (task.status === "done") {
-      return { ref: task.ref, title: task.title, statusText: "Done ✓", tone: "emerald", waitingOnMe: false };
+      const release = releaseLabel(task);
+      const statusText = release === undefined ? "Done ✓" : `Done · ${release}`;
+      return { ref: task.ref, title: task.title, statusText, tone: "neutral", waitingOnMe: false };
     }
     if (task.status === "canceled") {
       return { ref: task.ref, title: task.title, statusText: "Canceled", tone: "neutral", waitingOnMe: false };
@@ -212,7 +224,7 @@ export function projectedTaskRefBatches(messages: readonly MessageDto[]): (reado
   const refs = new Set<string>();
   for (const message of messages) {
     if (message.kind !== "projection") continue;
-    const ref = parseProjection(message.content, message.task_ref).ref;
+    const ref = message.task_ref ?? parseProjection(message.content, undefined).ref;
     if (ref !== undefined) refs.add(ref.toUpperCase());
   }
   const all = [...refs].toSorted((a, b) => (taskNumberOf(a) ?? 0) - (taskNumberOf(b) ?? 0));
@@ -240,6 +252,43 @@ export function parseJoinEvent(content: string): ParsedJoinEvent | undefined {
     handles: match[1].split(", ").map((item) => item.slice(1)),
     channel: match[2],
   };
+}
+
+/** Only the notices written by runLifecycle.ts say whether Pier will retry this turn. */
+function runFailure(content: string): EventEntry["failure"] {
+  if (!content.startsWith("Run failed ")) return undefined;
+  if (/^Run failed \([\s\S]*\)\. Pier will try again in \d+ s\.$/.test(content)) return "retrying";
+  if (/^Run failed \d+ times in a row \([\s\S]*\)\. Pier has stopped retrying(?: the messages up to \[\d+\] here)?; a new message starts a new attempt\.$/.test(content)) {
+    return "stopped";
+  }
+  return undefined;
+}
+
+/** A merged PR from an untracked repository tells us nothing about the current build. */
+export function releaseLabel(task: TaskDto | undefined): string | undefined {
+  if (task?.status !== "done" || !task.merged_prs?.length) return undefined;
+  const { allOnServer, allUnlisted, unlistedCount } = mergedPrRelease(task.merged_prs);
+  if (allOnServer) return "Live";
+  if (allUnlisted) return "Not listed in this build";
+  if (unlistedCount > 0) return `${unlistedCount} ${unlistedCount === 1 ? "PR" : "PRs"} not listed in this build`;
+  return undefined;
+}
+
+/** One current outcome per Task in first-seen order. Earlier questions never call for action here. */
+export function groupedTaskUpdates(entries: readonly ActivityEntry[]) {
+  const latest = new Map<string, ProjectionEntry>();
+  for (const entry of entries) {
+    if (entry.kind === "projection" && entry.parsed.ref !== undefined) latest.set(entry.parsed.ref, entry);
+  }
+  return Array.from(latest, ([ref, { liveTask, parsed }]) => {
+    const status = liveTask?.status ?? parsed.projectedStatus;
+    const label = liveTask !== undefined ? statusLabel(liveTask)
+      : status === "done" ? "Done"
+      : status === "canceled" ? "Canceled"
+      : status === "open" ? "Created"
+      : status === "waiting" ? "Earlier request" : "Update";
+    return { ref, label, status, release: releaseLabel(liveTask) };
+  });
 }
 
 function formatRefs(refs: readonly string[], maxShown = 3): string {
@@ -443,10 +492,10 @@ export function buildTimelineItems(
       return;
     }
 
-    const entry: EventEntry = { kind: "event", message };
+    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content) };
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
     // and so does what the server said went live: it is news, and opening the conversation reads it.
-    if (parseJoinEvent(message.content) !== undefined || message.by_server === true) {
+    if (entry.failure !== undefined || parseJoinEvent(message.content) !== undefined || message.by_server === true) {
       flushGroup();
       items.push({ kind: "activity", entry, startsNew, ...dayProp });
       return;

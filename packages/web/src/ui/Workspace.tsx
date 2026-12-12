@@ -58,6 +58,7 @@ import {
 } from "../tasks/taskFormDrafts.ts";
 import { Activity } from "./Activity.tsx";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
+import { useCommandSurfaces } from "./CommandHost.tsx";
 import { PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { ImagePreviewProvider } from "./ImagePreview.tsx";
@@ -543,6 +544,7 @@ function Shell({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [shortcutsFromMenu, setShortcutsFromMenu] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const commands = useCommandSurfaces(place, () => (setShortcutsFromMenu(false), setShortcutsOpen(true)));
 
   // Normalize `/debug` paths opened directly in the address bar to the `#/debug` fragment router.
   useEffect(() => {
@@ -692,6 +694,9 @@ function Shell({
           if (next) setShortcutsFromMenu(false);
           setShortcutsOpen(next);
         }}
+        paletteOpen={commands.paletteOpen}
+        onSetPaletteOpen={commands.setPaletteOpen}
+        onNewTask={commands.startNewTask}
       >
       <div className="flex h-full flex-col md:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1">
@@ -799,6 +804,7 @@ function Shell({
           onClose={() => setShortcutsOpen(false)}
           finalFocus={shortcutsFromMenu ? activeMenuTriggerRef : undefined}
         />
+        {commands.view}
         <AvatarPickerDialog
           open={avatarPickerOpen}
           onClose={() => setAvatarPickerOpen(false)}

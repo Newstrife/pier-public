@@ -7,6 +7,8 @@
 
 import { whereToAnswer, type TaskStatus } from "@pier/shared/protocol";
 
+import { splitWaitingPrompt } from "../tasks/waitingPrompt.ts";
+
 export interface TaskCardWords {
   /** How the Task stands, and its title: Pier's words, shown as they are. */
   readonly headline: string;
@@ -28,7 +30,7 @@ export interface ParsedProjection extends TaskCardWords {
   readonly title: string | undefined;
   readonly projectedStatus: ProjectedStatus | undefined;
   readonly projectedWaitingOn: "approval" | "answer" | undefined;
-  /** Single-paragraph plain-text preview of `detail` for collapsed rows. */
+  /** The opening line or sentence of the report, without Markdown. */
   readonly preview: string | undefined;
 }
 
@@ -57,11 +59,12 @@ export function summarizeProjectionDetail(detail: string | undefined): string | 
     .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, " · ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/(\*\*|__|~~)([^*_~]+)\1/g, "$2")
-    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[ \t]+/g, " ")
     .replace(/^(?:·\s*)+/, "")
     .replace(/(?:\s*·){2,}/g, " ·")
     .trim();
-  return stripped === "" ? undefined : stripped;
+  return splitWaitingPrompt(stripped).headline ?? undefined;
 }
 
 /** Structured fields of a Task projection message, falling back gracefully when unrecognized. */
@@ -114,6 +117,16 @@ export function parseProjection(content: string, taskRef: string | undefined): P
     projectedWaitingOn: waitingOn,
     preview,
   };
+}
+
+/** An earlier request is a record of what was asked. Only a matching live request gets an action card. */
+export function projectionLabel(parsed: ParsedProjection): string | undefined {
+  switch (parsed.projectedStatus) {
+    case "done": return "Done";
+    case "canceled": return "Canceled";
+    case "waiting": return parsed.projectedWaitingOn === "approval" ? "Asked for approval" : "Asked for an answer";
+    default: return parsed.action;
+  }
 }
 
 /**

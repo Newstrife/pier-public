@@ -1615,7 +1615,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
     }
   }, 45_000);
 
-  it("autolinks #channel:seq & known #channel, shows #seq anchors, folds Wakes & tall messages, renders cross-day dividers, and reduces touch row noise (T-85)", async ({ web }) => {
+  it("autolinks #channel:seq & known #channel, links timestamps to threads, folds Wakes & tall messages, renders cross-day dividers, and reduces touch row noise (T-85)", async ({ web }) => {
     const { api: callApi, browser, database, server, signIn, workspace } = web;
     const denseChannelName = "dense-stream";
     const denseChannel = `#${denseChannelName}`;
@@ -1746,10 +1746,13 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await todayDivider.waitFor();
       expect((await todayDivider.textContent())?.trim()).toBe("Today");
 
-      // 2. Top-level non-continued rows render faint `#seq` anchors; `continued` row #4 exposes HH:mm in its left gutter.
+      // 2. Top-level non-continued rows link their timestamps to threads; `continued` row #4 exposes HH:mm in its left gutter.
       for (const seq of [msg1.message.conv_seq, msg2.message.conv_seq, msg3.message.conv_seq]) {
         const anchor = page.locator(`li[data-conv-seq="${seq}"] a[data-seq-anchor="${seq}"]`);
-        expect((await anchor.textContent())?.trim()).toBe(`#${seq}`);
+        expect(await anchor.getAttribute("href")).toBe(hashForTarget(`${denseChannel}:${seq}`));
+        expect(await anchor.getAttribute("title")).toContain(`#${seq}`);
+        expect(await anchor.locator(".sr-only").textContent()).toBe(`Reply in thread #${seq} · `);
+        expect(await anchor.locator("time").innerText()).toMatch(/\d{2}:\d{2}$/);
       }
       const row4Time = page.locator(`li[data-conv-seq="${msg4.message.conv_seq}"] > span time`);
       expect((await row4Time.textContent())?.trim()).toMatch(/^\d{2}:\d{2}$/);

@@ -9,12 +9,23 @@
  * - `?` shortcut eligibility outside editable controls and popups, global `u` ("up to parent list")
  *   navigation from Docs, threads, and standalone Tasks, global `/` to search, plus the reference table shown in the
  *   Keyboard Shortcuts dialog.
+ * - T-425: `⌘K` / `Ctrl+K` for the command palette (the one global key that also works in text fields), `g` then a
+ *   letter to open a page, `c` for a new Task, and `Option` / `Alt` + `↑` `↓` to step through the sidebar's rows.
  */
 
 import { TASK_REF_PATTERN } from "@pier/shared/protocol";
 
 import { splitHashQuery } from "./routeHash.ts";
-import { BOARD_HASH, DOCS_HASH, hashForTarget, placeFromHash, threadOf } from "./routes.ts";
+import {
+  ACTIVITY_HASH,
+  BOARD_HASH,
+  DOCS_HASH,
+  hashForTarget,
+  placeFromHash,
+  RUNS_HASH,
+  SAVED_HASH,
+  threadOf,
+} from "./routes.ts";
 
 export interface KeyEventLike {
   readonly key: string;
@@ -301,6 +312,142 @@ export function shouldOpenSearchOnKey(event: KeyEventLike, options: UpNavigation
   return true;
 }
 
+/** True on Apple platforms, where the palette's key is `⌘K`; elsewhere it is `Ctrl+K`. */
+export function isApplePlatform(nav: { readonly platform?: string | undefined; readonly userAgent?: string | undefined }): boolean {
+  // The platform names the machine; a user agent can claim a Mac on Linux (WebKit builds there do), so it decides
+  // only when the platform is not given.
+  if (nav.platform) return /Mac|iPhone|iPad|iPod/i.test(nav.platform);
+  return /Mac OS X|iPhone|iPad/i.test(nav.userAgent ?? "");
+}
+
+/**
+ * True when `event` opens or closes the command palette: `⌘K` on Apple platforms, `Ctrl+K` elsewhere (on a Mac
+ * `Ctrl+K` deletes to the end of the line in a text field, so it is left alone). Works in text fields too.
+ */
+export function isCommandPaletteKey(
+  event: KeyEventLike,
+  options: { readonly apple: boolean; readonly composing?: boolean | undefined },
+): boolean {
+  if ((event.key !== "k" && event.key !== "K") || event.defaultPrevented === true || event.repeat === true) return false;
+  if (event.altKey === true || event.shiftKey === true) return false;
+  const command = options.apple ? event.metaKey === true && event.ctrlKey !== true : event.ctrlKey === true && event.metaKey !== true;
+  return command && !isImeComposing(event, options.composing);
+}
+
+/** True for an unmodified letter key outside text fields, popups and composition, as `g`, `c` and `u` need. */
+function isPlainShortcutKey(event: KeyEventLike, options: UpNavigationKeyOptions): boolean {
+  if (event.defaultPrevented === true || event.repeat === true) return false;
+  if (event.metaKey === true || event.ctrlKey === true || event.altKey === true) return false;
+  if (isImeComposing(event, options.composing)) return false;
+  return !options.editableTarget && options.hasOpenPopup !== true;
+}
+
+/** True when pressing `c` should open the New Task dialog over the current page. */
+export function shouldStartNewTaskOnKey(event: KeyEventLike, options: UpNavigationKeyOptions): boolean {
+  return (event.key === "c" || event.key === "C") && isPlainShortcutKey(event, options);
+}
+
+/** The pages `g` then a letter opens. */
+export const GO_TO_KEYS: Readonly<Record<string, string>> = {
+  a: ACTIVITY_HASH,
+  b: BOARD_HASH,
+  d: DOCS_HASH,
+  s: SAVED_HASH,
+  r: RUNS_HASH,
+};
+
+/** How long after `g` the second letter still counts. */
+export const GO_SEQUENCE_MS = 1500;
+
+export interface GoSequence {
+  /**
+   * Feeds one `keydown`. Returns `"pending"` for a `g` that starts a sequence, the page's fragment for the letter that
+   * ends one, and undefined for every other key, which then does what it does without `g` before it.
+   */
+  onKey(event: KeyEventLike, options: UpNavigationKeyOptions, now: number): string | undefined;
+}
+
+export function createGoSequence(windowMs = GO_SEQUENCE_MS): GoSequence {
+  let startedAt: number | undefined;
+  return {
+    onKey(event, options, now) {
+      const started = startedAt;
+      startedAt = undefined;
+      if (!isPlainShortcutKey(event, options)) return undefined;
+      const letter = event.key.toLowerCase();
+      if (started !== undefined && now - started <= windowMs) {
+        const hash = GO_TO_KEYS[letter];
+        if (hash !== undefined) return hash;
+      }
+      if (letter === "g") {
+        startedAt = now;
+        return "pending";
+      }
+      return undefined;
+    },
+  };
+}
+
+export interface SidebarStep {
+  readonly direction: 1 | -1;
+  /** Only rows with something unread count. */
+  readonly unreadOnly: boolean;
+}
+
+/** `Option` / `Alt` + `↑` `↓` (with `Shift`: unread rows only) outside text fields, popups and composition. */
+export function sidebarStepForKey(event: KeyEventLike, options: UpNavigationKeyOptions): SidebarStep | undefined {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return undefined;
+  if (event.defaultPrevented === true || event.altKey !== true || event.metaKey === true || event.ctrlKey === true) return undefined;
+  if (isImeComposing(event, options.composing) || options.editableTarget || options.hasOpenPopup === true) return undefined;
+  return { direction: event.key === "ArrowDown" ? 1 : -1, unreadOnly: event.shiftKey === true };
+}
+
+export interface SidebarRowState {
+  /** The row the sidebar highlights for the page on screen (a thread's or side Task's channel too). */
+  readonly open: boolean;
+  readonly unread: boolean;
+}
+
+/**
+ * The index of the row `step` moves to from the highlighted one, in the order the sidebar shows them. With no row
+ * highlighted, down starts at the first row and up at the last. Undefined at either end: it does not wrap around.
+ */
+export function stepSidebarRow(rows: readonly SidebarRowState[], step: SidebarStep): number | undefined {
+  const current = rows.findIndex((row) => row.open);
+  const start = current === -1 ? (step.direction === 1 ? 0 : rows.length - 1) : current + step.direction;
+  for (let index = start; index >= 0 && index < rows.length; index += step.direction) {
+    if (!step.unreadOnly || rows[index]?.unread === true) return index;
+  }
+  return undefined;
+}
+
+/**
+ * Keeps focus on the sidebar row a step opened: until the page shows another fragment, a page that would take focus
+ * as it mounts (the message box, the search field) leaves it where it is, so the next step works from the row.
+ */
+export interface FocusHold {
+  hold(hash: string): void;
+  /** Lets go once the page shows another fragment. */
+  observe(hash: string): void;
+  mayTakeFocus(hash: string): boolean;
+}
+
+export function createFocusHold(): FocusHold {
+  let held: string | undefined;
+  return {
+    hold(hash) {
+      held = hash;
+    },
+    observe(hash) {
+      if (held !== undefined && held !== hash) held = undefined;
+    },
+    mayTakeFocus: (hash) => held === undefined || held !== hash,
+  };
+}
+
+/** The workspace's one focus hold, set by the sidebar step keys and read by pages that focus a field as they open. */
+export const pageFocusHold = createFocusHold();
+
 /**
  * Resolves the parent list or channel fragment for global `u` ("up") navigation:
  * - Doc page (`#/d/D-n` or `#/docs/D-n`) -> `#/docs`
@@ -358,6 +505,15 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
           "Close the topmost menu, preview, Task form, or right sidebar, one layer at a time, without losing unsent drafts.",
       },
       {
+        keys: [["⌘", "K"], ["Ctrl", "K"]],
+        description:
+          "Open the command palette: jump to a channel, person, Task, Doc, or page, or run an action. Works in text fields too.",
+      },
+      {
+        keys: [["C"]],
+        description: "Start a new Task without leaving the page; on a channel, the Task is homed there.",
+      },
+      {
         keys: [["U"]],
         description: "Return to the parent list or channel from a Doc, thread, or standalone Task.",
       },
@@ -369,6 +525,23 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
         keys: [["?"]],
         description: "Show or hide this keyboard shortcuts reference when focus is outside a text field.",
       },
+    ],
+  },
+  {
+    title: "Go to",
+    items: [
+      { keys: [["G", "A"]], description: "Activity (press G, then A)." },
+      { keys: [["G", "B"]], description: "Board." },
+      { keys: [["G", "D"]], description: "Docs." },
+      { keys: [["G", "S"]], description: "Saved." },
+      { keys: [["G", "R"]], description: "Runs." },
+    ],
+  },
+  {
+    title: "Command palette",
+    items: [
+      { keys: [["↑", "↓"]], description: "Move through the results." },
+      { keys: [["Enter"]], description: "Open the chosen result or run the chosen action." },
     ],
   },
   {
@@ -396,6 +569,15 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   {
     title: "Sidebar",
     items: [
+      {
+        keys: [["⌥", "↑"], ["⌥", "↓"]],
+        description:
+          "Open the previous or next row of the sidebar, in the order it shows them (Alt+↑ / Alt+↓ outside macOS), when focus is outside a text field.",
+      },
+      {
+        keys: [["⌥", "Shift", "↑"], ["⌥", "Shift", "↓"]],
+        description: "Open the previous or next sidebar row with something unread.",
+      },
       {
         keys: [
           ["⌘", "Shift", "↑"],

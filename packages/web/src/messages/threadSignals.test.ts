@@ -314,7 +314,7 @@ describe("summarizeChannelHeaderUnreadThreads", () => {
       mentioned: false,
       nextSeq: 42,
       href: "#/c/dev%3A42",
-      text: "#42 · 2 new",
+      text: "2 unread",
       label: "#dev:42 — 检查 API 向后兼容 (2 unread)",
     });
     // Suppresses when `#dev:42` is actively open beside the channel.
@@ -342,7 +342,7 @@ describe("summarizeChannelHeaderUnreadThreads", () => {
       mentioned: false,
       nextSeq: 120,
       href: "#/c/dev%3A120",
-      text: "#120 · 4 new",
+      text: "4 unread",
       label: "#dev:120 — Newer ordinary thread (4 unread)",
     });
 
@@ -357,7 +357,7 @@ describe("summarizeChannelHeaderUnreadThreads", () => {
       mentioned: false,
       nextSeq: 18,
       href: "#/dm/pick%3A18",
-      text: "#18 · 2 new",
+      text: "2 unread",
       label: "@pick:18 — Token scope follow-up (2 unread)",
     });
     expect(summarizeChannelHeaderUnreadThreads("@pick", dmUnread, 18)).toBeNull();

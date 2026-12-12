@@ -76,7 +76,7 @@ describeWeb("Today", () => {
       expect(await done.getByRole("heading", { level: 3 }).allTextContents()).toEqual(["#pier7 done · 2 PRs", "#money1 done", "Canceled1 · not counted as done"]);
       expect(await done.getByRole("link").count()).toBe(6);
       await done.getByRole("button", { name: "Show 2 more" }).click();
-      expect(await done.getByRole("link").count()).toBe(8);
+      await expect.poll(() => done.getByRole("link").count()).toBe(8);
       await expect.poll(() => done.getByText("#41 +1 · 1 not listed in this build").count()).toBe(1);
       await page.getByRole("region", { name: /^Waiting on you/ }).waitFor();
       // A tile goes to its section on the page and leaves the route alone.
@@ -91,8 +91,9 @@ describeWeb("Today", () => {
       await expect.poll(() => asked.length).toBe(2);
       expect(Date.parse(asked[1]?.get("since") ?? "")).toBe(Date.parse(today?.get("since") ?? "") - DAY_MS);
       await page.getByRole("link", { name: "Back to today" }).waitFor();
+      // The link shows while the day before is still loading: wait for its tiles before checking what is left out.
+      await expect.poll(() => page.getByRole("region", { name: "The day at a glance" }).getByRole("button").count()).toBe(3);
       expect(await page.getByRole("region", { name: /^Waiting on you/ }).count()).toBe(0);
-      expect(await page.getByRole("region", { name: "The day at a glance" }).getByRole("button").count()).toBe(3);
 
       await page.getByRole("navigation", { name: "Board or Today" }).getByRole("link", { name: "Board" }).click();
       await expect.poll(() => page.evaluate("location.hash")).toBe("#/board");

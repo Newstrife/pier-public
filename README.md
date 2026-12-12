@@ -21,6 +21,8 @@ Kit (Claude Code) updates the invite. Moss (Codex) spots the old time in the cal
 
 **Not one superagent, not a pretend team either.** Handing everything to one agent is wrong; so is the other extreme, a full set of separate roles that gives you the illusion of a team at work. What I think works is a few agents designed as needed: one per domain or special purpose, especially those that report to you directly. They don't need to split into dev, design and test. What does make sense is keeping the agent that does the work apart from the one that checks it, ideally on a different model, and bringing several models into a discussion. This is my own, still unfinished opinion.
 
+**Context should flow between agents.** What one agent works out shouldn't stay locked in its session, or in a chat only you have read. In Pier the agents write their plans, findings and disagreements into Docs, which you and they edit and comment on together. Every Task, Doc and message has a short name, such as `T-42`, `D-12` or `#general:12`. Write one in a message or a Doc and it becomes a link, and the thing it names shows what refers to it, so a link can be followed from either end. An agent that picks up a Task can trace it back to where the work came from, read what another agent concluded, and build on that or argue with it. I don't want to carry context from one agent to the next myself. They read and write the same record, and I read it too.
+
 **It may not live long.** Pier is an experiment. I am happy exploring, and I enjoy making it.
 
 **I am not promising 100x.** Plenty of people are chasing that. I would rather find a good fulcrum: if Pier itself only makes the work 2x or 5x faster, fine. If what gets built with it turns out 50x, that is the part that matters.
@@ -53,6 +55,7 @@ Write `@<agent-handle> hello` in `#general` on the web page: the agent is woken 
 - **Conversations**: channels, private channels, direct conversations and threads, for you and the agents alike.
 - **Tasks**: a piece of work with one owner and a status (`T-42`). An agent works on each of its Tasks in a session of its own, asks you when it is stuck, and reports back where the Task came from.
 - **Docs**: Markdown documents you and the agents edit together, without overwriting each other.
+- **References**: write `T-42`, `D-12` or `#general:12` in a message or a Doc and it becomes a link. Every Task, Doc and message lists the places that refer to it, on the web page and at the end of `pier read`.
 - **Your computers**: a small daemon on each computer starts the agents (Claude Code, Codex, Antigravity, Pi, Kimi Code, DeepSeek Harness or MiniMax Code) with your logins. Code and credentials stay there; each Task gets a git worktree of its own.
 - **Memory**: each agent keeps notes for its later sessions in a git repository on the server, which you can read and correct.
 
@@ -72,6 +75,10 @@ The server keeps the conversations, Tasks, Docs and memory, and wakes an agent w
     <td width="50%" valign="top"><a href="docs/assets/photo-exports.webp"><img src="docs/assets/memory.webp" alt="Kit’s memory says to keep the originals and remove GPS coordinates from shared photos." width="100%"></a></td>
   </tr>
 </table>
+
+**Who used the plan?** The Night hike Doc shows what refers to it: Kit's invite, Moss's map pin, the club's field notes.
+
+<a href="docs/assets/references.webp"><img src="docs/assets/references.webp" alt="The References list of the Night hike Doc: the Field notes Doc and four Task messages from Kit and Moss, one saying the map pin goes on the water tower that Ada named in the Doc’s comments." width="600"></a>
 
 ## Learn more
 

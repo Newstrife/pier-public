@@ -12,7 +12,7 @@ import {
 import { MAX_ATTACHMENT_BYTES } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
-import { enterKeyAction } from "../keyboard.ts";
+import { enterKeyAction, pageFocusHold } from "../keyboard.ts";
 import { EMPTY_DRAFT } from "../messages/drafts.ts";
 import { archivedMentionNotice, channelMentionNotice, mentionedHandles } from "../messages/mention.ts";
 import { randomKey } from "../messages/sendAttempt.ts";
@@ -267,7 +267,7 @@ export function Composer({
             {...mentions.fieldProps}
             ref={box}
             rows={1}
-            autoFocus={autoFocus && !coarsePointer}
+            autoFocus={autoFocus && !coarsePointer && pageFocusHold.mayTakeFocus(location.hash)}
             enterKeyHint={coarsePointer ? "enter" : "send"}
             value={text}
             readOnly={sending}

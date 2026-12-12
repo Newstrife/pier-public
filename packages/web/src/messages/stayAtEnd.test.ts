@@ -3,6 +3,14 @@ import { describe, expect, it } from "vitest";
 import { keepEnd } from "./stayAtEnd.ts";
 
 describe("a reader at the end of a list that grows on its own", () => {
+  it("leaves a newly expanded report in place when the observer repeats the dimensions of a manual resize", () => {
+    const list = keepEnd(700, true, 722);
+    list.resized(736, 722);
+    list.scrolled(736, true, 722);
+    expect(list.resized(736, 722)).toBe(false);
+    expect(list.resized(800, 722)).toBe(true);
+  });
+
   it("is kept there each time it grows", () => {
     const list = keepEnd(1000, true);
     expect(list.resized(1300)).toBe(true);

@@ -1,34 +1,27 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { ActorDto, ChannelsResponse, DocDto } from "@pier/shared/protocol";
 
 import {
   buildMobileConversationListModel,
-  type MobileActiveItem,
-  type MobileDmRailItem,
+  type MobileDmItem,
   type MobileInboxLookupEntry,
-  type MobilePreview,
+  describeMobileUnread,
+  type MobileRowDetails,
 } from "../mobileSidebar.ts";
 import { hashForDoc, hashForSearch, hashForTarget, RUNS_HASH } from "../routes.ts";
 import {
   channelBareName,
   summarizeCollapsedSection,
-  type CollapsedSectionSummary,
   type PinnedSidebarEntry,
   type SidebarCollapsedState,
   type SidebarSectionId,
 } from "../sidebar.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
-import {
-  Avatar,
-  ChannelIcon,
-  type ChannelVisibilityKind,
-  Icon,
-  PierMark,
-  type Unread,
-  UnreadBadge,
-  Working,
-} from "./bits.tsx";
+import { Avatar, ChannelIcon, Icon, PierMark } from "./bits.tsx";
+import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
+import { MobileUnreadBadge } from "./MobileCount.tsx";
+import { SECTION_HEADING, SectionCount, SidebarSection } from "./SidebarSection.tsx";
 import { MobileSidebarReorder } from "./MobileSidebarReorder.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 import type { SidebarSections } from "./SidebarOrder.tsx";
@@ -36,336 +29,125 @@ import { LIVENESS } from "./Sidebar.tsx";
 
 type ListedChannel = ChannelsResponse["channels"][number];
 
-const unreadOf = (entry: MobileInboxLookupEntry | undefined): Unread | undefined =>
-  entry === undefined || entry.unread <= 0
-    ? undefined
-    : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
+type RowItem = MobileRowDetails & (
+  | { readonly kind: "channel"; readonly channel: ListedChannel }
+  | { readonly kind: "doc"; readonly doc: DocDto }
+  | { readonly kind: "dm"; readonly actor: ActorDto }
+);
 
-function PreviewLine({
-  preview,
-  working,
-}: {
-  readonly preview?: MobilePreview | undefined;
-  readonly working?: string | undefined;
-}) {
-  if (preview === undefined && working === undefined) return null;
-  return (
-    <p className="truncate text-[12px] leading-4 text-ink-500 dark:text-ink-400">
-      {preview !== undefined ? (
-        <>
-          {preview.sender !== undefined && (
-            <span className="font-medium text-ink-600 dark:text-ink-300">{preview.sender} </span>
-          )}
-          {preview.body}
-        </>
-      ) : (
-        working
-      )}
-    </p>
-  );
+const ROW_ICON = "size-6 p-0.5 text-ink-500 dark:text-ink-400";
+const ROW_LINK =
+  "rounded-md transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-800/70 dark:active:bg-ink-800";
+
+function RowIcon({ item }: { readonly item: RowItem }) {
+  if (item.kind === "channel") {
+    return <ChannelIcon kind={item.channel.kind === "private" ? "private" : "channel"} className={ROW_ICON} />;
+  }
+  if (item.kind === "doc") return <Icon name="docs" className={ROW_ICON} />;
+  return <Avatar handle={item.actor.handle} agent={item.actor.kind === "agent"} size="tiny" seed={item.actor.avatar_seed} />;
 }
 
-function MobileActiveRow({
-  item,
-}: {
-  readonly item: MobileActiveItem<ListedChannel, DocDto, ActorDto>;
-}) {
-  const isMentioned = item.unread?.mentioned === true;
+/** Active, filtered and quiet rows share the same icon column and text inset. */
+function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activeKey?: string }) {
+  const { preview, timeLabel, unread, working } = item;
+  const href = item.kind === "channel"
+    ? hashForTarget(item.channel.target)
+    : item.kind === "doc"
+      ? hashForDoc(item.doc.ref)
+      : hashForTarget(`@${item.actor.handle}`);
+  const label = item.kind === "channel" ? channelBareName(item.channel) : item.kind === "doc" ? item.doc.title : item.actor.handle;
+  const isPrivate = item.kind === "channel" ? item.channel.kind === "private" : item.kind === "doc" && item.doc.home?.kind === "private";
+  const showWorker = working !== undefined && item.kind !== "dm" && preview === undefined;
+  const tone = unread !== undefined
+    ? "font-semibold text-ink-900 dark:text-white"
+    : item.kind === "channel" && !item.channel.member
+      ? "text-ink-500 dark:text-ink-400"
+      : "font-medium text-ink-800 dark:text-ink-100";
+
   return (
     <li>
       <a
-        href={item.href}
+        href={href}
         title={item.kind === "doc" ? `${item.doc.ref} · ${item.doc.title}` : undefined}
-        data-mobile-active-item={item.key}
-        className={`flex flex-col gap-0.5 px-2.5 py-1.5 transition-colors hover:bg-ink-100/70 active:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-800/60 dark:active:bg-ink-800 ${
-          isMentioned ? "bg-red-50/45 dark:bg-red-950/20" : ""
-        }`}
+        data-mobile-active-item={activeKey}
+        data-mobile-row={item.kind}
+        className={`${ROW_LINK} flex items-center px-1 py-1 ${preview || showWorker ? "min-h-[52px]" : "min-h-[34px]"}`}
       >
-        <span className="flex min-w-0 items-center gap-1.5">
-          {item.kind === "channel" ? (
-            <ChannelIcon
-              kind={item.isPrivate ? "private" : "channel"}
-              className="size-3.5 shrink-0 text-ink-500 dark:text-ink-400"
-            />
-          ) : item.kind === "doc" ? (
-            <>
-              <Icon name="docs" className="size-3.5 shrink-0 text-ink-500 dark:text-ink-400" />
-              <span className="sr-only">{item.doc.ref} </span>
-            </>
-          ) : (
-            <Avatar
-              handle={item.actor.handle}
-              agent={item.actor.kind === "agent"}
-              size="tiny"
-              seed={item.actor.avatar_seed}
-            />
-          )}
-          <span className="min-w-0 flex-1 truncate text-[13.5px] leading-4.5 font-semibold text-ink-900 dark:text-white">
-            {item.kind === "doc" ? item.doc.title : item.label}
-          </span>
-          {item.kind !== "dm" && item.isPrivate && <span className="sr-only"> (private channel)</span>}
-          {item.kind === "dm" && item.actor.kind === "agent" && <span className="sr-only"> (agent)</span>}
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            {item.timeLabel !== undefined && (
-              <span className="font-mono text-[10.5px] leading-4 text-ink-400 tabular-nums dark:text-ink-500">
-                {item.timeLabel}
+        <span className="flex min-w-0 flex-1 items-center gap-2.5">
+          <RowIcon item={item} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2">
+              <span className={`min-w-0 flex-1 truncate text-[15px] leading-5 ${tone}`}>
+                {item.kind === "doc" && <span className="sr-only">{item.doc.ref} </span>}
+                {label}
+                {isPrivate && <span className="sr-only"> (private channel)</span>}
+                {item.kind === "dm" && item.actor.kind === "agent" && <span className="sr-only"> (agent)</span>}
+              </span>
+              {working !== undefined && !showWorker && (
+                <span
+                  role="status"
+                  aria-label={working}
+                  title={working}
+                  className="flex max-w-[40%] shrink-0 items-center gap-1.5 text-xs font-semibold text-working"
+                >
+                  <span className="size-1.5 shrink-0 rounded-full bg-working" />
+                  <span className="truncate">{item.kind === "dm" ? "Working" : working}</span>
+                </span>
+              )}
+              {timeLabel !== undefined && (
+                <span className="shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">{timeLabel}</span>
+              )}
+              <MobileUnreadBadge unread={unread} />
+            </span>
+            {preview !== undefined && (
+              <span className="block truncate text-[13px] leading-4.5 text-ink-500 dark:text-ink-400">
+                {preview.sender !== undefined && (
+                  <span className="font-medium text-ink-600 dark:text-ink-300">{preview.sender} </span>
+                )}
+                {preview.body}
               </span>
             )}
-            {item.working !== undefined && <Working label={item.working} />}
-            <UnreadBadge unread={item.unread} />
+            {showWorker && (
+              <span className="block truncate text-[13px] leading-4.5 font-medium text-working">{working}</span>
+            )}
           </span>
         </span>
-        <PreviewLine preview={item.preview} working={item.working} />
       </a>
     </li>
   );
 }
 
-function MobileDmRailTile({ item }: { readonly item: MobileDmRailItem<ActorDto> }) {
+function MobileDmTile({ item }: { readonly item: MobileDmItem<ActorDto> }) {
   const { actor, unread, working } = item;
   const isAgent = actor.kind === "agent";
-  const hasUnread = (unread?.count ?? 0) > 0;
-  const isWorking = working !== undefined;
   const ariaParts = [`@${actor.handle}`];
   if (isAgent) ariaParts.push("agent");
-  if (isWorking) ariaParts.push("working");
-  if (hasUnread && unread !== undefined) {
-    ariaParts.push(
-      `${unread.count}${unread.capped ? " or more" : ""} unread${unread.mentioned ? ", you are mentioned" : ""}`,
-    );
-  }
+  if (working !== undefined) ariaParts.push("working");
+  if (unread !== undefined) ariaParts.push(describeMobileUnread(unread));
 
   return (
-    <li className="shrink-0 snap-start">
+    <li className="min-w-0">
       <a
-        href={item.href}
+        href={hashForTarget(item.target)}
         aria-label={ariaParts.join(", ")}
+        title={item.target}
         data-mobile-dm-tile={actor.handle}
-        className="flex w-13 flex-col items-center gap-1 rounded-lg px-1 py-1 text-center transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:outline-none dark:hover:bg-ink-800/70"
+        className={`${ROW_LINK} flex min-h-11 items-center gap-2 px-1 py-1 text-sm ${unread === undefined
+          ? "font-medium text-ink-800 dark:text-ink-100"
+          : "font-semibold text-ink-900 dark:text-white"
+        }`}
       >
-        <span className="relative inline-flex">
-          <Avatar handle={actor.handle} agent={isAgent} size="small" seed={actor.avatar_seed} />
-          {isWorking && (
+        <span className="relative inline-flex shrink-0">
+          <Avatar handle={actor.handle} agent={isAgent} size="tiny" seed={actor.avatar_seed} />
+          {working !== undefined && (
             <span
               aria-hidden="true"
-              className="absolute -right-0.5 -bottom-0.5 size-2.5 animate-pulse rounded-full bg-working ring-2 ring-ink-100 dark:ring-ink-950"
+              className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-working ring-2 ring-ink-50 dark:ring-ink-950"
             />
           )}
-          {hasUnread && unread !== undefined && (
-            <span
-              aria-hidden="true"
-              className={`absolute -top-1 -right-1.5 inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[9.5px] leading-3.5 font-semibold tabular-nums ring-2 ring-ink-100 dark:ring-ink-950 ${
-                unread.mentioned
-                  ? "bg-red-600 text-white"
-                  : "bg-ink-800 text-white dark:bg-ink-200 dark:text-ink-900"
-              }`}
-            >
-              {unread.mentioned ? "@" : ""}
-              {unread.count}
-              {unread.capped ? "+" : ""}
-            </span>
-          )}
         </span>
-        <span
-          aria-hidden="true"
-          className={`max-w-full truncate text-[11px] leading-3.5 ${
-            hasUnread || isWorking
-              ? "font-semibold text-ink-900 dark:text-ink-100"
-              : "text-ink-600 dark:text-ink-400"
-          }`}
-        >
-          {actor.handle}
-        </span>
-      </a>
-    </li>
-  );
-}
-
-function MobileCompactSection({
-  id,
-  title,
-  count,
-  collapsed,
-  summary,
-  onToggle,
-  children,
-}: {
-  readonly id: SidebarSectionId;
-  readonly title: string;
-  readonly count?: number | undefined;
-  readonly collapsed: boolean;
-  readonly summary: CollapsedSectionSummary;
-  onToggle(section: SidebarSectionId): void;
-  readonly children: ReactNode;
-}) {
-  const panelId = `sidebar-section-${id}`;
-  return (
-    <section>
-      <h2>
-        <button
-          type="button"
-          data-sidebar-section={id}
-          aria-expanded={!collapsed}
-          aria-controls={panelId}
-          onClick={() => onToggle(id)}
-          className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors outline-none select-none hover:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 dark:hover:bg-ink-800/60"
-        >
-          <Icon
-            name="chevronDown"
-            className={`size-3 text-ink-400 transition-transform duration-150 dark:text-ink-500 ${
-              collapsed ? "-rotate-90" : ""
-            }`}
-          />
-          <span className="min-w-0 truncate font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
-            {title}
-          </span>
-          {count !== undefined && count > 0 && (
-            <span className="font-mono text-[10px] text-ink-400/90 tabular-nums dark:text-ink-500">{count}</span>
-          )}
-          {collapsed && summary.working !== undefined && <Working label={summary.working} />}
-          {collapsed && <UnreadBadge unread={summary.unread} className="ml-auto" />}
-        </button>
-      </h2>
-      <div id={panelId} hidden={collapsed} className="mt-0.5">
-        {!collapsed && children}
-      </div>
-    </section>
-  );
-}
-
-function MobileChannelRow({
-  channel,
-  unread,
-  working,
-  preview,
-  timeLabel,
-}: {
-  readonly channel: ListedChannel;
-  readonly unread?: Unread | undefined;
-  readonly working?: string | undefined;
-  readonly preview?: MobilePreview | undefined;
-  readonly timeLabel?: string | undefined;
-}) {
-  const hasAttention = (unread?.count ?? 0) > 0;
-  const kind: ChannelVisibilityKind = channel.kind === "private" ? "private" : "channel";
-  const label = channelBareName(channel);
-  const hasDetail = preview !== undefined || working !== undefined;
-  return (
-    <li>
-      <a
-        href={hashForTarget(channel.target)}
-        data-mobile-row="channel"
-        className={`flex min-h-[34px] min-w-0 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-[13.5px] leading-4.5 transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 dark:hover:bg-ink-800/60 ${
-          hasAttention
-            ? "font-semibold text-ink-900 dark:text-white"
-            : !channel.member
-              ? "text-ink-400 dark:text-ink-500"
-              : "text-ink-700 dark:text-ink-300"
-        }`}
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <ChannelIcon kind={kind} className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
-          <span className="min-w-0 flex-1 truncate">{label}</span>
-          {kind === "private" && <span className="sr-only"> (private channel)</span>}
-          {timeLabel !== undefined && (
-            <span className="shrink-0 font-mono text-[10.5px] text-ink-400 tabular-nums dark:text-ink-500">
-              {timeLabel}
-            </span>
-          )}
-          {working !== undefined && <Working label={working} />}
-          <UnreadBadge unread={unread} />
-        </span>
-        {hasDetail && <PreviewLine preview={preview} working={working} />}
-      </a>
-    </li>
-  );
-}
-
-function MobileDocRow({
-  doc,
-  unread,
-  working,
-  preview,
-  timeLabel,
-}: {
-  readonly doc: DocDto;
-  readonly unread?: Unread | undefined;
-  readonly working?: string | undefined;
-  readonly preview?: MobilePreview | undefined;
-  readonly timeLabel?: string | undefined;
-}) {
-  const hasAttention = (unread?.count ?? 0) > 0;
-  const isPrivateHome = doc.home?.kind === "private";
-  const hasDetail = preview !== undefined || working !== undefined;
-  return (
-    <li>
-      <a
-        href={hashForDoc(doc.ref)}
-        title={`${doc.ref} · ${doc.title}`}
-        data-mobile-row="doc"
-        className={`flex min-h-[34px] min-w-0 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-[13.5px] leading-4.5 transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 dark:hover:bg-ink-800/60 ${
-          hasAttention ? "font-semibold text-ink-900 dark:text-white" : "text-ink-700 dark:text-ink-300"
-        }`}
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <Icon name="docs" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
-          <span className="sr-only">{doc.ref} </span>
-          <span className="min-w-0 flex-1 truncate">{doc.title}</span>
-          {isPrivateHome && <span className="sr-only"> (private channel)</span>}
-          {timeLabel !== undefined && (
-            <span className="shrink-0 font-mono text-[10.5px] text-ink-400 tabular-nums dark:text-ink-500">
-              {timeLabel}
-            </span>
-          )}
-          {working !== undefined && <Working label={working} />}
-          <UnreadBadge unread={unread} />
-        </span>
-        {hasDetail && <PreviewLine preview={preview} working={working} />}
-      </a>
-    </li>
-  );
-}
-
-function MobileDmRow({
-  actor,
-  pinned = false,
-  unread,
-  working,
-  preview,
-  timeLabel,
-}: {
-  readonly actor: ActorDto;
-  readonly pinned?: boolean | undefined;
-  readonly unread?: Unread | undefined;
-  readonly working?: string | undefined;
-  readonly preview?: MobilePreview | undefined;
-  readonly timeLabel?: string | undefined;
-}) {
-  const hasAttention = (unread?.count ?? 0) > 0;
-  const isAgent = actor.kind === "agent";
-  const hasDetail = preview !== undefined || working !== undefined;
-  return (
-    <li>
-      <a
-        href={hashForTarget(`@${actor.handle}`)}
-        data-mobile-row="dm"
-        className={`flex min-h-[34px] min-w-0 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-[13.5px] leading-4.5 transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 dark:hover:bg-ink-800/60 ${
-          hasAttention ? "font-semibold text-ink-900 dark:text-white" : "text-ink-700 dark:text-ink-300"
-        }`}
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon-sm" : "tiny"} seed={actor.avatar_seed} />
-          <span className="min-w-0 flex-1 truncate">{actor.handle}</span>
-          {isAgent && <span className="sr-only"> (agent)</span>}
-          {timeLabel !== undefined && (
-            <span className="shrink-0 font-mono text-[10.5px] text-ink-400 tabular-nums dark:text-ink-500">
-              {timeLabel}
-            </span>
-          )}
-          {working !== undefined && <Working label={working} />}
-          <UnreadBadge unread={unread} />
-        </span>
-        {hasDetail && <PreviewLine preview={preview} working={working} />}
+        <span className="truncate">{actor.handle}</span>
+        <MobileUnreadBadge unread={unread} compact />
       </a>
     </li>
   );
@@ -385,7 +167,6 @@ export interface MobileConversationListProps {
   readonly channelWorking: ReadonlyMap<string, string>;
   readonly dmWorking: ReadonlyMap<string, string>;
   readonly workingHandles: ReadonlySet<string>;
-  readonly dmsSummary: CollapsedSectionSummary;
   /** The three sections in the owner's order, and how to change it (Reorder). */
   readonly sections: SidebarSections;
   onToggleSection(section: SidebarSectionId): void;
@@ -397,22 +178,15 @@ function SearchEverywhereLink({ query }: { readonly query: string }) {
     <a
       href={hashForSearch({ q: query })}
       data-mobile-search-link=""
-      className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-600 underline decoration-signal-400 underline-offset-[3px] dark:text-ink-300 dark:decoration-signal-500"
+      className="inline-flex max-w-full items-center gap-1.5 text-xs font-medium text-ink-600 underline decoration-signal-400 underline-offset-[3px] dark:text-ink-300 dark:decoration-signal-500"
     >
       <Icon name="search" className="size-3.5 text-ink-400 dark:text-ink-500" />
-      Search messages and Docs for “{query.trim()}”
+      <span className="truncate">Search messages and Docs for “{query.trim()}”</span>
     </a>
   );
 }
 
-/**
- * High-density, focus-first conversation list for narrow screens (`< 768px`, T-150):
- * - Single-line compact top bar with liveness dot, quick filter (`>= 16px` font), and `N working` capsule.
- * - `Active` priority section hoisting unread, mentioned, or actively-worked channels, pinned Docs, and DMs
- *   with single-line message previews and compact timestamps.
- * - Horizontal `Direct messages` avatar status rail (`snap-x`) preventing idle agents from flooding the screen.
- * - Compact `32–34px` section headers and conversation rows for quiet `Pinned` and `Channels` lists.
- */
+/** On phones, active conversations come first, with the owner's three sections in the same order as Reorder. */
 export function MobileConversationList({
   hiddenBehindPlace,
   liveness,
@@ -426,11 +200,11 @@ export function MobileConversationList({
   channelWorking,
   dmWorking,
   workingHandles,
-  dmsSummary,
   sections,
   onToggleSection,
 }: MobileConversationListProps) {
   const [filterQuery, setFilterQuery] = useState("");
+  const composition = useCompositionTracker();
   const [reordering, setReordering] = useState(false);
 
   useEffect(() => {
@@ -467,40 +241,6 @@ export function MobileConversationList({
     ],
   );
 
-  const quietPinnedSummary = useMemo(
-    () =>
-      summarizeCollapsedSection(
-        model.quietPinned.map((entry) =>
-          entry.kind === "channel"
-            ? {
-                unread: unreadOf(inboxByTarget.get(entry.channel.target)),
-                working: channelWorking.get(entry.channel.id),
-              }
-            : entry.kind === "doc"
-              ? {
-                  unread: unreadOf(inboxByTarget.get(entry.doc.ref)),
-                  working: channelWorking.get(entry.doc.conversation_id),
-                }
-              : {
-                  unread: unreadOf(inboxByTarget.get(`@${entry.actor.handle}`)),
-                  working: workingHandles.has(entry.actor.handle) ? `@${entry.actor.handle} is working` : undefined,
-                },
-        ),
-      ),
-    [model.quietPinned, inboxByTarget, channelWorking, workingHandles],
-  );
-
-  const quietChannelsSummary = useMemo(
-    () =>
-      summarizeCollapsedSection(
-        model.quietChannels.map((channel) => ({
-          unread: unreadOf(inboxByTarget.get(channel.target)),
-          working: channelWorking.get(channel.id),
-        })),
-      ),
-    [model.quietChannels, inboxByTarget, channelWorking],
-  );
-
   const filteredTotal =
     model.filteredChannels.length + model.filteredDocs.length + model.filteredDms.length;
 
@@ -508,7 +248,7 @@ export function MobileConversationList({
     <>
       <div
         data-mobile-conversations-header=""
-        className="flex h-10 shrink-0 items-center gap-2 border-b border-ink-200/80 px-2.5 dark:border-ink-800/80"
+        className="flex h-11 shrink-0 items-center gap-2 border-b border-ink-200/80 px-3 max-[375px]:gap-1 max-[375px]:px-2 dark:border-ink-800/80"
       >
         <span
           title={`Pier — ${LIVENESS[liveness].label}`}
@@ -544,22 +284,26 @@ export function MobileConversationList({
               placeholder="Filter…"
               value={filterQuery}
               onChange={(event) => setFilterQuery(event.target.value)}
+              onCompositionStart={composition.onCompositionStart}
+              onCompositionEnd={composition.onCompositionEnd}
+              onKeyUp={composition.onKeyUp}
+              onBlur={composition.onBlur}
               onKeyDown={(event) => {
-                if (event.key === "Escape" && filterQuery !== "") {
+                if (event.key === "Escape" && filterQuery !== "" && !composition.isComposingKey(event.nativeEvent)) {
                   event.preventDefault();
                   setFilterQuery("");
                 }
               }}
-              className="h-7.5 w-full min-w-0 rounded-md border border-ink-200/90 bg-white/90 py-0.5 pr-6 pl-7 text-base leading-5 text-ink-900 shadow-xs outline-none placeholder:text-ink-400 focus:border-ink-400 focus:ring-2 focus:ring-signal-500/20 dark:border-ink-700/80 dark:bg-ink-900/80 dark:text-ink-100 dark:placeholder:text-ink-500 [&::-webkit-search-cancel-button]:hidden"
+              className={`${filterQuery === "" ? "pr-1" : "pr-8"} h-8 w-full min-w-0 rounded-md border border-ink-200/90 bg-white/90 py-0.5 pl-7 text-base leading-5 text-ink-900 outline-none placeholder:text-ink-400 focus:border-ink-400 focus:ring-2 focus:ring-signal-500/20 dark:border-ink-700/80 dark:bg-ink-900/80 dark:text-ink-100 dark:placeholder:text-ink-500 [&::-webkit-search-cancel-button]:hidden`}
             />
             {filterQuery !== "" && (
               <button
                 type="button"
                 aria-label="Clear filter"
                 onClick={() => setFilterQuery("")}
-                className="absolute right-1 inline-flex size-5 items-center justify-center rounded text-ink-400 hover:bg-ink-100 hover:text-ink-700 dark:text-ink-500 dark:hover:bg-ink-800 dark:hover:text-ink-200"
+                className="absolute right-0 inline-flex size-8 items-center justify-center rounded text-ink-400 hover:bg-ink-100 hover:text-ink-700 dark:text-ink-500 dark:hover:bg-ink-800 dark:hover:text-ink-200"
               >
-                <Icon name="close" className="size-3" />
+                <Icon name="close" className="size-4" />
               </button>
             )}
           </div>
@@ -576,31 +320,37 @@ export function MobileConversationList({
           className={
             reordering
               ? "inline-flex h-7 shrink-0 items-center rounded-md bg-ink-900 px-2.5 text-xs font-medium text-white dark:bg-ink-100 dark:text-ink-900"
-              : "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-200/70 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100"
+              : "inline-flex h-8 shrink-0 items-center rounded-md px-1 text-[13px] font-semibold text-ink-700 transition-colors hover:bg-ink-200/70 hover:text-ink-900 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-ink-100"
           }
         >
-          {reordering ? "Done" : <Icon name="updown" className="size-4" />}
+          {reordering ? "Done" : "Reorder"}
         </button>
         {atWorkCount > 0 && !reordering && (
           <a
             href={RUNS_HASH}
             data-mobile-working-pill=""
-            aria-label={`${atWorkCount} ${atWorkCount === 1 ? "agent" : "agents"} working`}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-ink-200/75 px-2 font-mono text-[11px] font-medium text-ink-700 tabular-nums transition-colors hover:bg-ink-200 dark:bg-ink-800 dark:text-ink-200 dark:hover:bg-ink-700"
+            aria-label={`View Runs, ${atWorkCount} working`}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-working/10 pr-1 pl-2 text-xs font-semibold text-working tabular-nums transition-colors hover:bg-working/15 dark:bg-working/15 dark:hover:bg-working/25"
           >
-            <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-working" />
-            <span>{atWorkCount} working</span>
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-working" />
+            <span>
+              {atWorkCount}<span className={liveness === "live" ? undefined : "max-[390px]:sr-only"}> working</span>
+            </span>
+            <Icon name="next" className="size-3.5" />
           </a>
         )}
       </div>
 
-      <div className="flex-1 space-y-2.5 overflow-y-auto px-2 py-2">
+      <div
+        key={reordering ? "reorder" : model.filtering ? "filter" : "browse"}
+        className="flex-1 space-y-1 overflow-y-auto bg-ink-50 px-3 pt-1 pb-2 dark:bg-ink-950"
+      >
         {reordering ? (
           <MobileSidebarReorder sections={sections} />
         ) : model.filtering ? (
           filteredTotal === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <p className="text-sm text-ink-500 dark:text-ink-400">
+              <p className="max-w-full truncate text-sm text-ink-500 dark:text-ink-400">
                 No conversations matching “{filterQuery.trim()}”.
               </p>
               <SearchEverywhereLink query={filterQuery} />
@@ -613,56 +363,38 @@ export function MobileConversationList({
               </button>
             </div>
           ) : (
-            <div data-mobile-filter-results="" className="space-y-2.5">
-              {(model.filteredChannels.length > 0 || model.filteredDocs.length > 0) && (
+            <div data-mobile-filter-results="" className="space-y-2">
+              {model.filteredChannels.length > 0 && (
                 <section>
-                  <h2 className="flex h-7 items-center gap-1.5 px-2 font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
-                    Channels
-                  </h2>
-                  <ul className="space-y-0.5">
+                  <h2 className={SECTION_HEADING}>Channels</h2>
+                  <ul>
                     {model.filteredChannels.map((entry) => (
-                      <MobileChannelRow
-                        key={entry.channel.id}
-                        channel={entry.channel}
-                        unread={entry.unread}
-                        working={entry.working}
-                        preview={entry.preview}
-                        timeLabel={entry.timeLabel}
-                      />
+                      <MobileRow key={entry.channel.id} item={{ kind: "channel", ...entry }} />
                     ))}
+                  </ul>
+                </section>
+              )}
+              {model.filteredDocs.length > 0 && (
+                <section>
+                  <h2 className={SECTION_HEADING}>Docs</h2>
+                  <ul>
                     {model.filteredDocs.map((entry) => (
-                      <MobileDocRow
-                        key={entry.doc.conversation_id}
-                        doc={entry.doc}
-                        unread={entry.unread}
-                        working={entry.working}
-                        preview={entry.preview}
-                        timeLabel={entry.timeLabel}
-                      />
+                      <MobileRow key={entry.doc.conversation_id} item={{ kind: "doc", ...entry }} />
                     ))}
                   </ul>
                 </section>
               )}
               {model.filteredDms.length > 0 && (
                 <section>
-                  <h2 className="flex h-7 items-center gap-1.5 px-2 font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
-                    Direct messages
-                  </h2>
-                  <ul className="space-y-0.5">
+                  <h2 className={SECTION_HEADING}>Direct messages</h2>
+                  <ul>
                     {model.filteredDms.map((entry) => (
-                      <MobileDmRow
-                        key={entry.actor.id}
-                        actor={entry.actor}
-                        unread={entry.unread}
-                        working={entry.working}
-                        preview={entry.preview}
-                        timeLabel={entry.timeLabel}
-                      />
+                      <MobileRow key={entry.actor.id} item={{ kind: "dm", ...entry }} />
                     ))}
                   </ul>
                 </section>
               )}
-              <p className="px-2">
+              <p className="px-1">
                 <SearchEverywhereLink query={filterQuery} />
               </p>
             </div>
@@ -671,83 +403,62 @@ export function MobileConversationList({
           <>
             {model.active.length > 0 && (
               <section data-mobile-active-section="">
-                <h2 className="flex h-7 items-center gap-1.5 px-2">
-                  <span className="font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-500 uppercase dark:text-ink-400">
-                    Active
-                  </span>
-                  <span className="font-mono text-[10px] text-ink-400 tabular-nums dark:text-ink-500">
-                    {model.active.length}
-                  </span>
+                <h2 className={SECTION_HEADING}>
+                  Active <SectionCount count={model.active.length} />
                 </h2>
-                <ul className="divide-y divide-ink-200/60 overflow-hidden rounded-lg bg-white/85 ring-1 ring-ink-200/85 dark:divide-ink-800/80 dark:bg-ink-900/75 dark:ring-ink-800">
+                <ul>
                   {model.active.map((item) => (
-                    <MobileActiveRow key={item.key} item={item} />
+                    <MobileRow key={item.key} activeKey={item.key} item={item} />
                   ))}
                 </ul>
               </section>
             )}
 
-            {model.dmRail.length > 0 && (
-              <MobileCompactSection
-                id="dms"
-                title="Direct messages"
-                count={model.dmRail.length}
-                collapsed={collapsed.dms}
-                summary={dmsSummary}
+            {model.quietPinned.length > 0 && (
+              <SidebarSection
+                id="pinned"
+                count={model.quietPinned.length}
+                collapsed={collapsed.pinned}
+                summary={summarizeCollapsedSection(model.quietPinned)}
                 onToggle={onToggleSection}
               >
-                <ul
-                  data-mobile-dm-rail=""
-                  className="flex snap-x snap-proximity gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                >
-                  {model.dmRail.map((item) => (
-                    <MobileDmRailTile key={item.actor.id} item={item} />
+                <ul>
+                  {model.quietPinned.map((entry) => (
+                    <MobileRow key={entry.key} item={entry} />
                   ))}
                 </ul>
-              </MobileCompactSection>
-            )}
-
-            {model.quietPinned.length > 0 && (
-              <MobileCompactSection
-                id="pinned"
-                title="Pinned"
-                collapsed={collapsed.pinned}
-                summary={quietPinnedSummary}
-                onToggle={onToggleSection}
-              >
-                <ul className="space-y-0.5">
-                  {model.quietPinned.map((entry) =>
-                    entry.kind === "channel" ? (
-                      <MobileChannelRow key={entry.key} channel={entry.channel} />
-                    ) : entry.kind === "doc" ? (
-                      <MobileDocRow key={entry.key} doc={entry.doc} />
-                    ) : (
-                      <MobileDmRow
-                        key={entry.key}
-                        actor={entry.actor}
-                        pinned
-                        working={workingHandles.has(entry.actor.handle) ? `@${entry.actor.handle} is working` : undefined}
-                      />
-                    ),
-                  )}
-                </ul>
-              </MobileCompactSection>
+              </SidebarSection>
             )}
 
             {(model.quietChannels.length > 0 || totalChannelCount === 0) && (
-              <MobileCompactSection
+              <SidebarSection
                 id="channels"
-                title="Channels"
+                count={model.quietChannels.length}
                 collapsed={collapsed.channels}
-                summary={quietChannelsSummary}
                 onToggle={onToggleSection}
               >
-                <ul className="space-y-0.5">
+                <ul>
                   {model.quietChannels.map((channel) => (
-                    <MobileChannelRow key={channel.id} channel={channel} />
+                    <MobileRow key={channel.id} item={{ kind: "channel", channel }} />
                   ))}
                 </ul>
-              </MobileCompactSection>
+              </SidebarSection>
+            )}
+
+            {model.directMessages.length > 0 && (
+              <SidebarSection
+                id="dms"
+                count={model.directMessages.length}
+                collapsed={collapsed.dms}
+                summary={summarizeCollapsedSection(model.directMessages)}
+                onToggle={onToggleSection}
+              >
+                <ul data-mobile-dm-grid="" className="grid grid-cols-2 min-[360px]:grid-cols-3">
+                  {model.directMessages.map((item) => (
+                    <MobileDmTile key={item.actor.id} item={item} />
+                  ))}
+                </ul>
+              </SidebarSection>
             )}
           </>
         )}

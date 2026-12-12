@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { UUID_PATTERN, type SearchDocResult, type SearchResult } from "@pier/shared/protocol";
 
+import { pageFocusHold } from "../keyboard.ts";
 import { withMessage } from "../routeHash.ts";
 import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort } from "../routes.ts";
 import { searchExcerpt, searchHighlights, searchWords } from "../search.ts";
@@ -123,7 +124,10 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
     if (draft.trim() !== q) setDraft(q);
   }
 
-  useEffect(() => inputRef.current?.focus(), []);
+  // Not when a sidebar step (Option+↑ ↓) opened the page: focus stays on that row for the next step.
+  useEffect(() => {
+    if (pageFocusHold.mayTakeFocus(location.hash)) inputRef.current?.focus();
+  }, []);
 
   // Typing that rests runs the search, in place of the entry it refines.
   useEffect(() => {

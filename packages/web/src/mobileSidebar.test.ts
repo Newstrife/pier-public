@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildDmWorkingLabels,
   buildMobileConversationListModel,
+  describeMobileUnread,
   formatCompactSidebarTime,
   formatMobileConversationPreview,
   type MobileActorCandidate,
@@ -10,6 +11,11 @@ import {
   type MobileDocCandidate,
 } from "./mobileSidebar.ts";
 import { buildPinnedSidebarEntries, splitSidebarChannels } from "./sidebar.ts";
+
+it("describes the unread count once, including caps and mentions", () => {
+  expect(describeMobileUnread({ count: 1, capped: false, mentioned: false })).toBe("1 unread");
+  expect(describeMobileUnread({ count: 99, capped: true, mentioned: true })).toBe("99 or more unread, you are mentioned");
+});
 
 const makeChannel = (id: string, name: string, extra: Partial<MobileChannelCandidate> = {}): MobileChannelCandidate => ({
   id,
@@ -148,7 +154,7 @@ describe("buildMobileConversationListModel", () => {
   const t2 = new Date(2026, 11, 8, 16, 20, 0).toISOString();
   const t3 = new Date(2026, 11, 8, 16, 25, 0).toISOString();
 
-  it("hoists mentioned, unread, and actively-worked conversations in priority order, deduplicates quiet sections, and ranks the DM rail", () => {
+  it("hoists mentioned, unread, and actively-worked conversations in priority order, deduplicates quiet sections, and ranks the DM grid", () => {
     const pinnedActive = makeChannel("ch-1", "dogfooding", { pinned_at: "2026-12-08T08:00:00.000Z" });
     const pinnedQuiet = makeChannel("ch-2", "general", { pinned_at: "2026-12-08T09:00:00.000Z" });
     const unpinnedMention = makeChannel("ch-3", "alerts", { kind: "private" });
@@ -236,12 +242,12 @@ describe("buildMobileConversationListModel", () => {
     expect(model.quietPinned.map((entry) => entry.key)).toEqual(["channel:ch-2", "doc:conv-doc-1"]);
     expect(model.quietChannels.map((channel) => channel.id)).toEqual(["ch-5"]);
 
-    // Horizontal DM rail keeps every peer: mentioned -> unread -> working anywhere -> idle (alphabetical).
-    expect(model.dmRail.map((item) => item.actor.handle)).toEqual(["max", "qi", "sam", "alpha", "tibo"]);
-    expect(model.dmRail.find((item) => item.actor.handle === "qi")?.working).toBe("@qi is working");
+    // The DM grid keeps every unpinned peer: mentioned -> unread -> working anywhere -> idle (alphabetical).
+    expect(model.directMessages.map((item) => item.actor.handle)).toEqual(["max", "qi", "sam", "alpha", "tibo"]);
+    expect(model.directMessages.find((item) => item.actor.handle === "qi")?.working).toBe("@qi is working");
   });
 
-  it("keeps the DM rail's tiers and puts the owner's order first within a tier, unplaced peers as before", () => {
+  it("keeps the DM grid's tiers and puts the owner's order first within a tier, unplaced peers as before", () => {
     const model = buildMobileConversationListModel({
       pinnedEntries: [],
       unpinnedChannels: [],
@@ -264,7 +270,7 @@ describe("buildMobileConversationListModel", () => {
       query: "",
     });
     // Mentioned omega stays first whatever its place; the idle tier goes gamma (0), beta (1), then alpha, delta by handle.
-    expect(model.dmRail.map((item) => item.actor.handle)).toEqual(["omega", "gamma", "beta", "alpha", "delta"]);
+    expect(model.directMessages.map((item) => item.actor.handle)).toEqual(["omega", "gamma", "beta", "alpha", "delta"]);
   });
 
   it("filters across channels (including former names), pinned docs, and DMs with #/@ prefix narrowing", () => {
@@ -330,7 +336,7 @@ describe("buildMobileConversationListModel", () => {
     expect(dmOnly.filteredDms.map((entry) => entry.actor.handle)).toEqual(["devbot"]);
   });
 
-  it("places quiet pinned DMs in quietPinned in pinned_at order, hoists active pinned DMs once, removes pinned DMs from dmRail, and still finds them when filtering", () => {
+  it("places quiet pinned DMs in quietPinned in pinned_at order, hoists active pinned DMs once, removes pinned DMs from directMessages, and still finds them when filtering", () => {
     const chGeneral = makeChannel("ch-1", "general", { pinned_at: "2026-12-08T08:00:00.000Z" });
     const pinnedDoc = makeDoc("doc-1", "D-2", "Guide", { pinned_at: "2026-12-08T08:02:00.000Z" });
     const pinnedQuietAgent = makeActor("a-qi", "qi", "agent", "Qi", { pinned_at: "2026-12-08T08:01:00.000Z" });
@@ -370,9 +376,10 @@ describe("buildMobileConversationListModel", () => {
       { key: "dm:a-alex", pinned: true },
     ]);
 
-    // Quiet pinned agent (even while working elsewhere) stays in quietPinned in pinned_at order without appearing in dmRail.
+    // Quiet pinned agent (even while working elsewhere) stays in quietPinned in pinned_at order without appearing in directMessages.
     expect(model.quietPinned.map((entry) => entry.key)).toEqual(["channel:ch-1", "dm:a-qi", "doc:conv-doc-1"]);
-    expect(model.dmRail.map((item) => item.actor.handle)).toEqual(["sam"]);
+    expect(model.quietPinned[1]?.working).toBe("@qi is working");
+    expect(model.directMessages.map((item) => item.actor.handle)).toEqual(["sam"]);
 
     // Quick filter still finds pinned peers without duplicates.
     const filtered = buildMobileConversationListModel({

@@ -7,9 +7,9 @@ import { formatFullDateTime, formatMessageTime } from "../time.ts";
 import { FoldToggle, keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 
 /** Keep the precise timestamp available on hover. */
-export function MessageTime({ at }: { readonly at: string }) {
+export function MessageTime({ at, linked }: { readonly at: string; readonly linked?: boolean }) {
   return (
-    <time dateTime={at} title={formatFullDateTime(at)} className="text-[11px] font-normal text-ink-500 tabular-nums dark:text-ink-400">
+    <time dateTime={at} title={linked ? undefined : formatFullDateTime(at)} className="text-[11px] font-normal text-ink-500 tabular-nums dark:text-ink-400">
       {formatMessageTime(at)}
     </time>
   );

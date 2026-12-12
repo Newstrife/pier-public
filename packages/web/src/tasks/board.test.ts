@@ -32,6 +32,7 @@ import {
   newTaskHomeOptions,
   resolveBoardKeyTarget,
   resolveNewTaskChoice,
+  resolveNewTaskHome,
   statusLabel,
   stepBoardCard,
   visibleBoardColumns,
@@ -446,6 +447,19 @@ describe("New Task dialog options and request payload (T-155)", () => {
     expect(resolveNewTaskChoice("#pier-dogfooding", homes)).toBe("#pier-dogfooding");
     expect(resolveNewTaskChoice("#archived", homes)).toBeNull();
     expect(resolveNewTaskChoice(null, homes)).toBeNull();
+  });
+
+  it("keeps an asked-for Home channel that is not a choice, and adds nothing until it is one", () => {
+    const homes = newTaskHomeOptions([{ target: "#dev" }]);
+    expect(resolveNewTaskHome("#dev", homes, true)).toEqual({ value: "#dev", options: homes });
+    expect(resolveNewTaskHome(null, homes, true)).toEqual({ value: null, options: homes });
+    // Channels not loaded yet: the private channel the dialog was opened in waits rather than becoming "For everyone".
+    expect(resolveNewTaskHome("#secret", newTaskHomeOptions([]), false)).toEqual({
+      value: "#secret",
+      options: [{ value: null, label: "For everyone" }, { value: "#secret", label: "In #secret" }],
+      unavailable: "loading",
+    });
+    expect(resolveNewTaskHome("#gone", homes, true)).toMatchObject({ value: "#gone", unavailable: "missing" });
   });
 
   it("trims the title and omits optional assignee and Home fields when left at their defaults", () => {

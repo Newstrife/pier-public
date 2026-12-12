@@ -56,6 +56,7 @@ import {
   writeFoldersHidden,
 } from "./DocFolder.tsx";
 import { useDocReturn } from "./useDocReturn.ts";
+import { usePageIntent } from "./pageIntents.ts";
 import { DocIndexRow } from "./DocsRow.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import {
@@ -326,6 +327,9 @@ export function Docs({
     pendingFocusTitleInputRef.current = true;
     setCreating(true);
   };
+
+  // New Doc from the command palette (T-425): the form, or its title field when the form is already out.
+  usePageIntent("new-doc", () => (showCreateCard ? titleInputRef.current?.focus() : openCreateCard()));
 
   const onCreate = (event: FormEvent): void => {
     event.preventDefault();

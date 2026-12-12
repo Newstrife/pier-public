@@ -1,4 +1,3 @@
-import type { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
@@ -8,25 +7,20 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type FormEvent,
 } from "react";
 
-import { MAX_TASK_TITLE_LENGTH, type ActorDto, type ChannelsResponse, type MessageDto } from "@pier/shared/protocol";
+import type { MessageDto } from "@pier/shared/protocol";
 
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { BOARD_HASH, hashForBoard, navigateHash } from "../routes.ts";
 import {
   arrangeBoard,
-  buildCreateTaskBody,
   CLOSED_TASKS_FETCHED,
   directionForBoardKey,
   hasBoardCard,
   matchesBoardFilters,
-  newTaskAssigneeOptions,
-  newTaskHomeOptions,
   OPEN_TASKS_FETCHED,
   resolveBoardKeyTarget,
-  resolveNewTaskChoice,
   stepBoardCard,
   type AssigneeFilterValue,
   type BoardColumnId,
@@ -35,15 +29,8 @@ import {
 } from "../tasks/board.ts";
 import { BOOKMARK_SIDE, columnHolding, foldedTaskCount, isBookmarkColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
-import {
-  ALERT,
-  BackLink,
-  FIELD,
-  HEADER,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-} from "./bits.tsx";
-import { ModalDialog, reportFailure, Select, type SelectOption } from "./kit.tsx";
+import { BackLink, HEADER, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import {
@@ -63,146 +50,12 @@ import { BoardHeaderActions } from "./BoardHeaderActions.tsx";
 import { BoardViewSwitch } from "./BoardViewSwitch.tsx";
 import { useLiveWork } from "./useLiveWork.ts";
 import { useBoardPaneScroll } from "./useBoardPaneScroll.ts";
+import { NewTaskDialog } from "./NewTaskDialog.tsx";
+import { usePageIntent } from "./pageIntents.ts";
 import { isArchived } from "../agents/archived.ts";
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
-
-/** A Task is made with a title and, if wanted, someone to have it and a Home channel that scopes who sees it. */
-function NewTaskDialog({
-  open,
-  onClose,
-  onCreated,
-  finalFocus,
-  actors,
-  channels,
-}: {
-  readonly open: boolean;
-  onClose(): void;
-  onCreated(ref: string): void;
-  readonly finalFocus: Dialog.Popup.Props["finalFocus"];
-  readonly actors: readonly ActorDto[];
-  readonly channels: ChannelsResponse["channels"];
-}) {
-  const { api } = useSession();
-  const queries = useQueryClient();
-  const titleInputRef = useRef<HTMLInputElement>(null);
-  const pendingRefocusTitleRef = useRef(false);
-  const [title, setTitle] = useState("");
-  const [assignee, setAssignee] = useState<string | null>(null);
-  const [home, setHome] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [problem, setProblem] = useState<string>();
-
-  useLayoutEffect(() => {
-    if (!adding && pendingRefocusTitleRef.current) {
-      pendingRefocusTitleRef.current = false;
-      titleInputRef.current?.focus({ preventScroll: true });
-    }
-  }, [adding]);
-
-  const assigneeChoices = useMemo(() => newTaskAssigneeOptions(actors), [actors]);
-  const homeChoices = useMemo(() => newTaskHomeOptions(channels), [channels]);
-  const effectiveAssignee = resolveNewTaskChoice(assignee, assigneeChoices);
-  const effectiveHome = resolveNewTaskChoice(home, homeChoices);
-  const requestBody = buildCreateTaskBody({
-    title,
-    assignee: effectiveAssignee,
-    home: effectiveHome,
-  });
-
-  const add = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (requestBody === undefined || adding) return;
-    setAdding(true);
-    setProblem(undefined);
-    try {
-      const { task } = await api.createTask(requestBody);
-      onCreated(task.ref);
-      setTitle("");
-      onClose();
-      void queries.invalidateQueries({ queryKey: ["tasks"] });
-    } catch (error) {
-      pendingRefocusTitleRef.current = true;
-      setProblem(`Not added: ${messageOf(error)}`);
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  return (
-    <ModalDialog
-      open={open}
-      onClose={() => {
-        if (!adding) {
-          setProblem(undefined);
-          onClose();
-        }
-      }}
-      initialFocus={titleInputRef}
-      finalFocus={finalFocus}
-      title="New Task"
-    >
-      <form onSubmit={(event) => void add(event)} className="space-y-3.5 px-4 py-4">
-        <div className="space-y-1.5">
-          <label htmlFor="new-task-title" className="block text-xs font-medium text-ink-600 dark:text-ink-400">
-            Title
-          </label>
-          <input
-            ref={titleInputRef}
-            id="new-task-title"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && isImeComposing(event.nativeEvent)) {
-                event.preventDefault();
-              }
-            }}
-            maxLength={MAX_TASK_TITLE_LENGTH}
-            placeholder="What is to be done"
-            aria-label="Title of the new Task"
-            readOnly={adding}
-            className={`${FIELD} block w-full read-only:opacity-60`}
-          />
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="min-w-0 space-y-1.5">
-            <span className="block text-xs font-medium text-ink-600 dark:text-ink-400">Assignee</span>
-            <Select
-              label="Who the new Task is for"
-              value={effectiveAssignee}
-              options={assigneeChoices}
-              onChange={setAssignee}
-              disabled={adding}
-              className={`${FIELD} w-full`}
-            />
-          </div>
-          <div className="min-w-0 space-y-1.5">
-            <span className="block text-xs font-medium text-ink-600 dark:text-ink-400">Home channel</span>
-            <Select
-              label="Home channel of the new Task"
-              value={effectiveHome}
-              options={homeChoices}
-              onChange={setHome}
-              disabled={adding}
-              className={`${FIELD} w-full`}
-            />
-          </div>
-        </div>
-        {problem !== undefined && (
-          <p role="alert" className={ALERT}>
-            {problem}
-          </p>
-        )}
-        <div className="flex justify-end pt-0.5">
-          <button type="submit" className={PRIMARY_BUTTON} disabled={requestBody === undefined || adding}>
-            {adding ? "Adding…" : "Add Task"}
-          </button>
-        </div>
-      </form>
-    </ModalDialog>
-  );
-}
 
 /** Every Task the user may see, by how far it is. Clicking a card opens the Task in the right sidebar. */
 export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
@@ -231,6 +84,8 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   const hasUnreadTasks = inboxResponse?.board?.has_unread === true;
   const [markingAllRead, setMarkingAllRead] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
+  // `c` and the command palette open this dialog rather than one of their own, so the new card is marked (T-425).
+  usePageIntent("new-task", () => setCreatingTask(true));
   const newTaskButtonRef = useRef<HTMLButtonElement>(null);
 
   const markAllTasksRead = async (): Promise<void> => {
@@ -635,8 +490,6 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
             onClose={() => setCreatingTask(false)}
             onCreated={setMade}
             finalFocus={newTaskButtonRef}
-            actors={actors}
-            channels={channels}
           />
           {layout !== undefined && closed.data !== undefined ? (
             <TaskSidebarContext value={openCardFromClick}>

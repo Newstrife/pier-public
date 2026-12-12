@@ -78,14 +78,14 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
       // Keyboard focus stays on the moved pin button in `Pinned`.
       expect(await dPage.evaluate('document.activeElement?.getAttribute("data-dm-pin") ?? null')).toBe(quietAgent.id);
 
-      // Mobile home `#/` receives live `actors:updated`: quiet pinned agent is in `Pinned` and removed from `dmRail`.
+      // Mobile home `#/` receives live `actors:updated`: quiet pinned agent is in `Pinned` and removed from `directMessages`.
       await mPage.goto(`${server.url}/#/`, { waitUntil: "networkidle" });
       const mPinnedPanel = mNav.locator("#sidebar-section-pinned");
       await mPinnedPanel.locator(`a[href="#/dm/${quietAgent.handle}"]`).waitFor();
       expect(await mNav.locator(`[data-mobile-dm-tile="${quietAgent.handle}"]`).count()).toBe(0);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
-      // Mobile Pinned aligns pinned agent avatar with pinned channel icon (14x14, same left edge, text start, and row height).
+      // Mobile Pinned aligns pinned agent avatar with pinned channel icon (24x24, same left edge, text start, and row height).
       const mPinnedBoxes = await mPinnedPanel.locator("a").evaluateAll((links) =>
         links.map((a) => {
           const row = a.children.item(0);
@@ -112,8 +112,8 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
       expect(mAgentBox).toMatchObject({
         rowHeight: mChannelBox!.rowHeight,
         iconLeft: mChannelBox!.iconLeft,
-        iconWidth: 14,
-        iconHeight: 14,
+        iconWidth: 24,
+        iconHeight: 24,
         iconCenterY: mChannelBox!.iconCenterY,
         textLeft: mChannelBox!.textLeft,
         textCenterY: mChannelBox!.textCenterY,
@@ -211,7 +211,7 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
       await mActiveOverflowRow.waitFor();
       await expect.poll(async () => (await mActiveOverflowRow.textContent()) ?? "").toContain("Older unread agent DM");
 
-      // Unpin from desktop -> mobile drops it live from `Active` and returns it to `dmRail`.
+      // Unpin from desktop -> mobile drops it live from `Active` and returns it to `directMessages`.
       await dPinnedPanel.locator(`button[data-dm-pin="${workspace.agentId}"]`).click({ force: true });
       await expect.poll(async () => await mNav.locator(`[data-mobile-active-item="dm:${workspace.agentId}"]`).count()).toBe(0);
       await mNav.locator(`[data-mobile-dm-tile="${workspace.agent.handle}"]`).waitFor();

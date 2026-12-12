@@ -85,10 +85,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.
   "packages/web/src/ui/MessageList.tsx": 1979,
   "packages/web/src/ui/Runs.tsx": 956,
-  // T-239: an archived agent's direct message left out of the sidebar.
-  // T-247: the Search entry beside Board and Docs.
-  // T-410: Saved beside Search in the sidebar's places.
-  "packages/web/src/ui/Sidebar.tsx": 852,
   // T-212: passing `?m=<seq>` to the conversation.
   // T-235: the Agent DMs page (AgentDms.tsx).
   // T-247: the search page (Search.tsx).

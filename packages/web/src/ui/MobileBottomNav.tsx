@@ -6,6 +6,7 @@ import {
   sidebarActivityIndicator,
   type SidebarActionIndicator,
 } from "../messages/inboxSummary.ts";
+import { describeMobileUnread } from "../mobileSidebar.ts";
 import { ACTIVITY_HASH, BOARD_HASH, CHANNELS_HASH, DOCS_HASH, type Place } from "../routes.ts";
 import {
   activeSidebarFooterPlace,
@@ -14,12 +15,12 @@ import {
   mobileNavActiveTab,
   sidebarFooterPlaces,
   summarizeMobileChannelsTab,
-  type CollapsedSectionSummary,
 } from "../sidebar.ts";
 import { savedFooterPlace } from "../saved/saved.ts";
 import { isArchived } from "../agents/archived.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
-import { Avatar, Icon, type Unread } from "./bits.tsx";
+import { Avatar, Icon } from "./bits.tsx";
+import { MobileCount, MobileUnreadBadge } from "./MobileCount.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { useReleaseState } from "./ReleaseInfo.tsx";
 import {
@@ -40,10 +41,6 @@ function describeActionIndicator(indicator: SidebarActionIndicator): string | un
   } your attention`;
 }
 
-function describeUnread(unread: Unread): string {
-  return `${unread.count}${unread.capped ? " or more" : ""} unread${unread.mentioned ? ", you are mentioned" : ""}`;
-}
-
 function tabTone(open: boolean, hasAttention: boolean): string {
   if (open) return "font-semibold text-ink-900 dark:text-white";
   if (hasAttention) return "font-semibold text-ink-900 dark:text-ink-100";
@@ -55,49 +52,7 @@ function CompactActionPill({ indicator }: { readonly indicator: SidebarActionInd
   if (indicator.kind === "dot") {
     return <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-ink-400 dark:bg-ink-500" />;
   }
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-md bg-signal-700 px-1 text-center dark:bg-signal-300 dark:text-ink-950 text-[10px] leading-3.5 font-semibold text-white tabular-nums"
-    >
-      {indicator.count}
-      {indicator.capped ? "+" : ""}
-    </span>
-  );
-}
-
-function CompactChannelsBadges({ summary }: { readonly summary: CollapsedSectionSummary }) {
-  const { unread, working } = summary;
-  const hasUnread = unread !== undefined && unread.count > 0;
-  return (
-    <>
-      {working !== undefined && (
-        <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
-          <span className="size-1.5 animate-pulse rounded-full bg-working" />
-          {!hasUnread && (
-            <>
-              <span className="size-1.5 animate-pulse rounded-full bg-working [animation-delay:200ms]" />
-              <span className="size-1.5 animate-pulse rounded-full bg-working [animation-delay:400ms]" />
-            </>
-          )}
-        </span>
-      )}
-      {hasUnread && (
-        <span
-          aria-hidden="true"
-          className={`inline-flex min-w-4 shrink-0 items-center justify-center rounded-md px-1 text-center text-[10px] leading-3.5 font-semibold tabular-nums ${
-            unread.mentioned
-              ? "bg-red-600 text-white"
-              : "bg-ink-200 text-ink-700 dark:bg-ink-700 dark:text-ink-100"
-          }`}
-        >
-          {unread.mentioned ? "@" : ""}
-          {unread.count}
-          {unread.capped ? "+" : ""}
-        </span>
-      )}
-    </>
-  );
+  return <MobileCount tone="action" count={indicator.count} capped={indicator.capped} />;
 }
 
 function MobileNavLink({
@@ -238,7 +193,7 @@ export function MobileBottomNav({
   const docsDetail = describeActionIndicator(docsAction);
   const channelsParts = ["Channels"];
   if (channelsSummary.unread !== undefined && channelsSummary.unread.count > 0) {
-    channelsParts.push(describeUnread(channelsSummary.unread));
+    channelsParts.push(describeMobileUnread(channelsSummary.unread));
   }
   if (channelsSummary.working !== undefined) {
     channelsParts.push(channelsSummary.working);
@@ -278,7 +233,7 @@ export function MobileBottomNav({
           open={activeTab === "channels"}
           current={place === undefined}
           hasAttention={(channelsSummary.unread?.count ?? 0) > 0}
-          badge={<CompactChannelsBadges summary={channelsSummary} />}
+          badge={<MobileUnreadBadge unread={channelsSummary.unread} compact />}
         />
         <MobileNavLink
           navId="board"
@@ -333,12 +288,7 @@ export function MobileBottomNav({
               {liveness !== "live" && (
                 <span className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
               )}
-              {atWork.length > 0 && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] leading-4 text-ink-600 tabular-nums dark:text-ink-300">
-                  <span className="size-1.5 animate-pulse rounded-full bg-working" />
-                  {atWork.length}
-                </span>
-              )}
+              {atWork.length > 0 && <MobileCount tone="working" count={atWork.length} />}
               {liveness === "live" && atWork.length === 0 && undeployedSummary !== null && (
                 <span className="size-1.5 shrink-0 rounded-full bg-sky-500" />
               )}

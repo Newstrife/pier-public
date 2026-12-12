@@ -372,5 +372,9 @@ it("keeps the date on older messages when the display zone crosses midnight", ()
   const at = "2026-06-15T15:30:00Z";
   const now = new Date("2026-06-15T17:00:00Z");
   expect(formatMessageTime(at, now, "America/Los_Angeles")).toBe("08:30");
-  expect(formatMessageTime(at, now, "Asia/Shanghai")).toBe(formatTime(at, now, "Asia/Shanghai"));
+  const june15 = formatCompactSidebarTime(at, now, "Asia/Shanghai");
+  expect(formatMessageTime(at, now, "Asia/Shanghai")).toBe(`${june15} · 23:30`);
+  // The UTC date is still June 14 for this second message, but both messages belong to June 15 in Shanghai.
+  expect(formatMessageTime("2026-06-14T16:05:00Z", now, "Asia/Shanghai")).toBe(`${june15} · 00:05`);
+  expect(formatMessageTime("invalid", now, "Asia/Shanghai")).toBe("invalid");
 });
