@@ -132,6 +132,10 @@
   font-family: var(--font-reading);
   font-size: 0.9375rem;
 }
+/* Wrap prose at about 55 Chinese characters. Code blocks and tables can use the rest of the row. */
+.chat-stream .message-prose .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: min(100%, 52rem);
+}
 /* The summary wraps with the prose. Markdown's own bold text uses strong. */
 .message-prose .markdown b {
   @apply box-decoration-clone rounded-sm bg-signal-100/60 px-1 py-px font-semibold text-ink-950 dark:bg-signal-500/20 dark:text-ink-50;

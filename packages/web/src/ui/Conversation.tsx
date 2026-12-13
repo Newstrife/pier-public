@@ -200,6 +200,8 @@ function Stream({
 
   const listTitle = kind === "thread" ? (between ? "this thread" : standaloneThreadTarget ?? "this thread")
     : isDm || isChannel ? channelLabel : target;
+  // A new DM has no conversation kind until its first message.
+  const fullWidth = kind !== "task" && kind !== "doc";
   const composer = isTask
     ? taskComposer(standaloneTask, me.handle, target.toUpperCase())
     : isChannel
@@ -646,6 +648,7 @@ function Stream({
               <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
                 <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
                   <MessageList
+                    fullWidth={fullWidth}
                     timeline={timeline.data}
                     title={listTitle}
                     myId={me.id}
@@ -682,6 +685,7 @@ function Stream({
                   ) : (
                     <Composer
                       {...composer}
+                      fullWidth={fullWidth}
                       ariaLabel={isChannel ? `Message ${channelLabel}` : undefined}
                       target={addressTarget}
                       dmWith={dmTarget?.slice(1)}

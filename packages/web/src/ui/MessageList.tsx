@@ -1269,6 +1269,7 @@ export interface LocateMessageRequest {
 }
 
 export interface MessageListProps {
+  readonly fullWidth?: boolean;
   readonly timeline: Timeline;
   readonly title: string;
   readonly myId: string;
@@ -1298,6 +1299,7 @@ export interface MessageListProps {
 }
 
 export function MessageList({
+  fullWidth = false,
   timeline,
   title,
   myId,
@@ -1752,7 +1754,7 @@ export function MessageList({
         </div>
       )}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        <div ref={box} onScroll={onScroll} data-message-scroller className="relative h-full overflow-y-auto overscroll-contain pb-2">
+        <div ref={box} onScroll={onScroll} data-message-scroller className={`relative h-full overflow-y-auto overscroll-contain pb-2 ${fullWidth ? "chat-stream" : ""}`}>
           {top}
           {head}
           {timeline.hasEarlier ? (
@@ -1765,7 +1767,7 @@ export function MessageList({
               </button>
             </div>
           ) : head === undefined && welcome !== undefined ? (
-            <div ref={preambleRef} className="mx-auto max-w-5xl">{welcome}</div>
+            <div ref={preambleRef}>{welcome}</div>
           ) : head === undefined && (top === undefined || timeline.messages.length === 0) ? (
             <div
               ref={preambleRef}
@@ -1774,7 +1776,7 @@ export function MessageList({
               {timeline.messages.length === 0 ? `Nothing has been said in ${title} yet.` : `This is the start of ${title}.`}
             </div>
           ) : null}
-          <ol ref={list} className="mx-auto max-w-5xl" aria-label={`Messages in ${title}`}>
+          <ol ref={list} className={fullWidth ? undefined : "mx-auto max-w-5xl"} aria-label={`Messages in ${title}`}>
             {items.flatMap((item, index) => {
               const itemSeq =
                 item.kind === "chat"

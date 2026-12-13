@@ -412,6 +412,7 @@ export function Thread({
   ) : (
     <>
       <MessageList
+        fullWidth
         timeline={timeline.data}
         title={addresses.actionTarget}
         myId={me.id}
@@ -438,6 +439,7 @@ export function Thread({
       ) : (
         /* Files go to the channel: a thread is seen by exactly those who see it, and may not exist before this reply. */
         <Composer
+          fullWidth
           autoFocus={!keepListFocus}
           placeholder={composerPlaceholder}
           hint={`Reply in ${threadTarget(channel, seq)}`}

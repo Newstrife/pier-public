@@ -24,6 +24,7 @@ import { useMentions } from "./Mentions.tsx";
 import { messageOf, useActors, useActorsIn, useChannels, useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
 
 export interface ComposerProps {
+  readonly fullWidth?: boolean;
   readonly placeholder: string;
   readonly action?: "Reply" | "Comment";
   readonly hint?: string;
@@ -58,6 +59,7 @@ function copyDraftText(text: string): void {
 }
 
 export function Composer({
+  fullWidth = false,
   placeholder,
   action: sendLabel,
   hint,
@@ -184,7 +186,7 @@ export function Composer({
   };
 
   return (
-    <div className="@container/composer group mx-auto w-full max-w-5xl px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2">
+    <div className={`@container/composer group w-full px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2 ${fullWidth ? "" : "mx-auto max-w-5xl"}`}>
       {problem !== undefined && (
         <p role="alert" className={`${ALERT} mb-2`}>
           {problem}
