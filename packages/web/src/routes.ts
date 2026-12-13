@@ -377,7 +377,7 @@ export function placeFromHash(hash: string): Place | undefined {
     return { kind: "agent_review", period: new URLSearchParams(query).get("period") === "30d" ? "30d" : "7d" };
   }
   if (path === MANAGE_USAGE_HASH) return { kind: "manage_usage", filters: manageUsageFiltersFromSearch(query) };
-  if (query === "") {
+  if (query === "" || new URLSearchParams(query).has("pane")) {
     const pairCode = /^#\/pair\/([A-Za-z0-9-]{1,16})$/.exec(path)?.[1];
     if (pairCode !== undefined) return { kind: "manage", pairCode: pairCode.toUpperCase() };
   }

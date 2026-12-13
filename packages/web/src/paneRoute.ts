@@ -1,4 +1,4 @@
-import { TASK_REF_PATTERN, UUID_PATTERN } from "@pier/shared/protocol";
+import { HANDLE_PATTERN, TASK_REF_PATTERN, UUID_PATTERN } from "@pier/shared/protocol";
 
 import { splitHashQuery } from "./routeHash.ts";
 import {
@@ -7,7 +7,22 @@ import {
 
 type Destination = Extract<Place, { kind: "doc" | "conversation" }>;
 
+export type ManagePane = { readonly kind: "computer" | "limits" | "agent"; readonly id: string };
+
+export type TodayPanel = "week" | "usage" | "requests" | "review" | "computers" | "done" | "merged" | "moving" | `hour-${number}`;
+
+export const todayPaneHash = (base: string, panel: TodayPanel) => withField(base, "pane", panel);
+
+function todayPanel(value: string | null): TodayPanel | undefined {
+  if (value && /^(?:week|usage|requests|review|computers|done|merged|moving|hour-(?:[0-9]|1[0-9]|2[0-4]))$/.test(value)) {
+    return value as TodayPanel;
+  }
+  return undefined;
+}
+
 export interface PaneRoute {
+  readonly today?: TodayPanel;
+  readonly manage?: ManagePane;
   /** Where closing a directly opened link leads. */
   readonly base: string;
   readonly task: string | undefined;
@@ -24,6 +39,18 @@ function withField(hash: string, name: string, value: string | undefined): strin
   if (value === undefined) params.delete(name);
   else params.set(name, value);
   return params.size ? `${path}?${params}` : path;
+}
+
+export const managePaneHash = (base: string, kind: ManagePane["kind"], id: string): string =>
+  withField(base, "pane", `${kind}:${id}`);
+
+function managePane(value: string | null): ManagePane | undefined {
+  if (!value) return undefined;
+  const [kind, id, extra] = value.split(":");
+  if (!id || extra !== undefined) return undefined;
+  if (kind === "agent" && HANDLE_PATTERN.test(id)) return { kind, id };
+  if ((kind === "computer" || kind === "limits") && UUID_PATTERN.test(id)) return { kind, id };
+  return undefined;
 }
 
 export const traceHash = (hash: string, id: string): string => withField(hash, "trace", id);
@@ -43,7 +70,16 @@ export function paneRoute(hash: string): PaneRoute {
   const { path, query } = splitHashQuery(hash);
   const params = new URLSearchParams(query);
   const place = placeFromHash(hash);
-  const supported = place?.kind === "board" || place?.kind === "activity" || place?.kind === "conversation" ||
+  const field = params.get("pane");
+  const today = place?.kind === "today" && todayPanel(field);
+  if (place?.kind === "manage" || (place?.kind === "today" && (today || managePane(field)))) {
+    const manage = managePane(field);
+    return {
+      base: withField(hash, "pane", undefined), withoutTrace: hash, open: Boolean(manage || today), ...(today && { today }),
+      detail: undefined, task: undefined, trace: undefined, ...(manage && { manage }),
+    };
+  }
+  const supported = place?.kind === "today" || place?.kind === "board" || place?.kind === "activity" || place?.kind === "conversation" ||
     place?.kind === "debug" || place?.kind === "doc";
   const id = params.get("trace");
   const trace = supported && id && UUID_PATTERN.test(id) ? id : undefined;
@@ -63,8 +99,18 @@ export function paneRoute(hash: string): PaneRoute {
 /** Keep the existing Task and thread links wherever the source page already understands them. */
 export function paneHref(base: string, href: string): string | undefined {
   const source = placeFromHash(base);
+  if (source?.kind === "today" && placeFromHash(href)?.kind === "today") {
+    const { manage, today } = paneRoute(href);
+    if (manage) return managePaneHash(base, manage.kind, manage.id);
+    if (today) return todayPaneHash(base, today);
+    return undefined;
+  }
+  if (source?.kind === "manage") {
+    const panel = paneRoute(href).manage;
+    return panel ? managePaneHash(base, panel.kind, panel.id) : undefined;
+  }
   const target = destination(href.startsWith("#/") ? href.slice(1) : null);
-  if (!target || !source || !["board", "activity", "doc", "conversation", "debug"].includes(source.kind)) return undefined;
+  if (!target || !source || !["today", "board", "activity", "doc", "conversation", "debug"].includes(source.kind)) return undefined;
   if (target.kind === "conversation") {
     const ref = target.target;
     if (TASK_REF_PATTERN.test(ref) && target.message === undefined && !target.flow) {

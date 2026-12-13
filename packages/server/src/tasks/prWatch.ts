@@ -8,7 +8,8 @@
  * agent. Each result is said once, as an event in the Task's workroom whose metadata carries the result's key
  * (`pr_result`): the key is looked for under the workroom's lock before it is written, so two daemons or two
  * passes say it once, and a reading that was missed, by a daemon offline or a server restarting, is made up by
- * the next one. Nothing else is stored.
+ * the next one. Nothing else is stored. The checks on one head may pass, fail when run again, and pass again: each
+ * turn is said once (`checksResult`), so whoever has the Task does not go on thinking they still fail.
  *
  * The event is the wake, by the rules that are there already (runs/wake.ts): it wakes whoever has the Task as any
  * change to the Task does (`wakes_assignee`), so it waits with a Task that waits or is held up, and comes with the
@@ -151,17 +152,8 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrRes
     }
     return results;
   }
-  if (pr.checks !== undefined) {
-    const { total, failed, signature } = pr.checks;
-    results.push({
-      key: `checks:${pr.head}:${signature}`,
-      kind: "result",
-      content:
-        failed.length === 0
-          ? `sees the checks on ${name} pass at ${short(pr.head)} (${total} ${total === 1 ? "check" : "checks"}).`
-          : `sees the checks on ${name} fail at ${short(pr.head)}: ${failed.join(", ")}.`,
-    });
-  }
+  const checks = checksResult(pr, name, before);
+  if (checks !== undefined) results.push(checks);
   for (const review of pr.reviews ?? []) {
     const what = review.kind === "security" ? "security review" : "code review";
     const outcome =
@@ -175,6 +167,41 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrRes
     results.push({ key: `review:${review.kind}:${pr.head}:${review.status}`, kind: "result", content: `sees Codex's ${what} of ${name} at ${short(pr.head)}: ${outcome}.` });
   }
   return results;
+}
+
+/** Keys of what is said of the checks on a head: `checks:<head>:<signature>`, and `:<asked_at>` after that when said again. */
+const CHECKS = "checks:";
+const isChecks = (key: string): boolean => key.startsWith(CHECKS);
+
+/**
+ * What can be said of the checks on the pull request's head, from what was said of them before (D-74 A1). A pass is
+ * said the first time, and again once a failure was said after it; each failure the first time, and again once a
+ * pass was said after it. Said again, a result's key has the reading's time, as a pull request's that is opened
+ * again does. What was said of them last is what a reading asked for last saw: a reading asked for before that one
+ * says nothing of them, so an answer that comes late neither says they pass again nor hides a newer result.
+ */
+function checksResult(pr: PrStatusDto, name: string, before: PrBefore): PrResult | undefined {
+  if (pr.checks === undefined) return undefined;
+  const { total, failed, signature } = pr.checks;
+  const ofHead = `${CHECKS}${pr.head}:`;
+  const is = (key: string, sig: string): boolean => key === `${ofHead}${sig}` || key.startsWith(`${ofHead}${sig}:`);
+  const marks = before.marks.filter((mark) => mark.key.startsWith(ofHead));
+  // The last said, by when its reading was asked for; of two asked for at once, the one written last.
+  const last = marks.reduce<PrResultMark | undefined>((latest, mark) => (latest === undefined || mark.asked_at >= latest.asked_at ? mark : latest), undefined);
+  if (last !== undefined && last.asked_at > before.asked_at) return undefined;
+  const passes = signature === "pass";
+  const said = marks.some((mark) => is(mark.key, signature));
+  const again = said && last !== undefined && is(last.key, "pass") !== passes;
+  if (said && !again) return undefined;
+  const listed = total === 1 ? "the 1 check" : `all ${total} checks`;
+  return {
+    key: again ? `${ofHead}${signature}:${before.asked_at}` : `${ofHead}${signature}`,
+    kind: "result",
+    content: passes
+      ? `sees the checks on ${name} pass ${again ? "again " : ""}at ${short(pr.head)}${again ? ", after failing" : ""}: ${listed} GitHub listed at the time. ` +
+        "Checks not created by then are not counted: before merging, make sure the required ones are among them."
+      : `sees the checks on ${name} fail ${again ? "again " : ""}at ${short(pr.head)}${again ? ", after passing" : ""}: ${failed.join(", ")}.`,
+  };
 }
 
 /**
@@ -191,6 +218,11 @@ export async function recordPrResults(
     readonly wakeDepthLimit: number;
     /** Pull requests (`prId`) that a reading asked for later saw at another head: what this one says of its head is old news. */
     readonly late?: ReadonlySet<string>;
+    /**
+     * What of the reading to say: all of it (the default), all but the checks, or only the checks. A Task asked
+     * about of several daemons in one round has its checks said apart, from one reading (`watchOnce`).
+     */
+    readonly parts?: "all" | "all_but_checks" | "checks";
   },
 ): Promise<{ readonly workroomId: string; readonly wakes: boolean } | undefined> {
   if (input.prs.length === 0) return undefined;
@@ -243,6 +275,7 @@ export async function recordPrResults(
       // A reading that started before one that saw another head is late: what it says of its head is old news.
       const late = input.late?.has(id) === true || ofThis.some((mark) => mark.asked_at > askedAt && mark.head !== pr.head);
       for (const result of resultsOf(pr, ref, { asked_at: askedAt, marks: ofThis })) {
+        if (input.parts === "checks" ? !isChecks(result.key) : input.parts === "all_but_checks" && isChecks(result.key)) continue;
         if (ofThis.some((mark) => mark.key === result.key)) continue;
         if (late && result.kind === "result") continue;
         // Whoever has the Task hears of it once the Task is theirs to work on; an end, or any result while the
@@ -305,6 +338,13 @@ async function watchedWorktrees(db: DbPool): Promise<Map<string, Map<string, { r
 /** Most Tasks one request asks about, as the protocol allows. */
 const MAX_TASKS_PER_REQUEST = 500;
 
+/** One reading of a Task's pull requests that answered in a round, and when in the round it was asked for. */
+interface Reading {
+  readonly order: number;
+  readonly askedAt: Date;
+  readonly prs: readonly PrStatusDto[];
+}
+
 /** One round: every daemon that can is asked, and what is new is said. */
 export async function watchOnce(options: {
   readonly db: DbPool;
@@ -315,42 +355,88 @@ export async function watchOnce(options: {
   /** Resolves when the server stops: answers still awaited are given up, and nothing more is written. */
   readonly halted?: Promise<void>;
 }): Promise<void> {
-  const byRunner = await watchedWorktrees(options.db);
+  let stopped = false;
+  void options.halted?.then(() => {
+    stopped = true;
+  });
+  const asking = [...(await watchedWorktrees(options.db))]
+    .filter(([runnerId]) => options.taskPrs.canWatch(runnerId))
+    .map(([runnerId, watched]) => ({ runnerId, some: [...watched].slice(0, MAX_TASKS_PER_REQUEST) }));
+  // A Task asked about of more than one daemon (D-74 A1): their readings of its checks may cross, even when asked
+  // for in the same millisecond, and a wake cannot be taken back. So its checks are said once every one of them has
+  // answered or given up, from the reading of each pull request asked for last in the round that answered for it;
+  // when that one saw no result of them yet, none is said. What else it read is said as it comes.
+  const shared = new Map<string, { ref: string; left: number; readings: Reading[] }>();
+  for (const { some } of asking) {
+    for (const [taskId, task] of some) {
+      const share = shared.get(taskId) ?? { ref: task.ref, left: 0, readings: [] };
+      share.left += 1;
+      shared.set(taskId, share);
+    }
+  }
+  for (const [taskId, share] of shared) if (share.left < 2) shared.delete(taskId);
+
+  const say = async (ref: string, input: Omit<Parameters<typeof recordPrResults>[1], "wakeDepthLimit">): Promise<void> => {
+    try {
+      const written = await recordPrResults(options.db, { ...input, wakeDepthLimit: options.wakeDepthLimit });
+      if (written !== undefined) options.onWritten(written.workroomId, written.wakes);
+    } catch (error) {
+      console.error(`Saying what became of ${ref}'s pull requests failed:`, error);
+    }
+  };
+  const sayChecks = async (taskId: string, share: { ref: string; readings: readonly Reading[] }): Promise<void> => {
+    const last = new Map<string, Reading & { readonly pr: PrStatusDto }>();
+    for (const reading of share.readings) {
+      for (const pr of reading.prs) {
+        const had = last.get(prId(pr));
+        if (had === undefined || had.order < reading.order) last.set(prId(pr), { ...reading, pr });
+      }
+    }
+    const byReading = Map.groupBy([...last.values()].filter((each) => each.pr.checks !== undefined), (each) => each.order);
+    for (const some of byReading.values()) await say(share.ref, { taskId, prs: some.map((each) => each.pr), askedAt: some[0]!.askedAt, parts: "checks" });
+  };
+
   // The head each pull request of each Task was last seen at in this round, and when that reading was asked for.
   // Two daemons that hold the same Task answer in any order; a reading asked for before another that saw a newer
   // head is late. Rounds follow one another, and an answer after its time is dropped, so one round is enough.
   const seen = new Map<string, { readonly at: number; readonly head: string }>();
+  let asked = 0;
   await Promise.all(
-    [...byRunner].map(async ([runnerId, watched]) => {
-      if (!options.taskPrs.canWatch(runnerId)) return;
-      const some = [...watched].slice(0, MAX_TASKS_PER_REQUEST);
+    asking.map(async ({ runnerId, some }) => {
       const idOf = new Map(some.map(([taskId, task]) => [task.ref, taskId]));
+      const order = asked++;
       const askedAt = options.now();
-      let answer;
       try {
-        const asking = options.taskPrs.watch(runnerId, { tasks: some.map(([, task]) => ({ task_ref: task.ref, since: task.since, workspaces: task.workspaces })) });
-        answer = await (options.halted === undefined ? asking : Promise.race([asking, options.halted.then(() => undefined)]));
-      } catch {
-        // Not connected any more, or no answer in time: the next round asks again.
-        return;
-      }
-      if (answer === undefined) return;
-      for (const task of answer.tasks) {
-        const taskId = idOf.get(task.task_ref);
-        // What could not all be read is said nothing of this time; a Task not asked about is not answered for.
-        if (taskId === undefined || task.error !== undefined) continue;
-        const late = new Set<string>();
-        for (const pr of task.prs) {
-          const key = `${taskId} ${prId(pr)}`;
-          const other = seen.get(key);
-          if (other !== undefined && other.at > askedAt.getTime() && other.head !== pr.head) late.add(prId(pr));
-          if (other === undefined || other.at < askedAt.getTime()) seen.set(key, { at: askedAt.getTime(), head: pr.head });
-        }
+        let answer;
         try {
-          const written = await recordPrResults(options.db, { taskId, prs: task.prs, askedAt, wakeDepthLimit: options.wakeDepthLimit, late });
-          if (written !== undefined) options.onWritten(written.workroomId, written.wakes);
-        } catch (error) {
-          console.error(`Saying what became of ${task.task_ref}'s pull requests failed:`, error);
+          const answering = options.taskPrs.watch(runnerId, { tasks: some.map(([, task]) => ({ task_ref: task.ref, since: task.since, workspaces: task.workspaces })) });
+          answer = await (options.halted === undefined ? answering : Promise.race([answering, options.halted.then(() => undefined)]));
+        } catch {
+          // Not connected any more, or no answer in time: the next round asks again.
+          return;
+        }
+        if (answer === undefined) return;
+        for (const task of answer.tasks) {
+          const taskId = idOf.get(task.task_ref);
+          // What could not all be read is said nothing of this time; a Task not asked about is not answered for.
+          if (taskId === undefined || task.error !== undefined) continue;
+          const late = new Set<string>();
+          for (const pr of task.prs) {
+            const key = `${taskId} ${prId(pr)}`;
+            const other = seen.get(key);
+            if (other !== undefined && other.at > askedAt.getTime() && other.head !== pr.head) late.add(prId(pr));
+            if (other === undefined || other.at < askedAt.getTime()) seen.set(key, { at: askedAt.getTime(), head: pr.head });
+          }
+          const share = shared.get(taskId);
+          share?.readings.push({ order, askedAt, prs: task.prs });
+          await say(task.task_ref, { taskId, prs: task.prs, askedAt, late, ...(share === undefined ? {} : { parts: "all_but_checks" as const }) });
+        }
+      } finally {
+        for (const [taskId] of some) {
+          const share = shared.get(taskId);
+          if (share === undefined) continue;
+          share.left -= 1;
+          if (share.left === 0 && !stopped) await sayChecks(taskId, share);
         }
       }
     }),

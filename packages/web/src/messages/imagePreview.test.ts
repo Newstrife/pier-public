@@ -10,7 +10,6 @@ import {
   isDownloadClick,
   isPreviewableImageMime,
   stepPreviewIndex,
-  zoomScrollTarget,
   type HastNode,
 } from "./imagePreview.ts";
 
@@ -201,35 +200,8 @@ describe("preview navigation and zoom arithmetic", () => {
     expect(stepPreviewIndex(2, 3, -1)).toBe(1);
   });
 
-  it("separates clicks from pan drags and centers the clicked point when zooming to actual size", () => {
+  it("separates clicks from pan drags", () => {
     expect(exceededDragThreshold(3, 3)).toBe(false);
     expect(exceededDragThreshold(4, 3)).toBe(true);
-
-    expect(
-      zoomScrollTarget({
-        stageWidth: 1000,
-        stageHeight: 800,
-        imageLeft: 24,
-        imageTop: 24,
-        imageWidth: 2400,
-        imageHeight: 1600,
-        focusX: 0.5,
-        focusY: 0.5,
-      }),
-    ).toEqual({ left: 724, top: 424 });
-
-    // Clicking near the top-left corner clamps scroll offsets at zero instead of going negative.
-    expect(
-      zoomScrollTarget({
-        stageWidth: 1000,
-        stageHeight: 800,
-        imageLeft: 24,
-        imageTop: 24,
-        imageWidth: 2400,
-        imageHeight: 1600,
-        focusX: 0.05,
-        focusY: 0.05,
-      }),
-    ).toEqual({ left: 0, top: 0 });
   });
 });

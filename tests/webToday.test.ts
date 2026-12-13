@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { TaskDayEntryDto, TaskDayResponse, TaskDto } from "../packages/shared/src/protocol/index.ts";
+import type { TaskDayEntryDto, TaskDayResponse, TaskDto, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,6 +44,7 @@ describeWeb("Today", () => {
   it("opens from the Board, groups the day by project with its pull requests, and steps back a day without the now-only parts", async ({ web }) => {
     const context = await web.browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId: "Asia/Shanghai", serviceWorkers: "block" });
     const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
     const asked: URLSearchParams[] = [];
     try {
       await page.route("**/api/tasks/day?**", (route) => {
@@ -79,9 +80,14 @@ describeWeb("Today", () => {
       await expect.poll(() => done.getByRole("link").count()).toBe(8);
       await expect.poll(() => done.getByText("#41 +1 · 1 not listed in this build").count()).toBe(1);
       await page.getByRole("region", { name: /^Waiting on you/ }).waitFor();
-      // A tile goes to its section on the page and leaves the route alone.
-      await page.getByRole("region", { name: "The day at a glance" }).getByRole("button", { name: /Moving/ }).click();
-      expect(await page.evaluate("location.hash")).toBe("#/today");
+      // The panel preserves the expanded project and the scrolled list underneath it.
+      const overview = page.getByRole("region", { name: "The day at a glance" });
+      await overview.getByRole("link", { name: "1 moving" }).click();
+      await expect.poll(() => page.evaluate("location.hash")).toBe("#/today?pane=moving");
+      await page.getByRole("region", { name: "Moving Tasks", exact: true }).getByText("T-300").waitFor();
+      await page.keyboard.press("Escape");
+      await expect.poll(() => page.evaluate("location.hash")).toBe("#/today");
+      expect(await done.getByRole("link").count()).toBe(8);
       await page.getByRole("region", { name: /^Moving/ }).waitFor();
       const today = asked[0];
       expect(today !== undefined && Date.parse(today.get("until") ?? "") - Date.parse(today.get("since") ?? "")).toBe(DAY_MS);
@@ -92,11 +98,88 @@ describeWeb("Today", () => {
       expect(Date.parse(asked[1]?.get("since") ?? "")).toBe(Date.parse(today?.get("since") ?? "") - DAY_MS);
       await page.getByRole("link", { name: "Back to today" }).waitFor();
       // The link shows while the day before is still loading: wait for its tiles before checking what is left out.
-      await expect.poll(() => page.getByRole("region", { name: "The day at a glance" }).getByRole("button").count()).toBe(3);
+      await overview.getByRole("link", { name: "1 moving" }).waitFor();
+      expect(await page.getByRole("region", { name: "Computers" }).count()).toBe(0);
       expect(await page.getByRole("region", { name: /^Waiting on you/ }).count()).toBe(0);
 
       await page.getByRole("navigation", { name: "Board or Today" }).getByRole("link", { name: "Board" }).click();
       await expect.poll(() => page.evaluate("location.hash")).toBe("#/board");
+      await page.goto(`${web.server.url}/#/today`);
+      await page.getByRole("combobox", { name: "Filter by project" }).click();
+      await page.getByRole("option", { name: "#pier" }).click();
+      await overview.getByRole("link", { name: /Tasks done.*7/ }).waitFor();
+      expect(await overview.getByText("Est. cost").count()).toBe(0);
+      expect(await page.getByRole("region", { name: "Computers" }).count()).toBe(0);
+      await page.getByRole("combobox", { name: "Filter by project" }).click();
+      await page.getByRole("option", { name: "All projects" }).click();
+      await overview.getByText("Est. cost").waitFor();
+    } finally {
+      await context.close();
+    }
+  }, 90_000);
+
+  it("opens a real closing through the hourly chart on a phone and keeps the list usable when usage fails", async ({ web }) => {
+    const context = await web.browser.newContext({
+      viewport: { width: 390, height: 844 }, timezoneId: "America/Los_Angeles",
+      colorScheme: "dark", isMobile: true, hasTouch: true, serviceWorkers: "block",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    try {
+      const { task: closed } = await web.api<TaskResponse>("POST", "/api/tasks", {
+        title: "Restore a draft", assignee: web.workspace.agent.handle, home: null,
+      });
+      const path = `/api/tasks/${closed.ref}`;
+      await web.api("PATCH", path, { status: "in_progress" }, web.workspace.agent.token);
+      await web.api("PATCH", path, { status: "done" }, web.workspace.agent.token);
+      let first = true;
+      await page.route("**/api/usage?**", (route) => {
+        if (!first) return route.continue();
+        first = false;
+        return route.fulfill({ status: 503, json: { error: { message: "Usage is offline." } } });
+      });
+      await web.signIn(page);
+      await page.goto(`${web.server.url}/#/today`);
+      const hours = page.getByRole("region", { name: "Hourly completions" });
+      const bar = hours.getByRole("link", { name: /· 1 done/ });
+      await bar.waitFor();
+      await page.getByRole("alert").filter({ hasText: "Usage" }).getByRole("button", { name: "Retry" }).click();
+      const overview = page.getByRole("region", { name: "The day at a glance" });
+      await overview.getByText("0 Runs", { exact: true }).waitFor();
+      expect(await page.getByRole("navigation", { name: "Day", exact: true }).evaluate((el) => el.parentElement!.clientHeight)).toBeLessThan(56);
+      expect(await hours.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await bar.tap();
+      const panel = page.getByRole("region", { name: /^Completed at/ });
+      await panel.getByRole("link", { name: /Restore a draft/ }).tap();
+      const detail = page.getByRole("region", { name: "Task " + closed.ref });
+      await detail.waitFor();
+      await page.goBack();
+      await panel.waitFor();
+      await panel.getByRole("link", { name: "Back to Today" }).tap();
+      await overview.waitFor();
+      await overview.getByRole("link", { name: /Tokens, seven-day table/ }).tap();
+      const week = page.getByRole("region", { name: "Seven-day trends" });
+      await week.waitFor();
+      expect(await week.getByRole("link").filter({ hasText: /merged PRs/ }).count()).toBe(7);
+      await page.goBack();
+      await overview.getByRole("link", { name: /^Est. cost.*0/ }).tap();
+      await page.getByRole("region", { name: "Token usage" }).getByText("Total tokens").waitFor();
+      await page.goBack();
+      const agents = page.getByRole("region", { name: "Agent results and usage" });
+      await agents.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      const offset = await agents.evaluate((element) => element.getBoundingClientRect().top);
+      expect(offset).toBeLessThan(550);
+      await agents.getByRole("link", { name: "Agent review" }).tap();
+      await page.getByRole("button", { name: "Review @" + web.workspace.agent.handle }).waitFor();
+      await page.goBack();
+      await agents.waitFor();
+      // WebKit can round the scroll position by a CSS pixel when restoring the phone layout.
+      await expect.poll(async () => Math.abs(await agents.evaluate((element) => element.getBoundingClientRect().top) - offset)).toBeLessThanOrEqual(1);
+      await agents.getByRole("link", { name: /^@/ }).tap();
+      await page.getByRole("region", { name: "Details of @" + web.workspace.agent.handle }).waitFor();
+      await page.goBack();
+      await agents.waitFor();
+      expect(await page.evaluate("location.hash")).toBe("#/today");
     } finally {
       await context.close();
     }

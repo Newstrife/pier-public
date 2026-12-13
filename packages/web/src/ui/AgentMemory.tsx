@@ -13,7 +13,6 @@ import { exactCount } from "../agents/agentDetails.ts";
 import {
   classifyDiffLine,
   describeMemoryBudget,
-  formatMemoryBytes,
   isMarkdownMemoryPath,
   MEMORY_VIEWS,
   partitionMemoryFiles,
@@ -22,6 +21,7 @@ import {
   type MemoryBudgetTone,
   type MemoryView,
 } from "../agents/agentMemory.ts";
+import { formatFileSize } from "../fileSize.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { Segmented } from "./Segmented.tsx";
 import { formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, EMPTY_LIST } from "./bits.tsx";
@@ -166,7 +166,7 @@ function MemoryIndex({
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className="font-mono text-[13px] font-medium">{MEMORY_INDEX_FILE}</span>
           <span className={`${NOTE} tabular-nums`}>
-            {formatMemoryBytes(file.bytes)}
+            {formatFileSize(file.bytes)}
             {budget !== null && (
               <>
                 {" · "}~{exactCount(budget.tokens)} / {exactCount(budget.limit)} tokens
@@ -277,7 +277,7 @@ function FileRow({
             }`}
           />
           <span className="min-w-0 flex-1 font-mono text-[13px] font-medium break-all">{file.path}</span>
-          <span className={`${NOTE} shrink-0 tabular-nums`}>{formatMemoryBytes(file.bytes)}</span>
+          <span className={`${NOTE} shrink-0 tabular-nums`}>{formatFileSize(file.bytes)}</span>
         </button>
         {open && isMarkdown && (
           <button

@@ -39,6 +39,9 @@ import {
 } from "./session.ts";
 import { Agents } from "./ManageAgents.tsx";
 import { Channels } from "./ManageChannels.tsx";
+import { ComputerPane } from "./ComputerPane.tsx";
+import { usePane } from "./PaneContext.ts";
+import { sidePaneMainClass } from "./SidePane.tsx";
 import { Computers } from "./ManageComputers.tsx";
 import { NOTE, SectionHead } from "./ManageShared.tsx";
 
@@ -49,20 +52,9 @@ interface ManageProps {
 }
 
 export function Manage({ pairCode, section }: ManageProps) {
-  return (
-    <>
-      <header className={HEADER}>
-        <BackLink />
-        <h1 className={PAGE_TITLE}>Manage</h1>
-      </header>
-      <OwnerManage pairCode={pairCode} section={section} />
-    </>
-  );
-}
-
-function OwnerManage({ pairCode, section }: ManageProps) {
+  const { open, close } = usePane();
   const { effective: timeZone } = useDisplayTimeZone();
-  const runnersQuery = useRunners();
+  const runnersQuery = useRunners({ cachedUsage: true });
   const agentsQuery = useManagedAgents();
   const actorsQuery = useActors();
   const channelsQuery = useManagedChannels();
@@ -74,7 +66,7 @@ function OwnerManage({ pairCode, section }: ManageProps) {
   const queuedWakes = runsQuery.data?.queued ?? [];
   const limits = runsQuery.data?.limits ?? [];
   useRefreshWhenLimitsEnd(limits);
-  const nowMs = useNow(liveRuns.length > 0 || queuedWakes.length > 0);
+  const nowMs = useNow(true);
 
   const [agentFilter, setAgentFilter] = useState<AgentListFilter>(DEFAULT_AGENT_LIST_FILTER);
   const [agentFilterOpen, setAgentFilterOpen] = useState(false);
@@ -84,11 +76,20 @@ function OwnerManage({ pairCode, section }: ManageProps) {
 
   const usageSummary = useMemo(() => formatManageUsageSummary(usageQuery.data), [usageQuery.data]);
 
+  const scrollToAgents = useRef(false);
   const filterAgentsByComputer = useCallback((runnerId: string) => {
     setAgentFilter({ ...DEFAULT_AGENT_LIST_FILTER, computer: computerFilterValue(runnerId) });
     setAgentFilterOpen(true);
-    agentsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, []);
+    scrollToAgents.current = true;
+    if (open) close();
+  }, [open, close]);
+
+  useEffect(() => {
+    if (!open && scrollToAgents.current) {
+      scrollToAgents.current = false;
+      agentsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [open, agentFilter]);
 
   useEffect(() => {
     if (pairCode === undefined) return;
@@ -112,57 +113,76 @@ function OwnerManage({ pairCode, section }: ManageProps) {
   );
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-4xl space-y-6 px-3 py-4 sm:px-5 sm:py-5">
-        <div className="space-y-2">
-          <TokenUsageEntry summary={usageSummary} days={usageQuery.data?.days.map(({ total }) => metricValue(total.tokens, "all").value) ?? []} />
-          <a href={AGENT_REVIEW_HASH} className={ENTRY}>
-            <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="font-semibold text-ink-900 dark:text-ink-100">Agent review</span>
-              <span className="text-xs text-ink-500 dark:text-ink-400">Review deliveries, costs and collaboration.</span>
-            </span>
-            <Icon name="next" className="size-4 shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5" />
-          </a>
+    <>
+      <div className={`min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>
+        <header className={HEADER}>
+          <BackLink />
+          <h1 className={PAGE_TITLE}>Manage</h1>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-4xl space-y-6 px-3 py-4 sm:px-5 sm:py-5">
+            <div className="space-y-2">
+              <TokenUsageEntry summary={usageSummary} days={usageQuery.data?.days.map(({ total }) => metricValue(total.tokens, "all").value) ?? []} />
+              <a href={AGENT_REVIEW_HASH} className={ENTRY}>
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="font-semibold text-ink-900 dark:text-ink-100">Agent review</span>
+                  <span className="text-xs text-ink-500 dark:text-ink-400">Review deliveries, costs and collaboration.</span>
+                </span>
+                <Icon name="next" className="size-4 shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5" />
+              </a>
+            </div>
+
+            <Computers
+              key={pairCode}
+              sectionRef={computersRef}
+              pairCode={pairCode}
+              runnersQuery={runnersQuery}
+              managedAgents={agentsQuery.data?.agents ?? []}
+              runs={runsQuery.data === undefined ? undefined : liveRuns}
+              queued={queuedWakes}
+              limits={limits}
+              nowMs={nowMs}
+              onFilterAgentsByComputer={filterAgentsByComputer}
+            />
+
+            <Agents
+              sectionRef={agentsRef}
+              agentsQuery={agentsQuery}
+              actors={actorsQuery.data?.actors ?? []}
+              runners={runnersQuery.data?.runners ?? []}
+              channels={openChannels}
+              runs={liveRuns}
+              queued={queuedWakes}
+              limits={limits}
+              nowMs={nowMs}
+              filter={agentFilter}
+              filterOpen={agentFilterOpen}
+              onFilterChange={setAgentFilter}
+              onFilterOpenChange={setAgentFilterOpen}
+            />
+
+            <RepeatingWakes query={wakesQuery} showEmpty={section === "repeating-wakes"} />
+
+            <Channels
+              initiallyOpen={section === "channels"}
+              channelsQuery={channelsQuery}
+              managedAgents={agentsQuery.data?.agents ?? []}
+            />
+          </div>
         </div>
-
-        <Computers
-          key={pairCode}
-          sectionRef={computersRef}
-          pairCode={pairCode}
-          runnersQuery={runnersQuery}
-          managedAgents={agentsQuery.data?.agents ?? []}
-          runs={runsQuery.data === undefined ? undefined : liveRuns}
-          queued={queuedWakes}
-          limits={limits}
-          nowMs={nowMs}
-          onFilterAgentsByComputer={filterAgentsByComputer}
-        />
-
-        <Agents
-          sectionRef={agentsRef}
-          agentsQuery={agentsQuery}
-          actors={actorsQuery.data?.actors ?? []}
-          runners={runnersQuery.data?.runners ?? []}
-          channels={openChannels}
-          runs={liveRuns}
-          queued={queuedWakes}
-          limits={limits}
-          nowMs={nowMs}
-          filter={agentFilter}
-          filterOpen={agentFilterOpen}
-          onFilterChange={setAgentFilter}
-          onFilterOpenChange={setAgentFilterOpen}
-        />
-
-        <RepeatingWakes query={wakesQuery} showEmpty={section === "repeating-wakes"} />
-
-        <Channels
-          initiallyOpen={section === "channels"}
-          channelsQuery={channelsQuery}
-          managedAgents={agentsQuery.data?.agents ?? []}
-        />
       </div>
-    </div>
+      {open && (
+        <ComputerPane
+          runnersQuery={runnersQuery}
+          agents={agentsQuery.data?.agents ?? []}
+          runs={runsQuery.data?.runs}
+          queued={queuedWakes}
+          limits={limits}
+          nowMs={nowMs}
+          onFilter={filterAgentsByComputer}
+        />
+      )}
+    </>
   );
 }
 

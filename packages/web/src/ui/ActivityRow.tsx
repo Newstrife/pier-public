@@ -74,7 +74,7 @@ function ActivityPreviewText({ row }: { readonly row: ActivityRowView }) {
   if (row.previewBody === undefined) return null;
   return (
     <span
-      className={`min-w-0 truncate ${
+      className={`min-w-0 @max-4xl:truncate @4xl:col-start-2 @4xl:row-start-1 @4xl:row-span-2 @4xl:line-clamp-2 @4xl:text-[13px] @4xl:leading-5 @4xl:wrap-anywhere ${
         row.highlighted ? "text-ink-700 dark:text-ink-200" : "text-ink-500 dark:text-ink-400"
       }`}
     >
@@ -114,7 +114,7 @@ export function ActivityRow({
     row.locator !== undefined;
   const hasPreview = row.previewBody !== undefined;
   const hasSecondLine = hasMetadata || hasPreview;
-  const stackMetaOnNarrow = hasMetadata && hasPreview;
+  const inlinePreview = hasMetadata && hasPreview && !row.group && !row.needsMyAction;
 
   return (
     <li>
@@ -132,13 +132,13 @@ export function ActivityRow({
         } ${rowSurfaceClass(row)}`}
       >
         <ActivityKindBadge row={row} alignTop={hasSecondLine} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 @4xl:grid-cols-[minmax(0,1fr)_min(35%,28rem)_minmax(6rem,auto)] @4xl:gap-x-4">
           <div className="flex min-w-0 items-center gap-2">
             {row.isPrivate && row.locator === undefined && (
               <ChannelIcon kind="private" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
             )}
             <span
-              className={`min-w-0 flex-1 text-[15px] leading-snug truncate ${
+              className={`min-w-0 max-w-3xl flex-1 text-[15px] leading-snug @max-4xl:truncate @4xl:line-clamp-2 @4xl:wrap-anywhere ${
                 row.highlighted || row.selected
                   ? "font-semibold text-ink-950 dark:text-white"
                   : "font-medium text-ink-800 dark:text-ink-200"
@@ -147,6 +147,8 @@ export function ActivityRow({
               {row.title}
             </span>
             {row.isPrivate && <span className="sr-only"> (private channel)</span>}
+          </div>
+          <div className="flex items-center justify-end gap-2 @4xl:col-start-3 @4xl:row-span-2">
             {row.workingLabel !== undefined && <Working label={row.workingLabel} />}
             {row.timestamp !== null && (
               <time
@@ -161,43 +163,18 @@ export function ActivityRow({
           </div>
 
           {hasSecondLine && (
-            <div
-              className={
-                row.group || row.needsMyAction
-                  ? "flex min-w-0 flex-col gap-1 text-xs"
-                  : stackMetaOnNarrow
-                    ? "flex min-w-0 flex-col gap-1 text-[13px] @[34rem]:flex-row @[34rem]:items-center @[34rem]:gap-1.5"
-                    : "flex min-w-0 items-center gap-1.5 text-xs"
-              }
-            >
+            <div className={`col-span-full flex min-w-0 flex-col gap-1 @4xl:contents ${
+              inlinePreview ? "text-[13px] @[34rem]:flex-row @[34rem]:items-center @[34rem]:gap-1.5" : "text-xs"
+            }`}>
               {hasMetadata && (
-                <div
-                  className={
-                    stackMetaOnNarrow && !row.group
-                      ? "flex min-w-0 flex-wrap items-center gap-1.5 @[34rem]:shrink-0 @[34rem]:flex-nowrap"
-                      : "flex min-w-0 shrink-0 flex-wrap items-center gap-1.5"
-                  }
-                >
+                <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 @4xl:col-start-1">
                   <ActivityMetadataCluster row={row} />
                 </div>
               )}
-              {hasMetadata && hasPreview && !row.group && !row.needsMyAction && (
-                <span
-                  aria-hidden="true"
-                  className={
-                    stackMetaOnNarrow
-                      ? "hidden shrink-0 text-ink-300 @[34rem]:inline dark:text-ink-600"
-                      : "shrink-0 text-ink-300 dark:text-ink-600"
-                  }
-                >
-                  ·
-                </span>
+              {inlinePreview && (
+                <span aria-hidden="true" className="hidden text-ink-300 @[34rem]:@max-4xl:inline dark:text-ink-600">·</span>
               )}
-              {hasPreview && (
-                <div className="flex min-w-0 flex-auto">
-                  <ActivityPreviewText row={row} />
-                </div>
-              )}
+              <ActivityPreviewText row={row} />
             </div>
           )}
         </div>

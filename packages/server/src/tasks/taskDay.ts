@@ -61,7 +61,7 @@ const isClosed = (status: TaskStatus): boolean => status === "done" || status ==
  * Reads a Task's day from its workroom's events said from `since` on, oldest first: those before `until` are the
  * span's, the first change of status after it says where the span left the Task. `status` is the Task's now.
  */
-export function readDay(events: readonly DayEvent[], status: TaskStatus, until: Date): DayReading {
+export function readDay(events: readonly DayEvent[], status: TaskStatus | undefined, until: Date): DayReading {
   let lastChange: { readonly to: TaskStatus | undefined; readonly at: Date } | undefined;
   // What the first change after the span changed the Task from; undefined while none is read, null when unreadable.
   let leftAs: TaskStatus | null | undefined;
@@ -82,7 +82,9 @@ export function readDay(events: readonly DayEvent[], status: TaskStatus, until: 
     }
   }
   // An unreadable change after the span says nothing for sure: what the Task is now is the best word left.
-  const atEnd = leftAs ?? status;
+  // Weekly counts read only events within each day. Only the last closing transition matters for those counts.
+  const atEnd = leftAs ?? status ?? lastChange?.to;
+  if (atEnd === undefined) return { kind: null, closedAt: null, merged };
   if (isClosed(atEnd)) {
     // Closed in the span only if the span's last change closed it; else it was closed before and only talked about.
     if (lastChange?.to !== atEnd) return { kind: null, closedAt: null, merged };

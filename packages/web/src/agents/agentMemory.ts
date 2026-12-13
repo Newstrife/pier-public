@@ -1,6 +1,6 @@
 /**
  * Pure helpers for an agent's read-only memory repository browser (`ui/AgentMemory.tsx`):
- * file partitioning (`MEMORY.md` vs `notes/` and `skills/`), byte formatting, estimated
+ * file partitioning (`MEMORY.md` vs `notes/` and `skills/`), estimated
  * token budget meter thresholds, Markdown file detection, commit message splitting, and
  * unified diff line classification.
  */
@@ -22,13 +22,6 @@ export function partitionMemoryFiles(files: readonly MemoryFileDto[]): Partition
     .filter((file) => file.path !== MEMORY_INDEX_FILE)
     .toSorted((a, b) => a.path.localeCompare(b.path));
   return { index, others };
-}
-
-/** Formats a file size concisely in bytes or kilobytes (`512 B`, `4.2 KB`, `1.1 MB`). */
-export function formatMemoryBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** True when a memory repository path names a Markdown file that can be rendered cleanly. */

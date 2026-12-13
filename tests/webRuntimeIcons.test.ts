@@ -99,7 +99,7 @@ async function assertSingleBrandLoaded(scope: Locator, runtime: "claude" | "anti
 }
 
 async function installRuntimeUsageMocks(page: Page): Promise<void> {
-  await page.route("**/api/runners", async (route) => {
+  await page.route((url) => url.pathname === "/api/runners", async (route) => {
     const resp = await route.fetch();
     const json = (await resp.json()) as { runners: Record<string, unknown>[] };
     await route.fulfill({
@@ -343,18 +343,21 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
 
         // Account limits (RuntimeUsage cards)
         await computersSection.locator('button[aria-label^="Account limits on "]').first().click();
-        const codexUsageHeading = computersSection.locator('h3:has-text("Codex")').first();
+        const panel = page.locator("[data-side-pane]");
+        const codexUsageHeading = panel.locator('h3:has-text("Codex")').first();
         await codexUsageHeading.waitFor();
-        await assertSingleBrandLoaded(computersSection.locator('h3:has-text("Claude Code")').first(), "claude", `RuntimeUsage (${scheme})`);
+        await assertSingleBrandLoaded(panel.locator('h3:has-text("Claude Code")').first(), "claude", `RuntimeUsage (${scheme})`);
         await assertCodexThemeVariant(codexUsageHeading, scheme, `RuntimeUsage Codex (${scheme})`);
-        await assertSingleBrandLoaded(computersSection.locator('h3:has-text("Antigravity")').first(), "antigravity", `RuntimeUsage (${scheme})`);
+        await assertSingleBrandLoaded(panel.locator('h3:has-text("Antigravity")').first(), "antigravity", `RuntimeUsage (${scheme})`);
 
-        // Folded computer Details -> per-runtime slot cards
+        // The computer panel shows a slot card for each runtime.
         await computersSection.locator('button[aria-label^="Details of "]').first().click();
-        await assertSingleBrandLoaded(computersSection, "claude", `Slot cards (${scheme})`);
-        await assertCodexThemeVariant(computersSection, scheme, `Slot cards (${scheme})`);
-        await assertSingleBrandLoaded(computersSection, "antigravity", `Slot cards (${scheme})`);
-        await computersSection.locator('[data-runtime-icon="scripted"][data-runtime-icon-kind="fallback"]').first().waitFor();
+        await panel.locator('input[aria-label^="Task slots per runtime on "]').waitFor();
+        await assertSingleBrandLoaded(panel, "claude", `Slot cards (${scheme})`);
+        await assertCodexThemeVariant(panel, scheme, `Slot cards (${scheme})`);
+        await assertSingleBrandLoaded(panel, "antigravity", `Slot cards (${scheme})`);
+        await panel.locator('[data-runtime-icon="scripted"][data-runtime-icon-kind="fallback"]').first().waitFor();
+        await page.keyboard.press("Escape");
 
         // Agent rows: known brands, unknown fallback with original label, and No runtime without icon
         const agentsSection = page.locator("section#manage-agents");

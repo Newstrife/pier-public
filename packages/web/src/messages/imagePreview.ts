@@ -90,6 +90,7 @@ export interface HastNode {
   readonly tagName?: string | undefined;
   readonly value?: string | undefined;
   readonly properties?: {
+    readonly dataFileCard?: unknown;
     readonly src?: unknown;
     readonly alt?: unknown;
     readonly href?: unknown;
@@ -219,26 +220,4 @@ export function stepPreviewIndex(index: number, total: number, delta: -1 | 1): n
 /** True once pointer travel exceeds `DRAG_THRESHOLD_PX`. */
 export function exceededDragThreshold(dx: number, dy: number): boolean {
   return Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX;
-}
-
-/**
- * Scroll offsets that place `(focusX, focusY)` (each in `[0, 1]`) of the
- * full-size image near the center of the scrollable preview stage.
- */
-export function zoomScrollTarget(box: {
-  readonly stageWidth: number;
-  readonly stageHeight: number;
-  readonly imageLeft: number;
-  readonly imageTop: number;
-  readonly imageWidth: number;
-  readonly imageHeight: number;
-  readonly focusX: number;
-  readonly focusY: number;
-}): { readonly left: number; readonly top: number } {
-  const clampedX = Math.min(1, Math.max(0, box.focusX));
-  const clampedY = Math.min(1, Math.max(0, box.focusY));
-  return {
-    left: Math.max(0, Math.round(box.imageLeft + clampedX * box.imageWidth - box.stageWidth / 2)),
-    top: Math.max(0, Math.round(box.imageTop + clampedY * box.imageHeight - box.stageHeight / 2)),
-  };
 }

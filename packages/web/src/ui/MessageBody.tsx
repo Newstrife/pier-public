@@ -116,7 +116,7 @@ export function CollapsibleMessageBody({
     return (
       <div>
         <div data-message-body-tldr={expanded ? "expanded" : "folded"} className="message-prose">
-          <Markdown text={expanded ? text : tldr.preview} tldr mentions={mentions} codeFold={codeFold} />
+          <Markdown chat text={expanded ? text : tldr.preview} tldr mentions={mentions} codeFold={codeFold} />
         </div>
         <FoldToggle expanded={expanded} onClick={toggle} />
       </div>
@@ -126,7 +126,7 @@ export function CollapsibleMessageBody({
   if (!collapsible || tldr !== undefined) {
     return (
       <div className="message-prose">
-        <Markdown text={text} tldr={tldr !== undefined} mentions={mentions} codeFold={codeFold} />
+        <Markdown chat text={text} tldr={tldr !== undefined} mentions={mentions} codeFold={codeFold} />
       </div>
     );
   }
@@ -164,7 +164,7 @@ export function CollapsibleMessageBody({
         }
       >
         <div ref={innerRef} className="message-prose">
-          <Markdown text={text} mentions={mentions} codeFold={codeFold} />
+          <Markdown chat text={text} mentions={mentions} codeFold={codeFold} />
         </div>
       </div>
       {tall && <FoldToggle expanded={expanded} onClick={toggle} />}

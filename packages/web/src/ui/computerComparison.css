@@ -1,0 +1,392 @@
+.computers {
+  container: computers / inline-size;
+}
+
+.comparison {
+  --rule: var(--color-ink-200);
+  --secondary: var(--color-ink-500);
+  --track: var(--color-ink-100);
+  --warning: var(--color-amber-800);
+  --warning-fill: var(--color-amber-600);
+  background: white;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  overflow: clip;
+  margin-top: 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+@media (prefers-color-scheme: dark) {
+  .comparison {
+    --rule: var(--color-ink-700);
+    --secondary: var(--color-ink-400);
+    --track: var(--color-ink-800);
+    --warning: var(--color-amber-300);
+    --warning-fill: var(--color-amber-400);
+    background: var(--color-ink-950);
+  }
+}
+
+.comparison li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.computer-heading {
+  display: none;
+}
+
+.computer-row {
+  display: grid;
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.computer-identity {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.computer-identity h3 {
+  grid-column: span 2;
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 20px;
+  letter-spacing: -0.015em;
+}
+
+.computer-identity button,
+.computer-activity,
+.computer-active,
+.resource-line,
+.resource-line > span,
+.slot-count,
+.quota-left,
+.comparison .warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.computer-identity h3 button {
+  text-align: left;
+  gap: 6px;
+}
+
+/* The name opens the whole row. Keep the agent links and account readings independently operable. */
+.computer-identity h3 button::after,
+.open-limits::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.computer-arrow {
+  position: absolute;
+  top: 11px;
+  right: 12px;
+}
+
+.computer-assigned {
+  grid-area: 1 / 3;
+  margin-right: 20px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.computer-assigned button,
+.computer-active button {
+  position: relative;
+  min-width: 0;
+}
+
+.computer-active button:hover,
+.computer-identity h3 button:hover,
+.open-limits:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.computer-activity, .computer-active {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.computer-active {
+  grid-column: span 2;
+}
+
+.computer-active button {
+  max-width: 100%;
+}
+
+.comparison .warning {
+  color: var(--warning);
+  font-weight: 700;
+}
+
+.comparison .at-work {
+  color: var(--color-working);
+}
+
+.computer-resources {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin: 6px 0;
+}
+
+.resource-line {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 3px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.resource-line:not(.warning) > span,
+.computer-activity,
+.computer-heading,
+.runtime-headings,
+.open-limits,
+.computer-row.offline :is(.computer-resources, .computer-runtimes) {
+  color: var(--secondary);
+}
+
+.computer-meter {
+  display: block;
+  height: 4px;
+  margin-top: 2px;
+  border-radius: 4px;
+  background: var(--track);
+}
+
+.computer-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-ink-400);
+}
+
+.computer-meter > .low {
+  background: var(--warning-fill);
+}
+
+.computer-runtimes {
+  position: relative;
+  /* Leave the runtime name and Task slots in the click target for computer details. */
+  pointer-events: none;
+  grid-area: 3 / 1 / 5 / -1;
+  display: grid;
+  grid-template: subgrid / subgrid;
+}
+
+.runtime-data {
+  grid-column: 1 / -1;
+}
+
+.runtime-line {
+  display: grid;
+  grid-template-columns: 1fr 0.8fr 1fr 0.74fr;
+  align-items: center;
+  text-align: right;
+  gap: 10px;
+  min-height: 21px;
+}
+
+.runtime-line > :first-child {
+  text-align: left;
+}
+
+.computer-heading, .runtime-headings {
+  min-height: 16px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.slot-count, .quota-left {
+  justify-content: flex-end;
+  gap: 3px;
+}
+
+.slot-count .computer-meter {
+  display: none;
+}
+
+.quota-left {
+  font-weight: 700;
+}
+
+.quota-left.full {
+  color: var(--color-rose-700);
+}
+
+@media (prefers-color-scheme: dark) {
+  .quota-left.full {
+    color: var(--color-rose-300);
+  }
+}
+
+.computer-version {
+  position: relative;
+  grid-area: 4 / 1;
+  justify-self: start;
+}
+
+.computer-version:empty {
+  display: none;
+}
+
+.computer-version:not(:empty), .open-limits {
+  margin-top: 3px;
+}
+
+.open-limits::after {
+  left: 51%;
+}
+
+.open-limits {
+  pointer-events: auto;
+  grid-area: 2 / 2;
+  justify-self: end;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+@container computers (width < 36rem) {
+  .computers > div:first-child {
+    position: relative;
+    min-height: 28px;
+  }
+
+  .computers > div:first-child > div:last-child {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+
+  .computer-summary[data-wrap="true"] {
+    width: 100%;
+    margin-top: 4px;
+  }
+}
+
+@container computers (width < 21rem) {
+  .runtime-line {
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .computer-activity {
+    max-width: 8rem;
+  }
+
+  .computer-resources {
+    gap: 10px;
+  }
+
+  .computer-summary {
+    width: 100%;
+    margin-top: 4px;
+  }
+}
+
+/* A split workspace can be as narrow as a phone even on a wide screen. */
+@container computers (width >= 50rem) {
+  .computer-heading, .computer-row {
+    display: grid;
+    grid-template-columns: 206px 158px minmax(0, 1fr) 16px;
+    column-gap: 20px;
+    align-items: center;
+    padding: 12px 16px;
+  }
+
+  .computer-heading {
+    background: color-mix(in srgb, var(--track) 45%, transparent);
+    padding-block: 9px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .computer-identity {
+    grid-area: 1 / 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 6px;
+  }
+
+  .computer-identity h3, .computer-active {
+    width: 100%;
+  }
+
+  .computer-assigned {
+    margin: 0;
+  }
+
+  .computer-arrow {
+    top: calc(50% - 8px);
+    right: 16px;
+  }
+
+  .computer-resources {
+    grid-area: 1 / 2 / 3;
+    grid-template-columns: minmax(0, 1fr);
+    margin: 0;
+    gap: 12px;
+  }
+
+  .resource-line strong {
+    font-size: 13px;
+  }
+
+  .computer-meter {
+    height: 5px;
+    margin-top: 4px;
+  }
+
+  .computer-runtimes {
+    grid-area: 1 / 3 / 3;
+    display: block;
+    font-size: 14px;
+  }
+
+  .runtime-line {
+    grid-template-columns: 1fr 1.38fr 1.06fr 0.87fr;
+    min-height: 29px;
+  }
+
+  .runtime-headings {
+    min-height: 0;
+  }
+
+  .runtime-data .runtime-headings {
+    display: none;
+  }
+
+  .slot-count .computer-meter {
+    display: block;
+    flex: 1;
+    max-width: calc(100% - 57px);
+    margin: 0 auto 0 0;
+    height: 6px;
+  }
+
+  .slot-count .computer-meter > span:not(.low) {
+    background: var(--color-working);
+  }
+
+  .computer-version {
+    grid-area: 2 / 1;
+  }
+
+  .open-limits {
+    display: block;
+    margin-left: auto;
+  }
+}

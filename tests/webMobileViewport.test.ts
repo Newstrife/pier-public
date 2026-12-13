@@ -676,6 +676,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.waitForSelector('h1:has-text("Manage")');
       await page.getByRole("button", { name: "Add a computer" }).click();
       await page.locator('section#manage-computers button[aria-label^="Details of "]').first().click();
+      await page.locator("[data-side-pane]").waitFor();
+      await assertNoHorizontalOverflowAndValidInputs("Computer details");
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: `Edit @${workspace.agent.handle}` }).click();
       await page.getByRole("button", { name: `Details of @${workspace.agent.handle}` }).click();
       await page.getByRole("button", { name: "Add an agent" }).click();
@@ -688,14 +691,16 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.goto(`${server.url}/${hashForTarget(dmTarget)}`, { waitUntil: "networkidle" });
       await page.getByRole("button", { name: "Details" }).click();
       const agentDetailsPane = page.locator(`section[aria-label="Details of @${workspace.agent.handle}"]`);
-      await agentDetailsPane.waitFor();
+      // The loading shell also has a Back link. Measure the one that stays when the tabs arrive.
+      const overviewTab = agentDetailsPane.getByRole("tab", { name: "Overview" });
+      await overviewTab.waitFor();
       expect(page.url()).toContain(`#/dm/${workspace.agent.handle}?details=1`);
       const backBtnBox = await agentDetailsPane.getByRole("link", { name: `Back to @${workspace.agent.handle}` }).boundingBox();
       expect(backBtnBox?.width ?? 0).toBeGreaterThanOrEqual(24);
       expect(backBtnBox?.width ?? 0).toBeLessThanOrEqual(32);
       expect(backBtnBox?.height ?? 0).toBeGreaterThanOrEqual(24);
       expect(backBtnBox?.height ?? 0).toBeLessThanOrEqual(32);
-      const overviewTabBox = await agentDetailsPane.getByRole("tab", { name: "Overview" }).boundingBox();
+      const overviewTabBox = await overviewTab.boundingBox();
       expect(overviewTabBox?.height ?? 0).toBeGreaterThanOrEqual(28);
       expect(overviewTabBox?.height ?? 0).toBeLessThanOrEqual(36);
       await assertNoHorizontalOverflowAndValidInputs("Agent details Overview");
@@ -790,7 +795,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await slotsInput.inputValue()).toBe("4");
       await slotsInput.fill("2");
       await page.getByRole("button", { name: "Save", exact: true }).first().click();
-      await expect.poll(async () => (await page.locator("main section").first().textContent()) ?? "").toContain("/ 3 at work · 0 / 2 Task");
+      await expect.poll(async () => (await page.locator("[data-side-pane]").textContent()) ?? "").toContain("/ 3 at work · 0 / 2 Task");
 
       await page.goto(`${server.url}/${hashForTarget(dmTarget)}`, { waitUntil: "networkidle" });
       await page.getByRole("button", { name: "Details" }).click();

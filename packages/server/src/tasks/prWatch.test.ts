@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, sql } from "drizzle-orm";
 
 import { parseWith, serverFrameSchema } from "@pier/shared/core";
@@ -28,6 +30,8 @@ const pr = (overrides: Partial<PrStatusDto> = {}): PrStatusDto => ({
 });
 const passed = { signature: "pass", total: 3, failed: [] };
 const failed = { signature: "fail-0123456789abcdef", total: 3, failed: ["check (failure)"] };
+/** What every pass adds: it counts only the checks GitHub had listed (D-74 A1). */
+const NOT_LISTED = "Checks not created by then are not counted: before merging, make sure the required ones are among them.";
 
 let database: Database;
 let api: ApiClient;
@@ -127,7 +131,7 @@ describe("what becomes of a Task's pull request", () => {
         byServer: true,
         sender: workspace.agentId,
       },
-      { key: `checks:${HEAD}:pass`, content: "sees the checks on rubycatco/pier#210 pass at 6f5f4fc (3 checks).", wakes: ["assignee"], depth: 3, byServer: true, sender: workspace.agentId },
+      { key: `checks:${HEAD}:pass`, content: `sees the checks on rubycatco/pier#210 pass at 6f5f4fc: all 3 checks GitHub listed at the time. ${NOT_LISTED}`, wakes: ["assignee"], depth: 3, byServer: true, sender: workspace.agentId },
       {
         key: `review:code:${HEAD}:completed`,
         content: "sees Codex's code review of rubycatco/pier#210 at 6f5f4fc: it found nothing.",
@@ -142,7 +146,7 @@ describe("what becomes of a Task's pull request", () => {
       wakeDepthLimit: 4,
       firstOfRun: false,
     });
-    expect(delivery?.text).toMatch(/Pier server \(event\) .*\n.*sees the checks on rubycatco\/pier#210 pass at 6f5f4fc \(3 checks\)\./);
+    expect(delivery?.text).toMatch(/Pier server \(event\) .*\n.*sees the checks on rubycatco\/pier#210 pass at 6f5f4fc: all 3 checks GitHub listed at the time\./);
     expect(delivery?.text).toContain("Woken by: your Task. Hops since a person's message: 3 of 4");
   });
 
@@ -158,8 +162,8 @@ describe("what becomes of a Task's pull request", () => {
     expect((await said(task)).map((each) => [each.key, each.content])).toEqual([
       ["watching", expect.any(String)],
       [`checks:${HEAD}:${failed.signature}`, "sees the checks on rubycatco/pier#210 fail at 6f5f4fc: check (failure)."],
-      [`checks:${HEAD}:pass`, "sees the checks on rubycatco/pier#210 pass at 6f5f4fc (3 checks)."],
-      [`checks:${NEXT}:pass`, "sees the checks on rubycatco/pier#210 pass at 9e4db60 (3 checks)."],
+      [`checks:${HEAD}:pass`, `sees the checks on rubycatco/pier#210 pass at 6f5f4fc: all 3 checks GitHub listed at the time. ${NOT_LISTED}`],
+      [`checks:${NEXT}:pass`, `sees the checks on rubycatco/pier#210 pass at 9e4db60: all 3 checks GitHub listed at the time. ${NOT_LISTED}`],
       [`review:security:${NEXT}:failed`, "sees Codex's security review of rubycatco/pier#210 at 9e4db60: it ended as failed."],
     ]);
   });
@@ -337,7 +341,11 @@ describe("each round", () => {
     expect(mine[0]?.request.tasks.find((each) => each.task_ref === task.ref)).toEqual({ task_ref: task.ref, since: task.created_at, workspaces: [{ repo_path: worktree.repo_path, branch: worktree.branch }] });
     expect(parseWith(serverFrameSchema, { type: "task:pr_watch_request", request_id: "w-1", ...mine[0]!.request }).ok).toBe(true);
     expect((await said(task)).map((each) => each.key)).toEqual(["watching", `checks:${HEAD}:pass`]);
-    expect(written.filter(([id]) => id === task.workroom_conversation_id)).toEqual([[task.workroom_conversation_id, true]]);
+    // Asked about of two daemons, it is said to be watched as the first answers, and its checks once both have.
+    expect(written.filter(([id]) => id === task.workroom_conversation_id)).toEqual([
+      [task.workroom_conversation_id, false],
+      [task.workroom_conversation_id, true],
+    ]);
 
     // A daemon that could not read GitHub says nothing, and a missing pull request is not a closed one.
     answer = (request) => request.tasks.map((each) => ({ task_ref: each.task_ref, prs: [], error: "gh said: HTTP 502" }));
@@ -390,6 +398,228 @@ describe("two daemons in one round", () => {
   });
 });
 
+/** Another failure of the same head than `failed`. */
+const failedOther = { signature: "fail-fedcba9876543210", total: 3, failed: ["lint (failure)"] };
+
+/** What is said of the checks, the head and the reading's time put short: `pass`, `fail-…:again`. */
+const checksSaid = async (task: TaskDto, from = 0) =>
+  (await said(task))
+    .slice(from)
+    .filter((each) => each.key.startsWith("checks:"))
+    .map((each) => {
+      const [, head, signature, ...at] = each.key.split(":");
+      return `${head === HEAD ? "" : `${head?.slice(0, 7)} `}${signature === "pass" ? "pass" : signature === failed.signature ? "fail A" : "fail B"}${at.length > 0 ? " again" : ""}`;
+    });
+
+/** A daemon's answer for `task` when asked: after `after` ms, what it read, or that it went away before answering. */
+type Reply = { readonly after?: number } & ({ readonly prs: PrStatusDto[] } | { readonly gone: true });
+
+/** Daemons that give the replies in the order they are asked about `task`; asked about other Tasks only, nothing. */
+function answering(task: TaskDto, replies: readonly Reply[], gate?: (request: WatchRequest) => Promise<void>): TaskPrs {
+  let calls = 0;
+  return {
+    ask: () => Promise.reject(new Error("not asked here")),
+    canAsk: () => true,
+    watch: async (_runnerId, request) => {
+      await gate?.(request);
+      if (!request.tasks.some((each) => each.task_ref === task.ref)) return { type: "task:pr_watch", request_id: "w", tasks: [] };
+      const reply = replies[calls++];
+      if (reply === undefined) throw new Error("asked once too often");
+      await new Promise((resolve) => setTimeout(resolve, reply.after ?? 0));
+      if ("gone" in reply) throw new Error("its daemon disconnected before it answered");
+      return { type: "task:pr_watch", request_id: "w", tasks: request.tasks.map((each) => ({ task_ref: each.task_ref, prs: each.task_ref === task.ref ? reply.prs : [] })) };
+    },
+    canWatch: () => true,
+    ready: () => {},
+    answered: () => {},
+    disconnected: () => {},
+  };
+}
+
+const round = (taskPrs: TaskPrs, now: () => Date = asked) => watchOnce({ db: database.db, taskPrs, wakeDepthLimit: 4, now, onWritten: () => {} });
+
+/** A Task with worktrees on two machines, whose daemons are both asked about it each round. */
+async function taskOnTwoMachines() {
+  const { task, worktree } = await taskInWorktree();
+  const [second] = await database.db.insert(runners).values({ name: "second", kind: "local_daemon", tokenHash: randomUUID(), ownerActorId: workspace.ownerId }).returning();
+  await database.db.insert(taskWorkspaces).values({ taskId: task.id, runnerId: second!.id, repoPath: worktree.repo_path, path: worktree.path, branch: worktree.branch, madeBy: workspace.agentId });
+  return task;
+}
+
+describe("checks that pass, fail when run again, and pass again on one head (D-74 A1)", () => {
+  it("say the pass after the failures once, as #330's rounds read them, and nothing more of the same", async () => {
+    const { task } = await taskInWorktree();
+    // rubycatco/pier#330 at 2ba28f7: two checks listed and passed before the required ones were created (T-502:17),
+    // then two failures (T-502:20, T-502:23), then all four passed on the third run, which Pier did not say.
+    const rounds: PrStatusDto[] = [
+      pr({ checks: { signature: "pass", total: 2, failed: [] } }),
+      pr({ checks: failed }),
+      pr({ checks: failedOther }),
+      pr({ checks: { signature: "pass", total: 4, failed: [] } }),
+      pr({ checks: { signature: "pass", total: 4, failed: [] } }),
+      pr({ checks: { signature: "pass", total: 4, failed: [] } }),
+    ];
+    // Each round is a new call that knows only what the workroom says, as after a restart.
+    for (const reading of rounds) await round(answering(task, [{ prs: [reading] }]));
+    expect(await checksSaid(task)).toEqual(["pass", "fail A", "fail B", "pass again"]);
+    const recovery = (await said(task)).at(-1)!;
+    expect(recovery).toMatchObject({
+      content: `sees the checks on rubycatco/pier#210 pass again at 6f5f4fc, after failing: all 4 checks GitHub listed at the time. ${NOT_LISTED}`,
+      wakes: ["assignee"],
+    });
+    expect(await needsIn(task)).toHaveLength(1);
+  });
+
+  it("say each turn once, a failure seen before too, and the same result again nothing", async () => {
+    const { task } = await taskInWorktree();
+    for (const checks of [failed, passed, failed, failed, passed, passed, failedOther, failedOther, passed]) await record(task, [pr({ checks })]);
+    expect(await checksSaid(task)).toEqual(["fail A", "pass", "fail A again", "pass again", "fail B", "pass again"]);
+    expect((await said(task)).find((each) => each.key.startsWith(`checks:${HEAD}:${failed.signature}:`))?.content).toBe(
+      "sees the checks on rubycatco/pier#210 fail again at 6f5f4fc, after passing: check (failure).",
+    );
+  });
+
+  it("say a pass of a head once while no failure is seen, however many checks are listed by then", async () => {
+    const { task } = await taskInWorktree();
+    await record(task, [pr({ checks: { signature: "pass", total: 2, failed: [] } })]);
+    await record(task, [pr({ checks: { signature: "pass", total: 4, failed: [] } })]);
+    await record(task, [pr({ checks: failed })]);
+    await record(task, [pr({ checks: failed })]);
+    await record(task, [pr({ checks: failedOther })]);
+    await record(task, [pr({ checks: failed })]);
+    expect(await checksSaid(task)).toEqual(["pass", "fail A", "fail B"]);
+  });
+
+  it("are not said from a reading asked for before the last said of them, which answers late", async () => {
+    const { task } = await taskInWorktree();
+    await record(task, [pr({ checks: passed })]);
+    const beforeFailure = asked();
+    await record(task, [pr({ checks: failed })]);
+    // Read while they still passed: that is no pass again.
+    expect(await record(task, [pr({ checks: passed })], beforeFailure)).toBeUndefined();
+    const beforePass = asked();
+    await record(task, [pr({ checks: passed })]);
+    // Read while they still failed, another way: that hides no newer pass.
+    expect(await record(task, [pr({ checks: failedOther })], beforePass)).toBeUndefined();
+    expect(await checksSaid(task)).toEqual(["pass", "fail A", "pass again"]);
+  });
+
+  it("start over on a new head, whose first pass is no pass again, and an old head's says nothing late", async () => {
+    const { task } = await taskInWorktree();
+    await record(task, [pr({ checks: passed })]);
+    const early = asked();
+    await record(task, [pr({ checks: failed })]);
+    await record(task, [pr({ head: NEXT, checks: passed })]);
+    await record(task, [pr({ checks: passed })], early);
+    expect(await checksSaid(task)).toEqual(["pass", "fail A", "9e4db60 pass"]);
+    expect((await said(task)).at(-1)?.content).toBe(`sees the checks on rubycatco/pier#210 pass at 9e4db60: all 3 checks GitHub listed at the time. ${NOT_LISTED}`);
+  });
+
+  it("wait with a Task that waits for a person, come at once while it waits for something outside Pier, and are only said at the limit of hops", async () => {
+    const waits = async (waitingOn: "approval" | "external", depth = 0) => {
+      const { task, run } = await taskInWorktree(depth);
+      await record(task, [pr({ checks: passed })]);
+      await record(task, [pr({ checks: failed })]);
+      const waiting = { status: "waiting", waiting_on: waitingOn, ...(waitingOn === "approval" ? { waiting_for: workspace.owner.handle, waiting_note: "May I merge?" } : {}) } as const;
+      expect((await api.updateTask(run.asRun, task.ref, waiting)).status).toBe(200);
+      await api.read(workspace.agent, task.ref);
+      const written = await record(task, [pr({ checks: passed })]);
+      return { task, run, written, last: (await said(task)).at(-1), needs: await needsIn(task) };
+    };
+    const person = await waits("approval");
+    expect(person.last).toMatchObject({ key: expect.stringMatching(new RegExp(`^checks:${HEAD}:pass:`)), wakes: ["assignee"] });
+    expect(person.needs).toEqual([]);
+    expect((await api.updateTask(person.run.asRun, person.task.ref, { status: "in_progress" })).status).toBe(200);
+    expect(await needsIn(person.task)).toHaveLength(1);
+
+    const outside = await waits("external");
+    expect(outside.last?.wakes).toEqual(["assignee", "now"]);
+    expect(outside.needs).toHaveLength(1);
+
+    const atLimit = await waits("external", 15);
+    expect(atLimit.written?.wakes).toBe(false);
+    expect(atLimit.last).toMatchObject({ wakes: ["assignee"], depth: 16 });
+    expect(atLimit.needs).toEqual([]);
+  });
+});
+
+describe("two daemons that read the same Task's checks in one round", () => {
+  it("say them from the reading asked for last, in the same millisecond or not, whichever answers first", async () => {
+    const outcomes: string[] = [];
+    for (const sameMs of [false, true]) {
+      for (const lastAnswersFirst of [false, true]) {
+        for (const lastSees of ["fail A", "pass"] as const) {
+          const task = await taskOnTwoMachines();
+          // The round before said they failed, after they had passed.
+          await record(task, [pr({ checks: passed })]);
+          await record(task, [pr({ checks: failed })]);
+          const before = (await said(task)).length;
+          const [firstReads, lastReads] = lastSees === "pass" ? [failed, passed] : [passed, failed];
+          const at = asked();
+          await round(
+            answering(task, [
+              { prs: [pr({ checks: firstReads })], after: lastAnswersFirst ? 40 : 0 },
+              { prs: [pr({ checks: lastReads })], after: lastAnswersFirst ? 0 : 40 },
+            ]),
+            sameMs ? () => at : asked,
+          );
+          const added = await checksSaid(task, before);
+          outcomes.push(`${sameMs ? "same ms" : "apart"}, ${lastAnswersFirst ? "last" : "first"} asked answers first, last asked sees ${lastSees}: ${added.join(", ") || "nothing"}`);
+        }
+      }
+    }
+    expect(outcomes).toEqual([
+      "apart, first asked answers first, last asked sees fail A: nothing",
+      "apart, first asked answers first, last asked sees pass: pass again",
+      "apart, last asked answers first, last asked sees fail A: nothing",
+      "apart, last asked answers first, last asked sees pass: pass again",
+      "same ms, first asked answers first, last asked sees fail A: nothing",
+      "same ms, first asked answers first, last asked sees pass: pass again",
+      "same ms, last asked answers first, last asked sees fail A: nothing",
+      "same ms, last asked answers first, last asked sees pass: pass again",
+    ]);
+  });
+
+  it("say nothing of them when the reading asked for last saw no result yet, and take the other's when it does not answer", async () => {
+    const pending = await taskOnTwoMachines();
+    await record(pending, [pr({ checks: failed })]);
+    await round(answering(pending, [{ prs: [pr({ checks: passed })] }, { prs: [pr()] }]));
+    expect(await checksSaid(pending)).toEqual(["fail A"]);
+
+    const gone = await taskOnTwoMachines();
+    await record(gone, [pr({ checks: failed })]);
+    await round(answering(gone, [{ prs: [pr({ checks: passed })] }, { gone: true, after: 20 }]));
+    expect(await checksSaid(gone)).toEqual(["fail A", "pass"]);
+  });
+
+  it("hold up neither another Task's results nor the merge of the Task's other pull request", async () => {
+    const solo = (await taskInWorktree()).task;
+    const both = await taskOnTwoMachines();
+    const merged = pr({ number: 211, url: "https://github.com/rubycatco/pier/pull/211", state: "merged", merge_commit: MERGE });
+    const slow = Promise.withResolvers<void>();
+    let answered = 0;
+    const taskPrs: TaskPrs = {
+      ...answering(both, []),
+      watch: async (_runnerId, request) => {
+        const refs = new Set(request.tasks.map((each) => each.task_ref));
+        if (!refs.has(both.ref)) return { type: "task:pr_watch", request_id: "w", tasks: [] };
+        // The machine that holds only the shared Task answers when let.
+        if (!refs.has(solo.ref)) await slow.promise;
+        answered += 1;
+        const prs = refs.has(solo.ref) ? [pr({ checks: passed }), merged] : [pr({ checks: passed })];
+        return { type: "task:pr_watch", request_id: "w", tasks: request.tasks.map((each) => ({ task_ref: each.task_ref, prs: each.task_ref === both.ref ? prs : each.task_ref === solo.ref ? [pr({ checks: passed })] : [] })) };
+      },
+    };
+    const going = round(taskPrs);
+    await vi.waitFor(async () => expect(await checksSaid(solo)).toEqual(["pass"]));
+    expect((await said(both)).map((each) => each.key)).toEqual(["watching", `merged:${MERGE}`]);
+    expect(answered).toBe(1);
+    slow.resolve();
+    await going;
+    expect(await checksSaid(both)).toEqual(["pass"]);
+  });
+});
+
 describe("stopping", () => {
   it("gives up an answer still awaited, and writes nothing after", async () => {
     const { task } = await taskInWorktree();
@@ -415,6 +645,29 @@ describe("stopping", () => {
     expect(await said(task)).toEqual([]);
     // Under a loaded machine its rounds of 5 ms and the Task's setup may take longer than the default.
   }, 20_000);
+
+  it("says nothing of a shared Task's checks when it stops before every daemon has answered", async () => {
+    const task = await taskOnTwoMachines();
+    await record(task, [pr({ checks: passed })]);
+    await record(task, [pr({ checks: failed })]);
+    const firstAnswered = Promise.withResolvers<void>();
+    const never = Promise.withResolvers<void>();
+    let calls = 0;
+    const taskPrs: TaskPrs = {
+      ...answering(task, []),
+      watch: async (_runnerId, request) => {
+        if (!request.tasks.some((each) => each.task_ref === task.ref)) return { type: "task:pr_watch", request_id: "w", tasks: [] };
+        if ((calls += 1) > 1) await never.promise;
+        setTimeout(() => firstAnswered.resolve(), 20);
+        return { type: "task:pr_watch", request_id: "w", tasks: request.tasks.map((each) => ({ task_ref: each.task_ref, prs: each.task_ref === task.ref ? [pr({ checks: passed })] : [] })) };
+      },
+    };
+    const watching = startPrWatch({ db: database.db, taskPrs, wakeDepthLimit: 4, now: () => new Date(), onWritten: () => {}, intervalMs: 5 });
+    await firstAnswered.promise;
+    await watching.stop();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await checksSaid(task)).toEqual(["pass", "fail A"]);
+  }, 20_000);
 });
 
 describe("the words", () => {
@@ -425,5 +678,18 @@ describe("the words", () => {
     expect(review(null)).toEqual(["sees Codex's code review of rubycatco/pier#210 at 6f5f4fc: it is done."]);
     // Merged: its checks and reviews are no news any more.
     expect(resultsOf(pr({ state: "merged", checks: passed }), "T-1", { asked_at: watched.asked_at, marks: [] }).map((each) => each.key)).toEqual([`merged:${HEAD}`]);
+  });
+
+  it("count the checks GitHub listed, and say a pass after a failure is one again", () => {
+    const at = "2026-12-10T15:02:00.000Z";
+    const mark = (key: string) => ({ pr: "rubycatco/pier#210", key, head: HEAD, asked_at: "2026-12-10T15:01:00.000Z" });
+    const one = { signature: "pass", total: 1, failed: [] };
+    expect(resultsOf(pr({ checks: one }), "T-1", { asked_at: at, marks: [mark("watching")] }).map((each) => each.content)).toEqual([
+      `sees the checks on rubycatco/pier#210 pass at 6f5f4fc: the 1 check GitHub listed at the time. ${NOT_LISTED}`,
+    ]);
+    const after = resultsOf(pr({ checks: one }), "T-1", { asked_at: at, marks: [mark(`checks:${HEAD}:pass`), mark(`checks:${HEAD}:${failed.signature}`)] });
+    expect(after.map((each) => [each.key, each.content])).toEqual([
+      [`checks:${HEAD}:pass:${at}`, `sees the checks on rubycatco/pier#210 pass again at 6f5f4fc, after failing: the 1 check GitHub listed at the time. ${NOT_LISTED}`],
+    ]);
   });
 });

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskDayEntryDto, TaskDayKind, TaskDto, TaskMergedPrDto, TaskStatus } from "@pier/shared/protocol";
 
-import { daySpan, formatDateKeyDay, shiftDateKey } from "../time.ts";
+import { daySpan, formatDateKeyDay, shiftDateKey, shortZoneLabel } from "../time.ts";
+import { EMPTY_SUMMARY } from "../usage/workspaceUsage.ts";
+import { agentRows, completionHours, reportWeek, usageFigures, waitText } from "./todayReport.ts";
 import type { BoardColumn, TaskCard } from "./board.ts";
 import { arrangeDay, dayProjects, needsAttention, STUCK_WAIT_MS, stuckLabel, uniquePrs } from "./today.ts";
 
@@ -167,5 +169,72 @@ describe("days", () => {
 
   it("names a day by its weekday and date", () => {
     expect(formatDateKeyDay("2026-12-12")).toBe("Sat, Dec 12");
+  });
+});
+
+describe("Today reports", () => {
+  it("keeps both repeated hours and no invented hour in the spring", () => {
+    const zone = "America/Los_Angeles";
+    const hours = (date: string, rows: TaskDayEntryDto[]) => {
+      const { since, until } = daySpan(date, zone);
+      return completionHours(rows, { since: since.toISOString(), until: until.toISOString() }, zone);
+    };
+    const fall = hours("2026-11-01", [
+      entry("done", 1, "2026-11-01T08:45:00Z"),
+      entry("done", 2, "2026-11-01T09:15:00Z"),
+      entry("moving", 3, "2026-11-01T09:15:00Z"),
+      entry("done", 4, "2026-11-02T08:00:00Z"),
+    ]);
+    expect(fall).toHaveLength(25);
+    expect(shortZoneLabel(fall[1]!.start, zone)).not.toBe(shortZoneLabel(fall[2]!.start, zone));
+    expect(fall[2]?.label).toBe(fall[1]?.label + " (second)");
+    expect(fall.filter((hour) => hour.entries.length).map((h) => h.entries.map((e) => e.task.ref))).toEqual([["T-1"], ["T-2"]]);
+    expect(hours("2026-03-08", [])).toHaveLength(23);
+  });
+
+  const summary = {
+    runs: 2,
+    tokens: {
+      ...EMPTY_SUMMARY.tokens,
+      input: { value: 100, status: "complete" },
+      cache_read: { value: 80, status: "complete" },
+      output: { value: 5, status: "partial" },
+    },
+    cost: { usd: 2, status: "partial" },
+  } as const;
+  const date = "2026-12-01";
+  const daily = {
+    date, total: summary, by_computer: [], by_model: [], by_runtime: [],
+    by_agent: [{ key: "agent:keel", summary, elapsed_ms: 2500 }],
+  };
+  const trends = {
+    days: [{ date, done: 1, merged: 0, asks: 3, waited_ms: 9000, truncated: false }],
+    by_agent: [{ handle: "scout", asks: 3, waited_ms: 9000 }],
+  };
+  const view = arrangeDay([
+    entry("done", 1, date, {}, [pr("a/b", 4)]),
+    entry("done", 2, date, {}, [pr("A/B", 4)]),
+  ], "all");
+
+  it("uses the visible list for the selected day and keeps unknown values distinct from zero", () => {
+    const week = reportWeek(date, view, true, trends);
+    expect(week).toHaveLength(7);
+    expect(week[0]).toMatchObject({ date: "2026-11-25", done: null, asks: null, wait: null });
+    expect(week[6]).toMatchObject({ done: 2, merged: 1, asks: 3, wait: 3000, truncated: true });
+    expect(waitText(week[6]!.wait)).toBe("3s");
+    expect(waitText(reportWeek(date, undefined, false)[6]!.wait)).toBe("—");
+    expect(usageFigures(undefined)).toMatchObject({ usd: null, tokens: null });
+    expect(usageFigures(summary)).toMatchObject({ tokens: 105, tokenText: "105+", usd: 2, partial: true });
+  });
+
+  it("includes agents with no starts and agents with no completions and leaves missing reads blank", () => {
+    const actors = new Set(["scout", "keel"]);
+    const rows = agentRows(view, actors, daily, trends);
+    expect(rows).toMatchObject([
+      { handle: "keel", done: 0, merged: 0, requests: 0, elapsed: 2500 },
+      { handle: "scout", done: 2, merged: 1, requests: 3, elapsed: 0, usage: EMPTY_SUMMARY },
+    ]);
+    expect(agentRows(undefined, undefined, daily)[0]).toMatchObject({ done: null, requests: null, usage: summary });
+    expect(agentRows(view, actors)[0]).toMatchObject({ usage: undefined, elapsed: undefined });
   });
 });

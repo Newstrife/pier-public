@@ -1,5 +1,5 @@
 /**
- * How a computer's memory and disk are worded on its card in Manage → Computers: what is shown is in `ui/Manage.tsx`.
+ * The list and details panel share the same memory and disk readings on Manage.
  *
  * Memory is counted in units of 1024³ bytes and disk in units of 10⁹, each called GB, as Activity Monitor and Finder
  * show them on a Mac: a 16 GB Mac reads 16 GB, a 500 GB disk about 494 GB.
@@ -17,6 +17,10 @@ export const MACHINE_CURRENT_MS = 3 * MACHINE_REPORT_INTERVAL_MS;
 
 export interface ComputerMachineItem {
   readonly kind: "memory" | "disk";
+  readonly label: string;
+  readonly value: string;
+  readonly usedRatio: number;
+  readonly current: boolean;
   /** `Memory 8.9 / 16 GB`, `Disk 195 / 494 GB, 299 GB free`. */
   readonly text: string;
   /** Less than `MACHINE_LOW_SHARE` left, read recently from a computer online now. */
@@ -46,6 +50,10 @@ export function describeComputerMachine(
     const used = memory.total - memory.available;
     items.push({
       kind: "memory",
+      label: "Memory",
+      value: pair(used, memory.total, GIB),
+      usedRatio: used / memory.total,
+      current: isCurrent(memory.read_at),
       text: `Memory ${pair(used, memory.total, GIB)}`,
       low: isCurrent(memory.read_at) && memory.available < MACHINE_LOW_SHARE * memory.total,
       updated: `Updated ${readAgo(memory.read_at, now)}`,
@@ -57,6 +65,10 @@ export function describeComputerMachine(
     const writable = disk.used + disk.free;
     items.push({
       kind: "disk",
+      label: writable ? `Disk ${Math.round(disk.used / writable * 100)}%` : "Disk",
+      value: `${bytes(disk.free, GB)} free`,
+      usedRatio: writable ? disk.used / writable : 0,
+      current: isCurrent(disk.read_at),
       text: `Disk ${pair(disk.used, disk.total, GB)}, ${bytes(disk.free, GB)} free`,
       low: isCurrent(disk.read_at) && disk.free < MACHINE_LOW_SHARE * writable,
       updated: `Updated ${readAgo(disk.read_at, now)}`,

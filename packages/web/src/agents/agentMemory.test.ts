@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { formatFileSize } from "../fileSize.ts";
 import {
   classifyDiffLine,
   describeMemoryBudget,
-  formatMemoryBytes,
   isMarkdownMemoryPath,
   partitionMemoryFiles,
   splitCommitMessage,
@@ -26,9 +26,9 @@ describe("agentMemory helpers", () => {
   });
 
   it("formats byte sizes and recognizes Markdown extensions", () => {
-    expect(formatMemoryBytes(512)).toBe("512 B");
-    expect(formatMemoryBytes(2_560)).toBe("2.5 KB");
-    expect(formatMemoryBytes(2 * 1024 * 1024)).toBe("2.0 MB");
+    expect(formatFileSize(512)).toBe("512 B");
+    expect(formatFileSize(2_560)).toBe("2.5 KB");
+    expect(formatFileSize(2 * 1024 * 1024)).toBe("2.0 MB");
 
     expect(isMarkdownMemoryPath("MEMORY.md")).toBe(true);
     expect(isMarkdownMemoryPath("notes/pier-repo.MD")).toBe(true);

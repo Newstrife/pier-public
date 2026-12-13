@@ -12,7 +12,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import type { DocCommentAnchorDto } from "@pier/shared/protocol";
+import { docStructure, type DocCommentAnchorDto } from "@pier/shared/protocol";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
@@ -195,9 +195,18 @@ export function extractDocOutline(content: string): DocOutline {
 export function findHeadingForSectionParam(
   headings: readonly DocHeading[],
   section: string | undefined,
+  content?: string,
 ): DocHeading | undefined {
   const trimmed = section?.trim();
   if (trimmed === undefined || trimmed === "") return undefined;
+  // Use the same numbering as "pier doc show --section". Setext headings and the title have no number.
+  if (content !== undefined && /^§[1-9]\d*$/.test(trimmed)) {
+    const entry = docStructure(content).sections[Number(trimmed.slice(1)) - 1];
+    if (!entry) return undefined;
+    // The outline records the start of the line. Markdown records the first # after any indentation.
+    const marker = content.indexOf("#", entry.start);
+    return headings.find((heading) => heading.startOffset === marker);
+  }
   const exact = headings.find((h) => h.slug === trimmed);
   if (exact !== undefined) return exact;
   const lower = trimmed.toLowerCase();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { AttachmentDto } from "@pier/shared/protocol";
 import { SESSION_KEY } from "../session.ts";
 import { createDraftStore, draftStorageKey, EMPTY_DRAFT, type DraftStorage } from "./drafts.ts";
 
@@ -17,6 +18,16 @@ function createMemoryStorage(): DraftStorage & { readonly map: Map<string, strin
   };
 }
 
+const file = new File(["hello"], "log.txt");
+function attachment(name = file.name): AttachmentDto {
+  const id = "bbbbbbbb-2222-4444-8888-111111111111";
+  const path = `/api/attachments/${id}/${name}`;
+  return {
+    id, filename: name, size_bytes: 5, mime: "text/plain", created_at: "", created_by: "me", conversation_id: "#dev",
+    path, markdown: `[${name}](${path})`,
+  };
+}
+
 describe("drafts in conversation message boxes", () => {
   it("keep a channel's draft separate from each thread's", () => {
     const store = createDraftStore();
@@ -30,7 +41,7 @@ describe("drafts in conversation message boxes", () => {
     expect(store.get("#dev:99")).toBe(EMPTY_DRAFT);
   });
 
-  it("drop a draft once its send finishes, and ignore late completions after sign-out", () => {
+  it("drop a draft once its send finishes, and ignore late completions after sign-out", async () => {
     const store = createDraftStore();
     store.write("#dev", "channel note");
     store.write("#dev:12", "reply");
@@ -42,10 +53,11 @@ describe("drafts in conversation message boxes", () => {
     expect(store.get("#dev:12")).toBe(EMPTY_DRAFT);
     expect(store.get("#dev").text).toBe("channel note");
 
-    expect(store.beginUpload("#dev")).toBe(true);
+    const started = store.attach("#dev", file, async () => attachment());
+    expect(store.get("#dev").files[0]?.state).toBe("uploading");
     store.dispose();
     // An upload that finishes after sign-out cannot write into the disposed store.
-    store.endUpload("#dev", { markdown: "![secret](/api/attachments/1/secret.png)" });
+    await started;
     expect(store.get("#dev")).toBe(EMPTY_DRAFT);
   });
 
@@ -58,7 +70,7 @@ describe("drafts in conversation message boxes", () => {
     expect(store.get("#dev:12")).toEqual({
       text: "first reply",
       sending: false,
-      uploading: 0,
+      files: [],
       problem: "Not sent: connection lost.",
       attempt: { content: "first reply", idempotencyKey: "k1" },
     });
@@ -71,7 +83,7 @@ describe("drafts in conversation message boxes", () => {
     expect(edited).toEqual({ content: "updated reply", idempotencyKey: "k3" });
   });
 
-  it("never wipe a newer draft when an earlier in-flight send finishes, and block sending during an upload", () => {
+  it("never wipe a newer draft when an earlier in-flight send finishes, and block sending during an upload", async () => {
     const store = createDraftStore();
     store.write("#dev:12", "old reply");
     const inFlight = store.beginSend("#dev:12", () => "k1")!;
@@ -81,17 +93,19 @@ describe("drafts in conversation message boxes", () => {
     expect(store.get("#dev:12")).toEqual({
       text: "newer reply",
       sending: false,
-      uploading: 0,
+      files: [],
       problem: undefined,
       attempt: undefined,
     });
 
     // While an upload is in flight, sending is held back even across remounts until the upload settles.
-    expect(store.beginUpload("#dev:12")).toBe(true);
+    const upload = store.attach("#dev:12", file, async () => attachment());
     expect(store.beginSend("#dev:12", () => "k2")).toBeUndefined();
-    store.endUpload("#dev:12", { markdown: "[log.txt](/api/attachments/2/log.txt)" });
-    expect(store.get("#dev:12").text).toBe("newer reply\n[log.txt](/api/attachments/2/log.txt)\n");
-    expect(store.beginSend("#dev:12", () => "k2")?.idempotencyKey).toBe("k2");
+    await upload;
+    expect(store.get("#dev:12").text).toBe("newer reply");
+    expect(store.beginSend("#dev:12", () => "k2")).toEqual({
+      content: "newer reply\n\n" + attachment().markdown, idempotencyKey: "k2",
+    });
   });
 
   it("persists drafts and in-flight idempotency keys per actor.id across process kill, isolates actors, and clears on sign-out", () => {
@@ -118,7 +132,7 @@ describe("drafts in conversation message boxes", () => {
     expect(reopened.get("T-53")).toEqual({
       text: "ship it",
       sending: false,
-      uploading: 0,
+      files: [],
       problem: undefined,
       attempt: { content: "ship it", idempotencyKey: "idem-key-1" },
     });
@@ -329,7 +343,7 @@ describe("drafts in conversation message boxes", () => {
     expect(store.get(opsUuid)).toEqual({
       text: "investigate alert",
       sending: false,
-      uploading: 0,
+      files: [],
       problem: undefined,
       attempt: { content: "investigate alert", idempotencyKey: "idem-legacy-1" },
       label: "#ops",
@@ -355,5 +369,76 @@ describe("drafts in conversation message boxes", () => {
     store.failSend("#dev", failed, "Not sent.");
     store.write("#dev", "");
     expect(store.get("#dev")).toBe(EMPTY_DRAFT);
+  });
+});
+
+describe("chat attachments", () => {
+  it("keeps selection order through progress, partial failure, retry and reload, including an attachment-only retry", async () => {
+    const options = { actorId: "a", storage: createMemoryStorage() };
+    const drafts = createDraftStore(options);
+    const pending = Promise.withResolvers<AttachmentDto>();
+    const first = drafts.attach("one", file, async (_, { onProgress }) => {
+      onProgress(45);
+      return pending.promise;
+    });
+    await drafts.attach("one", file, async () => attachment("second.txt"));
+    expect(drafts.get("one").files[0]).toMatchObject({ state: "uploading", percent: 45 });
+    expect(drafts.targets()).toEqual(["one"]);
+    expect(createDraftStore(options).get("one").files.map((f) => f.name)).toEqual(["second.txt"]);
+    pending.reject(new Error("Try again."));
+    await first;
+    expect(drafts.beginSend("one", () => "unused")).toBeUndefined();
+    const failed = drafts.get("one").files[0]!;
+    expect(failed.state).toBe("failed");
+    await drafts.attach("one", file, async () => attachment(), undefined, failed.id);
+    expect(drafts.get("one").text).toBe("");
+    const attempt = drafts.beginSend("one", () => "original")!;
+    expect(attempt.content).toBe(attachment().markdown + "\n" + attachment("second.txt").markdown);
+    drafts.removeFile("one", failed.id);
+    expect(drafts.get("one").files).toHaveLength(2);
+    drafts.failSend("one", attempt, "Lost the response.");
+    const restored = createDraftStore(options);
+    const retry = restored.beginSend("one", () => "new")!;
+    expect(retry).toEqual(attempt);
+    restored.finishSend("one", retry);
+    expect(restored.get("one")).toBe(EMPTY_DRAFT);
+    expect(createDraftStore(options).targets()).toEqual([]);
+  });
+
+  it("cancels only the removed item and ignores its late completion after switching channels", async () => {
+    const drafts = createDraftStore();
+    const pending = Promise.withResolvers<AttachmentDto>();
+    let signal: AbortSignal | undefined;
+    const first = drafts.attach("#old", file, (_, opts) => {
+      signal = opts.signal;
+      return pending.promise;
+    });
+    drafts.adopt("#old", "#new");
+    drafts.write("other", "Elsewhere");
+    await drafts.attach("#new", file, async () => attachment("keep.txt"));
+    drafts.removeFile("#new", drafts.get("#new").files[0]!.id);
+    expect(signal!.aborted).toBe(true);
+    pending.resolve(attachment());
+    await first;
+    expect(drafts.beginSend("#new", () => "k")?.content).toBe(attachment("keep.txt").markdown);
+    expect(drafts.get("other").files).toEqual([]);
+  });
+
+  it("keeps a failed send retryable after removing an oversized file, and rejects remote thumbnail paths in storage", async () => {
+    const storage = createMemoryStorage();
+    const options = { actorId: "me", storage };
+    const drafts = createDraftStore(options);
+    drafts.write("one", "Text");
+    const attempt = drafts.beginSend("one", () => "old")!;
+    drafts.failSend("one", attempt, "Lost response.");
+    const large = { name: "large", size: 26 * 1024 * 1024 } as File;
+    await drafts.attach("one", large, async () => attachment());
+    const failed = drafts.get("one").files[0]!;
+    expect(failed).toMatchObject({ state: "failed", error: "The file exceeds 25 MB." });
+    drafts.removeFile("one", failed.id);
+    expect(drafts.beginSend("one", () => "new")).toEqual(attempt);
+    const remote = { state: "ready", id: "one", size: 2, path: "https://example.org/image", name: "x.png", markdown: "![x](x)" };
+    storage.setItem(draftStorageKey("me"), JSON.stringify({ one: { text: "Text", files: [remote] } }));
+    expect(createDraftStore(options).get("one").files).toEqual([]);
   });
 });

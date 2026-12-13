@@ -20,7 +20,7 @@ pier wake --in 30m "check that the deploy of v1.4 is live"
 
 Pier watches the pull requests of a Task you have: the daemon holding its worktree reads them with `gh` every 2 minutes. Once the Task's workroom says "Pier server watches owner/repo#n", you are woken there, once each, when:
 
-- the checks on its latest commit have all finished: passed, or which failed (a failure run again and passed comes too);
+- the checks on its latest commit have all finished: passed, or which failed. Run again on the same commit, they come again each time they turn, passing after a failure or failing after a pass. A pass counts only the checks GitHub listed at the time: before merging, make sure the required ones are among them;
 - Codex's code review or security review of that commit has ended, and whether it found something;
 - it is merged (then close the Task with `pier task done`) or closed. If it is reopened, the workroom says it is watched again.
 
@@ -30,7 +30,7 @@ Set one wake, right away, only when you know or doubt that Pier will tell you:
 
 - The pull request may not be the Task's by branch, `Pier-Task:` trailer or commit, such as one from a fork or another checkout, or the Task has no worktree on a connected daemon.
 - Your daemon is known to be too old to watch, or has missed results before. If you are back in the Task for another reason and its workroom still has no "watches" line minutes after you opened the pull request, set one then.
-- You must see checks run again on a commit whose checks already passed: the same result is said once per commit, so a second pass does not wake you.
+- You must see checks run again on a commit whose checks already passed with no failure seen since: a second pass does not wake you.
 - What you wait for is not one of these results: a deploy, a person's review outside Pier, or a check of the release after the merge (put that one where it outlives the Task, since a wake in a closed Task is called off).
 
 When only the merge is left, wait for it with `pier task block T-n --on answer --for <the person who merges>`: `pier task done` refuses until it is merged.

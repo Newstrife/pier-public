@@ -41,6 +41,7 @@ import {
 } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
+import { KeepOpenButton, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { Tip } from "./kit.tsx";
 import { bringIntoView } from "./focusMessage.ts";
 import {
@@ -138,7 +139,7 @@ function ThreadParentSubtitle({
 /** Where the page keeps how many replies the threads under a channel's messages have. */
 export const threadsKey = (channel: string) => ["threads", channel] as const;
 
-export interface ThreadProps {
+export type ThreadProps = {
   /** Display parent conversation target the thread is in, such as `#general` or `@keel`. */
   readonly channel: string;
   /** Immutable parent conversation id once loaded, used to pin reads, sends, attachments, and drafts to the original parent. */
@@ -166,8 +167,6 @@ export interface ThreadProps {
   readonly focusReply?: number | undefined;
   /** Known reply counts from the channel's `/threads` summary, if loaded. */
   readonly counts?: ThreadReplyCounts | undefined;
-  /** Expanded across 90% of the main workspace width. */
-  readonly maximized: boolean;
   /** Hidden while another floating pane (such as a message debug trace) temporarily takes its place. */
   readonly hidden?: boolean;
   /** Activity uses the arrow keys to browse rows without moving focus into the reply box. */
@@ -175,9 +174,10 @@ export interface ThreadProps {
   readonly onLocateRoot?: (() => void) | undefined;
   readonly onDebug?: ((message: MessageDto, conversationTarget: string, opener?: HTMLElement | null) => void) | undefined;
   readonly debugMessageId?: string | undefined;
-  onToggleMaximize(): void;
-  onClose(): void;
-}
+} & (
+  | { maximized: boolean; onToggleMaximize(): void; onClose(): void }
+  | { maximized?: never; onToggleMaximize?: never; onClose?: never }
+);
 
 /**
  * The replies under one message of a channel, and the box to reply in, opened
@@ -234,6 +234,7 @@ export function Thread({
   });
 
   const threadId = timeline.data?.conversation?.id;
+  useKeepChatIdentity(channel, channelId, seq, threadId);
   const effectiveArchivedAt = timeline.data?.conversation?.archived_at ?? channelArchivedAt;
   const isArchived = channelArchived || effectiveArchivedAt !== null;
   /** Archived, or looked on at: nothing is written, marked read or woken from here, and it is addressed by id. */
@@ -400,6 +401,66 @@ export function Thread({
     root.data?.by_server === true ? undefined : root.data?.sender_handle,
   );
 
+  const content = missing ? (
+    <p className={PAGE_NOTICE}>{channel} has no message {seq}.</p>
+  ) : failure !== null ? (
+    <p role="alert" className="m-auto p-4 text-sm break-words text-red-700 dark:text-red-400">
+      {messageOf(failure)}
+    </p>
+  ) : timeline.data === undefined || head === undefined ? (
+    <p className={PAGE_NOTICE}>Loading…</p>
+  ) : (
+    <>
+      <MessageList
+        timeline={timeline.data}
+        title={addresses.actionTarget}
+        myId={me.id}
+        actors={actors}
+        onLoadEarlier={onLoadEarlier}
+        onLoadToUnread={onLoadToUnread}
+        onSeen={onSeen}
+        enclosingThreadHash={addresses.copyThreadHash}
+        locateRequest={locateRequest}
+        head={head}
+        onDebug={onDebugReply}
+        debugMessageId={debugMessageId}
+      />
+      {timeline.data.conversation !== undefined && !readOnly && <Wakes target={addresses.actionTarget} />}
+      {lookOn !== undefined ? (
+        <LookOnNotice between={lookOn} />
+      ) : isArchived ? (
+        <ArchivedComposerNotice
+          draftKey={addresses.draftKey}
+          legacyDraftKey={canShowArchivedLegacyDraft ? legacyThreadDraftKey : undefined}
+          archivedAt={effectiveArchivedAt}
+          isThread
+        />
+      ) : (
+        /* Files go to the channel: a thread is seen by exactly those who see it, and may not exist before this reply. */
+        <Composer
+          autoFocus={!keepListFocus}
+          placeholder={composerPlaceholder}
+          hint={`Reply in ${threadTarget(channel, seq)}`}
+          action="Reply"
+          ariaLabel="Reply…"
+          target={addresses.channelAddress}
+          draftKey={addresses.draftKey}
+          draftLabel={threadTarget(channel, seq)}
+          legacyDraftKey={legacyThreadDraftKey}
+          onSend={onSend}
+        />
+      )}
+      <MessageReceiptsDialog
+        message={rootReceiptsOpen ? liveRootMessage : undefined}
+        myId={me.id}
+        actors={actors}
+        openerRef={rootReceiptsOpenerRef}
+        onClose={onCloseRootReceipts}
+      />
+    </>
+  );
+  if (!onClose) return content;
+
   return (
     <SidePane
       ariaLabel={`Thread under message ${seq} of ${channel}`}
@@ -434,6 +495,9 @@ export function Thread({
               <span className="hidden sm:inline">{working.map((run) => `@${run.agent_handle}`).join(", ")}</span>
             </p>
           )}
+          {channelId && liveRootMessage && (
+            <KeepOpenButton compact address={{ parent: lookOn ? channelId : channel, parentId: channelId, seq, threadId, between: lookOn }} />
+          )}
           {onLocateRoot !== undefined && (
             <Tip label={`Show #${seq} in ${channel}`}>
               <button
@@ -459,64 +523,7 @@ export function Thread({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
-      {missing ? (
-        <p className={PAGE_NOTICE}>{channel} has no message {seq}.</p>
-      ) : failure !== null ? (
-        <p role="alert" className="m-auto p-4 text-sm break-words text-red-700 dark:text-red-400">
-          {messageOf(failure)}
-        </p>
-      ) : timeline.data === undefined || head === undefined ? (
-        <p className={PAGE_NOTICE}>Loading…</p>
-      ) : (
-        <>
-          <MessageList
-            timeline={timeline.data}
-            title={addresses.actionTarget}
-            myId={me.id}
-            actors={actors}
-            onLoadEarlier={onLoadEarlier}
-            onLoadToUnread={onLoadToUnread}
-            onSeen={onSeen}
-            enclosingThreadHash={addresses.copyThreadHash}
-            locateRequest={locateRequest}
-            head={head}
-            onDebug={onDebugReply}
-            debugMessageId={debugMessageId}
-          />
-          {timeline.data.conversation !== undefined && !readOnly && <Wakes target={addresses.actionTarget} />}
-          {lookOn !== undefined ? (
-            <LookOnNotice between={lookOn} />
-          ) : isArchived ? (
-            <ArchivedComposerNotice
-              draftKey={addresses.draftKey}
-              legacyDraftKey={canShowArchivedLegacyDraft ? legacyThreadDraftKey : undefined}
-              archivedAt={effectiveArchivedAt}
-              isThread
-            />
-          ) : (
-            /* Files go to the channel: a thread is seen by exactly those who see it, and may not exist before this reply. */
-            <Composer
-              autoFocus={!keepListFocus}
-              placeholder={composerPlaceholder}
-              hint={`Reply in ${threadTarget(channel, seq)}`}
-              action="Reply"
-              ariaLabel="Reply…"
-              target={addresses.channelAddress}
-              draftKey={addresses.draftKey}
-              draftLabel={threadTarget(channel, seq)}
-              legacyDraftKey={legacyThreadDraftKey}
-              onSend={onSend}
-            />
-          )}
-          <MessageReceiptsDialog
-            message={rootReceiptsOpen ? liveRootMessage : undefined}
-            myId={me.id}
-            actors={actors}
-            openerRef={rootReceiptsOpenerRef}
-            onClose={onCloseRootReceipts}
-          />
-        </>
-      )}
+      {content}
     </SidePane>
   );
 }
@@ -594,7 +601,7 @@ function RootMessage({
           )}
         </p>
         <div className="message-prose mt-1">
-          <Markdown text={message.content} mentions={markdownMentions} codeFold={ROOT_CODE_FOLD} />
+          <Markdown chat text={message.content} mentions={markdownMentions} codeFold={ROOT_CODE_FOLD} />
         </div>
         {originTasks !== undefined && originTasks.length > 0 && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

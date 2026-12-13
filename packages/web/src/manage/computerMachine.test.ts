@@ -28,6 +28,8 @@ describe("describeComputerMachine", () => {
       ],
       updated: "Updated 1 min ago",
     });
+    expect(view?.items[0]).toMatchObject({ label: "Memory", value: "8.9 / 16 GB", current: true });
+    expect(view?.items[0]?.usedRatio).toBeCloseTo(8.9 / 16);
     expect(view?.items[0]?.title).toBe("Memory in use of the total: 7.1 GB is still available. Read 10:00.");
     expect(view?.items[1]?.title).toContain("The disk holding ~/.pier");
   });
@@ -36,6 +38,7 @@ describe("describeComputerMachine", () => {
     // 10:00 both read; 10:01 only the disk (memory failed and kept its 10:00 reading); then the computer went away.
     const view = describeComputerMachine(runner({ memory: memory(at("10:00")), disk: disk(at("10:01")) }, false), new Date(at("12:01")), hhmm);
     expect(view?.updated).toBeNull();
+    expect(view?.items.every((item) => !item.current)).toBe(true);
     expect(view?.items.map((item) => [item.text, item.updated])).toEqual([
       ["Memory 8.9 / 16 GB", "Updated 2 h 1 min ago"],
       ["Disk 195 / 494 GB, 299 GB free", "Updated 2 h ago"],
@@ -67,7 +70,7 @@ describe("describeComputerMachine", () => {
     // 100 GB disk, 5 GB reserved for root: 86 used, 9 free is 9.5% of the 95 that may be written.
     const reserved = { path: "/data/pier", total: 100 * GB, used: 86 * GB, free: 9 * GB, read_at: at("10:00") };
     const view = describeComputerMachine(runner({ memory: null, disk: reserved }), new Date(at("10:00")), hhmm);
-    expect(view?.items[0]).toMatchObject({ text: "Disk 86 / 100 GB, 9 GB free", low: true });
+    expect(view?.items[0]).toMatchObject({ label: "Disk 91%", value: "9 GB free", text: "Disk 86 / 100 GB, 9 GB free", usedRatio: 86 / 95, low: true });
   });
 
   it("switches units for small and large amounts", () => {

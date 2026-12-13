@@ -15,6 +15,20 @@ import {
 } from "./pierRefs.ts";
 
 describe("pierRefs remark plugin", () => {
+  it("keeps an outline number on a Doc link without guessing sections in code, messages or dotted labels", () => {
+    const text = "见 D-74 §2 和 D-7§13。D-4 §4.2, D-5 §0, D-6:4 §2, T-7 §8, `D-3 §1`, [D-2 §4](#/d/D-2?section=notes)";
+    const html = renderToStaticMarkup(createElement(Markdown, { text }));
+    expect([...html.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, url, label]) => [url, label])).toEqual([
+      ["#/d/D-74?section=%C2%A72", "D-74 §2"],
+      ["#/d/D-7?section=%C2%A713", "D-7§13"],
+      ["#/d/D-4", "D-4"],
+      ["#/d/D-5", "D-5"],
+      ["#/t/D-6?m=4", "D-6:4"],
+      ["#/t/T-7", "T-7"],
+      ["#/d/D-2?section=notes", "D-2 §4"],
+    ]);
+  });
+
   it("turns standalone T-n and D-n mentions in plain text and CJK prose into inline tag links", () => {
     const html = renderToStaticMarkup(
       createElement(Markdown, {

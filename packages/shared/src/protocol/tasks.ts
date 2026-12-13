@@ -533,6 +533,22 @@ export interface TaskDayResponse {
   readonly release_tracked: boolean;
 }
 
+/** The last seven calendar days through the selected date, available to the owner's web session. */
+export interface TaskTrendDay {
+  readonly date: string;
+  readonly done: number;
+  readonly merged: number;
+  readonly truncated: boolean;
+  readonly asks: number;
+  readonly waited_ms: number;
+}
+
+export interface TaskTrendsResponse {
+  readonly days: readonly TaskTrendDay[];
+  /** Formal requests for the viewer on the selected day, including requests still open at the cutoff. */
+  readonly by_agent: readonly { readonly handle: string; readonly asks: number; readonly waited_ms: number }[];
+}
+
 /** `GET /api/tasks`: newest first. */
 export interface TasksResponse {
   readonly tasks: readonly TaskDto[];

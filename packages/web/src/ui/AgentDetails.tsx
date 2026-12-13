@@ -80,6 +80,7 @@ function useRefreshWhenWakePauseEnds(wakePausedUntil: string | null): void {
 
 export interface AgentDetailsProps {
   readonly handle: string;
+  readonly manageHref?: string;
   readonly actor?: ActorDto | undefined;
   readonly maximized: boolean;
   readonly hidden?: boolean;
@@ -87,14 +88,10 @@ export interface AgentDetailsProps {
   onClose(): void;
 }
 
-/**
- * Right-hand `SidePane` beside a direct conversation with an agent: sticky header with resize,
- * maximize/restore, and close/back controls, plus tabbed navigation across `Overview` (identity,
- * health alerts, current work, configuration), `Runs` (per-turn usage, live/ended transcripts,
- * side questions), `Usage` (token composition and Task/conversation spend), and `Memory`.
- */
+/** Agent details can open from a direct conversation or from a computer on Manage. */
 export function AgentDetails({
   handle,
+  manageHref,
   actor,
   maximized,
   hidden = false,
@@ -126,8 +123,8 @@ export function AgentDetails({
           </p>
         ) : undefined
       }
-      backHref={hashForTarget(`@${handle}`)}
-      backLabel={`Back to @${handle}`}
+      backHref={manageHref ?? hashForTarget(`@${handle}`)}
+      backLabel={manageHref?.startsWith("#/today") ? "Back to Today" : manageHref ? "Back to Manage" : `Back to @${handle}`}
       maximized={maximized}
       maximizeLabel={`Maximize details of @${handle}`}
       restoreLabel={`Restore details width of @${handle}`}

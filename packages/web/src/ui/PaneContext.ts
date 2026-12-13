@@ -3,7 +3,7 @@ import { createContext, useContext, type Dispatch, type SetStateAction } from "r
 import type { MessageDto } from "@pier/shared/protocol";
 import type { PaneRoute } from "../paneRoute.ts";
 
-interface WorkspacePane extends PaneRoute {
+export interface WorkspacePane extends PaneRoute {
   readonly docked: boolean;
   readonly maximized: boolean;
   readonly floating: boolean;
@@ -23,6 +23,8 @@ export function subscribePaneLayout(notify: () => void): () => void {
 }
 
 export const PaneContext = createContext<WorkspacePane | null>(null);
+export type ChatCover = "none" | "main" | "all";
+export const ChatCoverContext = createContext<ChatCover>("none");
 export const InsidePane = createContext(false);
 export function usePane(): WorkspacePane {
   const pane = useContext(PaneContext);
@@ -34,5 +36,7 @@ export function usePane(): WorkspacePane {
 export function usePaneCovered(): boolean {
   const pane = useContext(PaneContext);
   const inside = useContext(InsidePane);
+  const cover = useContext(ChatCoverContext);
+  if (cover === "all" || (cover === "main" && !inside)) return true;
   return inside ? Boolean(pane?.trace) : Boolean(pane?.floating);
 }

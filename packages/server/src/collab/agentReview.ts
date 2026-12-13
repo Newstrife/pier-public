@@ -16,6 +16,7 @@ import { BY_SERVER } from "../messages/byServer.ts";
 import { annotateMergedPrs, type RuntimeRelease } from "../release.ts";
 import { prId } from "../tasks/prWatch.ts";
 import { readEvent } from "../tasks/taskFlow.ts";
+import { runElapsedMs } from "../usage/workspaceUsage.ts";
 import { costOf, countsOfRun, sumCosts, sumTokens, type Counts } from "../usage/cost.ts";
 import { excerptOf, readReaches, type CollabRead, type Place, type Reach, type WorkroomEvent } from "./collab.ts";
 
@@ -94,7 +95,7 @@ async function addUsage(tx: DbTx, reader: Actor, since: Date, until: Date, byId:
     const facts = row.facts;
     const start = run.start.toISOString();
     if (!facts.last_run || facts.last_run < start) facts.last_run = start;
-    facts.elapsed_ms += Math.max(0, Math.min((run.end ?? until).getTime(), until.getTime()) - run.start.getTime());
+    facts.elapsed_ms += runElapsedMs(run.start, run.end, until);
     if (run.status === "failed") facts.failed_runs++;
     if (!run.visible) facts.hidden_runs++;
     else row.tokensByRoom.set(run.room, (row.tokensByRoom.get(run.room) ?? 0) + counts.input + counts.output);

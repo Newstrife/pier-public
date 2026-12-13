@@ -7,12 +7,13 @@
  */
 
 import { SESSION_KEY } from "../session.ts";
-import { nextAttempt, type SendAttempt } from "./sendAttempt.ts";
+import { canSubmitDraft, draftContent, hasLocalFiles, oversize, savedFiles, type DraftFile, type ReadyFile, type Upload } from "./draftFiles.ts";
+import { nextAttempt, randomKey, type SendAttempt } from "./sendAttempt.ts";
 
 export interface Draft {
   readonly text: string;
   readonly sending: boolean;
-  readonly uploading: number;
+  readonly files: readonly DraftFile[];
   readonly problem: string | undefined;
   readonly attempt: SendAttempt | undefined;
   /** Human-readable target label (e.g. `#ops` or `#ops:5`) for UUID-keyed drafts shown in the offline shell. */
@@ -22,13 +23,13 @@ export interface Draft {
 export const EMPTY_DRAFT: Draft = {
   text: "",
   sending: false,
-  uploading: 0,
+  files: [],
   problem: undefined,
   attempt: undefined,
 };
 
 const isEmpty = (draft: Draft): boolean =>
-  draft.text === "" && !draft.sending && draft.uploading === 0 && draft.problem === undefined && draft.attempt === undefined;
+  draft.text === "" && !draft.sending && draft.files.length === 0 && draft.problem === undefined && draft.attempt === undefined;
 
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -64,6 +65,7 @@ export function clearPersistedDrafts(actorId: string, storage: DraftStorage | un
 }
 
 interface PersistedDraftEntry {
+  readonly files?: readonly ReadyFile[];
   readonly text: string;
   readonly attempt?: SendAttempt | undefined;
   readonly label?: string | undefined;
@@ -106,11 +108,12 @@ function parsePersistedEntries(raw: string | null): PersistedDrafts {
           ? { content: rawAttempt.content, idempotencyKey: rawAttempt.idempotencyKey }
           : undefined;
       const label = typeof entry.label === "string" && entry.label !== "" && entry.label !== target ? entry.label : undefined;
-      if (text === "" && attempt === undefined) continue;
+      const files = savedFiles(entry.files);
+      if (text === "" && files.length === 0 && attempt === undefined) continue;
       loaded.set(target, {
         text,
         sending: false,
-        uploading: 0,
+        files,
         problem: undefined,
         attempt,
         ...(label === undefined ? {} : { label }),
@@ -137,12 +140,14 @@ function serializePersistedEntries(
   }
   for (const [target, draft] of held) {
     const matchingAttempt =
-      draft.attempt !== undefined && (draft.sending || draft.attempt.content === draft.text.trim())
+      draft.attempt !== undefined && (draft.sending || draft.attempt.content === draftContent(draft).trim())
         ? draft.attempt
         : undefined;
-    if (draft.text === "" && matchingAttempt === undefined) continue;
+    const files = draft.files.filter((item) => item.state === "ready");
+    if (draft.text === "" && files.length === 0 && matchingAttempt === undefined) continue;
     entries[target] = {
       text: draft.text,
+      ...(files.length === 0 ? {} : { files }),
       ...(matchingAttempt === undefined ? {} : { attempt: matchingAttempt }),
       ...(draft.label === undefined || draft.label === target ? {} : { label: draft.label }),
     };
@@ -160,11 +165,10 @@ export interface DraftStore {
   /** Human-readable display label for a draft key (falling back to the key itself). */
   labelOf(target: string): string;
   write(target: string, text: string, label?: string): void;
-  setProblem(target: string, problem: string | undefined): void;
-  /** Starts an attachment upload if no message is sending; returns false when refused. */
-  beginUpload(target: string, label?: string): boolean;
-  /** Finishes one attachment upload, optionally inserting `markdown` at `at` (or the end) or recording `problem`. */
-  endUpload(target: string, result: { readonly markdown: string; readonly at?: number | undefined } | { readonly problem?: string | undefined }): void;
+  discard(target: string): void;
+  /** Reserve a position immediately, even when another file will finish first. */
+  attach(target: string, file: File, upload: Upload, label?: string, retryId?: string): Promise<void>;
+  removeFile(target: string, id: string): void;
   /** Starts sending the trimmed draft if non-empty and nothing is sending or uploading; returns the attempt. */
   beginSend(target: string, newKey: () => string): SendAttempt | undefined;
   /** Records that `attempt` was stored: clears the draft unless newer text was written meanwhile. */
@@ -228,11 +232,11 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
   };
   const listeners = new Map<string, Set<() => void>>();
   const globalListeners = new Set<() => void>();
-  let cachedTargets: readonly string[] = [...held.entries()].filter(([, d]) => d.text !== "").map(([t]) => t);
+  let cachedTargets: readonly string[] = [...held.entries()].filter(([, d]) => d.text !== "" || d.files.length > 0).map(([t]) => t);
   let disposed = false;
 
   const updateCachedTargets = (): boolean => {
-    const next = [...held.entries()].filter(([, d]) => d.text !== "").map(([t]) => t);
+    const next = [...held.entries()].filter(([, d]) => d.text !== "" || d.files.length > 0).map(([t]) => t);
     if (next.length === cachedTargets.length && next.every((value, idx) => value === cachedTargets[idx])) {
       return false;
     }
@@ -259,8 +263,15 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
     }
   };
 
+  const cancelUploads = () => {
+    for (const draft of held.values()) {
+      for (const item of draft.files) if (item.state === "uploading") item.controller.abort();
+    }
+  };
+
   const detachAfterExternalSignOut = (): void => {
     disposed = true;
+    cancelUploads();
     const targets = [...held.keys()];
     held.clear();
     for (const target of targets) notify(target);
@@ -322,55 +333,70 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
         ...current,
         text,
         problem: undefined,
-        ...(text === "" && !current.sending ? { attempt: undefined } : {}),
+        ...(text === "" && current.files.length === 0 && !current.sending ? { attempt: undefined } : {}),
         ...(effectiveLabel === undefined ? {} : { label: effectiveLabel }),
       });
     },
-    setProblem(asked, problem) {
-      const target = to(asked);
+    discard(asked) {
       if (disposed) return;
-      const current = held.get(target) ?? EMPTY_DRAFT;
-      if (current.problem === problem) return;
-      put(target, { ...current, problem });
-    },
-    beginUpload(asked, label) {
       const target = to(asked);
-      if (disposed) return false;
-      if (!sessionStillMatches()) {
-        detachAfterExternalSignOut();
-        return false;
-      }
-      const current = held.get(target) ?? EMPTY_DRAFT;
-      if (current.sending) {
-        put(target, { ...current, problem: "Attach the file once the message has gone." });
-        return false;
-      }
-      const effectiveLabel = label !== undefined && label !== target ? label : current.label;
-      put(target, {
-        ...current,
-        uploading: current.uploading + 1,
-        problem: undefined,
-        ...(effectiveLabel === undefined ? {} : { label: effectiveLabel }),
-      });
-      return true;
+      const draft = held.get(target);
+      if (draft === undefined || draft.sending) return;
+      for (const item of draft.files) if (item.state === "uploading") item.controller.abort();
+      put(target, EMPTY_DRAFT);
     },
-    endUpload(asked, result) {
-      const target = to(asked);
+    removeFile(asked, id) {
       if (disposed) return;
+      const target = to(asked);
+      const draft = held.get(target);
+      if (draft === undefined || draft.sending) return;
+      const item = draft.files.find((entry) => entry.id === id);
+      if (item === undefined) return;
+      if (item.state === "uploading") item.controller.abort();
+      const files = draft.files.filter((entry) => entry !== item);
+      put(target, { ...draft, files, problem: undefined, attempt: item.state === "ready" ? undefined : draft.attempt });
+    },
+    async attach(asked, file, upload, label, retryId) {
+      if (disposed) return;
+      const target = to(asked);
       const current = held.get(target) ?? EMPTY_DRAFT;
-      const uploading = Math.max(0, current.uploading - 1);
-      if ("markdown" in result) {
-        if (current.sending) {
-          put(target, { ...current, uploading, problem: "Attach the file once the message has gone." });
-          return;
-        }
-        const at = result.at === undefined ? current.text.length : Math.max(0, Math.min(result.at, current.text.length));
-        const before = current.text.slice(0, at);
-        const after = current.text.slice(at);
-        const text = `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${result.markdown}\n${after}`;
-        put(target, { ...current, uploading, text, problem: undefined });
-      } else {
-        put(target, { ...current, uploading, ...(result.problem === undefined ? {} : { problem: result.problem }) });
+      if (current.sending) return;
+      const retry = current.files.find((item) => item.id === retryId);
+      if (retryId !== undefined && (retry?.state !== "failed" || retry.file !== file)) return;
+      const id = retryId ?? randomKey();
+      const info = { id, name: file.name || "file", size: file.size };
+      const controller = new AbortController();
+      const error = oversize(info);
+      const entry: DraftFile = error === undefined
+        ? { ...info, state: "uploading", file, controller, percent: 0 }
+        : { ...info, state: "failed", file, error };
+      const files = retry === undefined ? [...current.files, entry] : current.files.map((item) => item === retry ? entry : item);
+      put(target, { ...current, files, problem: undefined, label: label ?? current.label });
+      if (error !== undefined || disposed) return;
+
+      // Progress is local to this tab. Only successful uploads have a link we can restore after a reload.
+      const update = (next: DraftFile) => {
+        if (disposed || controller.signal.aborted) return;
+        const key = to(asked);
+        const draft = held.get(key);
+        if (draft === undefined) return;
+        const active = draft.files.find((item) => item.id === id);
+        if (active?.state !== "uploading" || active.controller !== controller) return;
+        const updated = { ...draft, files: draft.files.map((item) => item === active ? next : item) };
+        if (next.state === "uploading") {
+          if (active.percent === next.percent) return;
+          held.set(key, updated);
+          notify(key);
+        } else put(key, updated);
+      };
+      try {
+        const result = await upload(file, {
+          signal: controller.signal,
+          onProgress: (percent) => update({ ...info, state: "uploading", file, controller, percent }),
+        });
+        update({ id, state: "ready", name: result.filename, size: result.size_bytes, path: result.path, markdown: result.markdown });
+      } catch (failure) {
+        update({ ...info, state: "failed", file, error: failure instanceof Error ? failure.message : String(failure) });
       }
     },
     beginSend(asked, newKey) {
@@ -381,8 +407,8 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
         return undefined;
       }
       const current = held.get(target) ?? EMPTY_DRAFT;
-      const content = current.text.trim();
-      if (content === "" || current.sending || current.uploading > 0) return undefined;
+      if (current.sending || !canSubmitDraft(current)) return undefined;
+      const content = draftContent(current).trim();
       const attempt = nextAttempt(current.attempt, content, newKey);
       // Persisted synchronously before the HTTP request leaves so a dropped response or killed app preserves the key.
       put(target, { ...current, sending: true, problem: undefined, attempt });
@@ -393,10 +419,10 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
       if (disposed) return;
       const current = held.get(target);
       if (current === undefined || current.attempt !== attempt) return;
-      if (current.text.trim() !== attempt.content) {
-        put(target, { ...current, sending: false, attempt: undefined });
+      if (draftContent(current).trim() !== attempt.content) {
+        put(target, { ...current, sending: false, files: [], attempt: undefined });
       } else {
-        put(target, { ...EMPTY_DRAFT, uploading: current.uploading });
+        put(target, EMPTY_DRAFT);
       }
     },
     failSend(asked, attempt, problem) {
@@ -444,15 +470,15 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
         return false;
       }
       const source = held.get(from);
-      if (source === undefined || source.text === "" || source.sending || source.uploading > 0) return false;
+      if (source === undefined || !canSubmitDraft(source) || source.sending) return false;
       const existing = held.get(into);
-      if (existing?.sending === true || (existing?.uploading ?? 0) > 0) return false;
+      if (existing?.sending === true || (existing !== undefined && hasLocalFiles(existing))) return false;
       const effectiveLabel = label !== undefined && label !== into ? label : existing?.label;
       if (existing === undefined || isEmpty(existing)) {
         held.set(into, {
           text: source.text,
           sending: false,
-          uploading: 0,
+          files: source.files,
           problem: undefined,
           attempt: source.attempt,
           ...(effectiveLabel === undefined ? {} : { label: effectiveLabel }),
@@ -461,6 +487,7 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
         const separator = existing.text === "" || existing.text.endsWith("\n") ? "" : "\n";
         held.set(into, {
           ...existing,
+          files: [...existing.files, ...source.files],
           text: `${existing.text}${separator}${source.text}`,
           problem: undefined,
           attempt: undefined,
@@ -495,12 +522,12 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
       // ends it clears the draft where it now is rather than leave the copy to be shown, and sent, again.
       for (const [from, into] of movedThere) {
         const local = held.get(from);
-        if (local === undefined || (!local.sending && local.uploading === 0)) continue;
+        if (local === undefined || (!local.sending && !hasLocalFiles(local))) continue;
         const copy = fresh.get(into);
         const same =
           copy === undefined ||
           (copy.attempt !== undefined && copy.attempt.idempotencyKey === local.attempt?.idempotencyKey) ||
-          copy.text === local.text;
+          draftContent(copy) === draftContent(local);
         if (!same || (held.get(into)?.sending ?? false)) continue;
         held.delete(from);
         held.set(into, local);
@@ -511,7 +538,7 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
       }
       for (const target of affected) {
         const local = held.get(target);
-        if (local?.sending || (local?.uploading ?? 0) > 0) continue;
+        if (local?.sending || (local !== undefined && hasLocalFiles(local))) continue;
         // Another tab moved it, its channel renamed: what this tab shows under the old target follows. A target that
         // holds a draft there is where drafts are now: a move away from it this tab still remembers (the channel was
         // renamed back since) no longer holds, or the two moves would hide the draft between them.
@@ -533,6 +560,7 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
     },
     dispose({ clearPersisted = true }: DisposeDraftStoreOptions = {}) {
       disposed = true;
+      cancelUploads();
       const targets = [...held.keys()];
       held.clear();
       if (clearPersisted && storage !== undefined && storageKey !== undefined) {

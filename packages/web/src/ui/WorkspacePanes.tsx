@@ -5,6 +5,8 @@ import { withMessage } from "../routeHash.ts";
 import { paneHref, paneRoute, traceHash } from "../paneRoute.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, threadOf } from "../routes.ts";
 import { LINK } from "./bits.tsx";
+import { KeptChatHost } from "./KeptChatHost.tsx";
+import { KeepDetailOpen } from "./KeepOpen.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
@@ -101,7 +103,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     if (link) {
       const href = link.getAttribute("href")!;
       const kind = link.dataset.paneLink;
-      if (kind !== undefined && (kind === "thread" || wide) && paneHref(base, href)) {
+      if (kind !== undefined && (kind === "thread" || kind === "today" || wide) && paneHref(base, href)) {
         event.preventDefault();
         show(href, link);
       }
@@ -120,9 +122,10 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   const onToggleMaximize = () => setMaximized((now) => !now);
   const shell = { maximized, onToggleMaximize, onClose: close };
   const source = placeFromHash(base);
-  if (!source || !["activity", "board", "conversation", "doc", "debug"].includes(source.kind)) return children;
-  const backLabel = source.kind === "board" ? "Back to Board" : source.kind === "activity"
-    ? "Back to Activity" : source.kind === "conversation" ? `Back to ${source.target}` : source.kind === "debug" ? "Back to Debug" : "Back to Doc";
+  const supportsPanes = source && ["today", "activity", "board", "conversation", "doc", "debug", "manage"].includes(source.kind);
+  const backLabel = source?.kind === "today" ? "Back to Today" : source?.kind === "board" ? "Back to Board"
+    : source?.kind === "activity" ? "Back to Activity" : source?.kind === "conversation" ? `Back to ${source.target}`
+    : source?.kind === "debug" ? "Back to Debug" : "Back to Doc";
   const href = detail?.kind === "doc" ? hashForDoc(detail.ref, detail.section) : detail ? withMessage(hashForTarget(detail.target), detail.message) : "";
   const title = detail?.kind === "doc" ? detail.ref : detail?.target ?? "";
   const isThread = detail?.kind === "conversation" && threadOf(detail.target) !== undefined;
@@ -130,7 +133,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     <Conversation key={detail.target} target={detail.target} taskView={detail.flow ? "flow" : "conversation"} focusMessage={detail.message} asDetail />
   );
 
-  return (
+  const workspace = supportsPanes ? (
     <PaneContext value={context}>
       <div
         data-pane-workspace
@@ -140,7 +143,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
         }}
         onClick={onClick}
       >
-        {source?.kind === "conversation" ? children : (
+        {source.kind === "today" || source.kind === "conversation" || source.kind === "manage" ? children : (
           <div className={`min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>{children}</div>
         )}
         {task && (
@@ -155,7 +158,12 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
             key={title} ariaLabel={`Details of ${title}`} title={title}
             backHref={base} backLabel={backLabel} hidden={Boolean(trace)}
             maximizeLabel={`Maximize ${title}`} restoreLabel={`Restore ${title} width`} closeLabel={`Close ${title}`}
-            headerExtra={<a href={href} className={`mr-1 text-xs ${LINK}`}>Open</a>}
+            headerExtra={
+              <>
+                {detail.kind === "conversation" && <KeepDetailOpen target={detail.target} />}
+                <a href={href} className={`mr-1 text-xs ${LINK}`}>Open</a>
+              </>
+            }
             {...shell}
           >
             {detail.kind === "doc" ? (
@@ -173,5 +181,6 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
         )}
       </div>
     </PaneContext>
-  );
+  ) : children;
+  return <KeptChatHost hash={hash} pane={context}>{workspace}</KeptChatHost>;
 }

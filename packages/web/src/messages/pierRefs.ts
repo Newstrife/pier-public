@@ -20,7 +20,7 @@ import {
   type MessageDto,
 } from "@pier/shared/protocol";
 
-import { hashForRef, hashForTarget, splitHashQuery, targetFromHash } from "../routeHash.ts";
+import { hashForDoc, hashForRef, hashForTarget, splitHashQuery, targetFromHash } from "../routeHash.ts";
 import { isAutolinkTail } from "./autolinkEnd.ts";
 import { MENTION_PATTERN_SOURCE } from "./mention.ts";
 
@@ -146,6 +146,12 @@ function resolveMatchedRef(
   }
   const ref = refOfMatch(match);
   if (ref === undefined) return undefined;
+  // Keep the section with its Doc. A decimal such as §4.2 is a heading label, not an outline number.
+  if (ref.kind === "doc" && ref.seq === undefined && match.input !== undefined && match.index !== undefined) {
+    const tail = match.input.slice(match.index + match[0].length);
+    const section = /^[ \t]*(§[1-9]\d*)(?!\w|\.\d)/.exec(tail);
+    if (section) return { label: match[0] + section[0], href: hashForDoc(`D-${ref.number}`, section[1]) };
+  }
   // A whole channel links only when the workspace knows it, so `#123` or `#todo` in prose stays text.
   if (ref.kind === "channel" && ref.seq === undefined && (knownChannels === undefined || !knownChannels.has(ref.name))) return undefined;
   const href = hashForRef(ref, viewer);

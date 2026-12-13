@@ -20,7 +20,7 @@ import {
   type WorkspaceUsageSeriesDto,
 } from "@pier/shared/protocol";
 
-import { requireOwnerOrAgent } from "../auth/permissions.ts";
+import { requireOwnerOrAgent, requireOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, runners, runs, type ModelTokens } from "../db/schema.ts";
@@ -336,13 +336,37 @@ class DimensionAccumulator {
   }
 }
 
+/** The review and Today count the lifetime of every Run that started in the window, including idle time. */
+export function runElapsedMs(start: Date, end: Date | null, until: Date): number {
+  return Math.max(0, Math.min((end ?? until).getTime(), until.getTime()) - start.getTime());
+}
+
+interface UsageQuery {
+  readonly period?: string | undefined;
+  readonly tz?: string | undefined;
+  readonly ending?: string | undefined;
+}
+
+/** The date must round-trip. A calendar can skip a day when its zone changes. */
+export function reportDay(day: string, formatter: Intl.DateTimeFormat, now: Date): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < "1000-01-01" || day > wallPartsInZone(now, formatter).dateKey ||
+      shiftDateKey(day, 0) !== day || wallPartsInZone(startOfDayInZone(day, formatter), formatter).dateKey !== day) {
+    throw new InvalidRequestError("Choose an existing calendar day up to today.");
+  }
+  return day;
+}
+
 export async function getWorkspaceUsage(
   db: DbPool,
   caller: Actor,
-  options: { readonly period?: string | undefined; readonly tz?: string | undefined } = {},
+  options: UsageQuery = {},
   now = new Date(),
 ): Promise<WorkspaceUsageResponse> {
-  // Totals by day, model, agent, runtime and machine: no conversation in it, so every agent reads it (T-408).
+  if (options.ending !== undefined) {
+    requireOwnerWebSession(caller, "Only the signed-in owner can read dated usage with Run times.");
+    if (options.period !== "7d") throw new InvalidRequestError("Dated usage requires period=7d.");
+  }
+  // The original undated report contains no conversation data and remains available to every agent (T-408).
   requireOwnerOrAgent(caller, "Only the owner, or an agent, may read the workspace's usage.");
   return await db.transaction(async (tx) => await readWorkspaceUsage(tx, options, now), {
     isolationLevel: "repeatable read",
@@ -352,14 +376,14 @@ export async function getWorkspaceUsage(
 
 async function readWorkspaceUsage(
   db: DbTx,
-  options: { readonly period?: string | undefined; readonly tz?: string | undefined },
+  options: UsageQuery,
   now: Date,
 ): Promise<WorkspaceUsageResponse> {
   const period = parseWorkspaceUsagePeriod(options.period);
   const { timeZone, formatter } = parseUsageTimeZone(options.tz);
   const dayCount = PERIOD_DAYS[period];
 
-  const todayKey = wallPartsInZone(now, formatter).dateKey;
+  const todayKey = options.ending === undefined ? wallPartsInZone(now, formatter).dateKey : reportDay(options.ending, formatter, now);
   const dateKeys = Array.from({ length: dayCount }, (_, index) => shiftDateKey(todayKey, index - (dayCount - 1)));
   const firstDayKey = dateKeys[0]!;
   const tomorrowKey = shiftDateKey(todayKey, 1);
@@ -370,6 +394,7 @@ async function readWorkspaceUsage(
     .select({
       id: runs.id,
       startedAt: runs.startedAt,
+      endedAt: runs.endedAt,
       agentHandle: actors.handle,
       agentDisplayName: actors.displayName,
       agentAvatarSeed: actors.avatarSeed,
@@ -398,6 +423,11 @@ async function readWorkspaceUsage(
   const runtimes = new DimensionAccumulator();
   const computers = new DimensionAccumulator();
 
+  const elapsed = new Map<string, number>();
+  const dayEnds = new Map(options.ending === undefined ? [] : dateKeys.map((date) => {
+    const end = startOfDayInZone(shiftDateKey(date, 1), formatter);
+    return [date, end < now ? end : now] as const;
+  }));
   for (const row of found) {
     const rawDateKey = wallPartsInZone(row.startedAt, formatter).dateKey;
     const dateKey = dayContributions.has(rawDateKey)
@@ -405,6 +435,11 @@ async function readWorkspaceUsage(
       : rawDateKey < firstDayKey
         ? firstDayKey
         : todayKey;
+    const agentKey = `agent:${row.agentHandle}`;
+    if (options.ending !== undefined) {
+      const key = dateKey + ":" + agentKey;
+      elapsed.set(key, (elapsed.get(key) ?? 0) + runElapsedMs(row.startedAt, row.endedAt, dayEnds.get(dateKey)!));
+    }
     const counts = countsOfRun(row);
     const byModel = row.usageByModel ?? [];
     const cost = costOf({ counts, byModel }, row.priceVersion);
@@ -420,7 +455,7 @@ async function readWorkspaceUsage(
     agents.add(
       dateKey,
       {
-        key: `agent:${row.agentHandle}`,
+        key: agentKey,
         dimension: "agent",
         model: null,
         agent_handle: row.agentHandle,
@@ -485,7 +520,9 @@ async function readWorkspaceUsage(
     date,
     total: summaryOf(dayContributions.get(date) ?? []),
     by_model: models.daySlices(date),
-    by_agent: agents.daySlices(date),
+    by_agent: options.ending === undefined ? agents.daySlices(date) : agents.daySlices(date).map((slice) => ({
+      ...slice, elapsed_ms: elapsed.get(date + ":" + slice.key) ?? 0,
+    })),
     by_runtime: runtimes.daySlices(date),
     by_computer: computers.daySlices(date),
   }));

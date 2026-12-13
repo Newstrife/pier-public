@@ -216,8 +216,8 @@ export function TaskWaitingBox({
         )}
       </div>
       {shownText !== null && (
-        <div className="message-prose mt-1.5 min-w-0 break-words">
-          <Markdown text={shownText} />
+        <div className="request-prose mt-1.5">
+          <Markdown text={shownText} tldr />
         </div>
       )}
       {asksQuestions && deciding === undefined && (

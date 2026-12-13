@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { eq } from "drizzle-orm";
 
-import type { LimitResetOutcome, LimitResetResponse, RuntimeUsageDto, RuntimeUsageResponse, ServerFrame } from "@pier/shared/protocol";
+import type { RunnersResponse, LimitResetOutcome, LimitResetResponse, RuntimeUsageDto, RuntimeUsageResponse, ServerFrame } from "@pier/shared/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Actor } from "../auth/tokens.ts";
@@ -588,6 +588,35 @@ describe("spending a limit reset", () => {
 });
 
 describe("over HTTP", () => {
+  it("lists only saved windows, never starts a runtime and retires a spent snapshot", async () => {
+    const { usage, sent, clock, answer } = usageWith();
+    const api = apiClient(createApp({ db: database.db, isDraining: () => false, runtimeUsage: usage }));
+    const url = "/api/runners?usage=cached";
+    const listed = async () => (await api.call<RunnersResponse>(workspace.owner.token, "GET", url))
+      .body.usage!.filter((item) => item.runner_id === workspace.runnerId);
+    expect((await api.call(workspace.agent.token, "GET", url)).status).toBe(403);
+    expect(await listed()).toEqual([]);
+    expect(sent).toHaveLength(0);
+    const first = await usage.read(owner, workspace.runnerId, "codex", { refresh: false });
+    const summary = { runner_id: workspace.runnerId, runtime: "codex", read_at: first.read_at, windows: CODEX.windows };
+    expect((await api.call(workspace.owner.token, "GET", "/api/runners")).body).not.toHaveProperty("usage");
+    expect(await listed()).toEqual([summary]);
+    expect(sent).toHaveLength(1);
+    const restarted = usageWith({ connected: [] });
+    await restarted.usage.read(owner, workspace.runnerId, "codex", { refresh: false });
+    expect(await restarted.usage.cached(owner)).toContainEqual(summary);
+    expect(restarted.sent).toHaveLength(0);
+    clock.now += 60_000;
+    answer.usage = () => ({ status: "unavailable", reason: "The runtime timed out." });
+    await usage.read(owner, workspace.runnerId, "codex", { refresh: true });
+    expect(await listed()).toEqual([{ ...summary, refresh_failed: true }]);
+    await usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: randomUUID() });
+    expect(await listed()).toEqual([]);
+    // A second reader may still have the same snapshot in memory when the first reader spends a reset.
+    expect(await restarted.usage.cached(owner)).not.toContainEqual(summary);
+    expect(await usageWith().usage.cached(owner)).not.toContainEqual(summary);
+  });
+
   it("is read with GET and spent with POST, and refused with the codes a page acts on", async () => {
     const { usage } = usageWith();
     const api = apiClient(createApp({ db: database.db, isDraining: () => false, runtimeUsage: usage, isRunnerOnline: () => true }));

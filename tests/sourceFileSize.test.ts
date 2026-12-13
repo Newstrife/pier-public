@@ -75,7 +75,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-217: an agent's Runtime choice in its edit form, and the note on what switching does.
   // T-239: archived agents listed apart, and Archive… in the edit form; both live in ManageAgentArchive.tsx.
   "packages/web/src/ui/ManageAgents.tsx": 973,
-  "packages/web/src/ui/ManageComputers.tsx": 1084,
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.
   "packages/web/src/ui/MessageList.tsx": 1979,
   "packages/web/src/ui/Runs.tsx": 956,

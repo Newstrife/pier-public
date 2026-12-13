@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { TaskDayEntryDto, TaskDto } from "@pier/shared/protocol";
@@ -7,11 +8,18 @@ import { arrangeBoard, waitsOnMe, type HomeFilterValue } from "../tasks/board.ts
 import { waitAge } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { arrangeDay, dayProjects, needsAttention, ROWS_PER_PROJECT, stuckLabel, type DayGroup } from "../tasks/today.ts";
-import { calendarDayKey, daySpan, formatDateKeyDay, formatHourMinute, shiftDateKey } from "../time.ts";
+import { calendarDayKey, daySpan, formatDateKeyDay, formatDateKeyShort, formatFullDateTime, formatHourMinute, shiftDateKey, shortZoneLabel } from "../time.ts";
 import { ALERT, Avatar, BackLink, CHIP, HEADER, Icon, ICON_BUTTON, QUIET_BUTTON, REF, TONE, FILTER_SELECT } from "./bits.tsx";
 import { BoardViewSwitch } from "./BoardViewSwitch.tsx";
 import { Select } from "./kit.tsx";
-import { messageOf, useDisplayTimeZone, useNow, useSession, useTaskDay } from "./session.ts";
+import { agentRows, completionHours, reportWeek, waitText, type ReportDay } from "../tasks/todayReport.ts";
+import { ComputerPane } from "./ComputerPane.tsx";
+import { usePane } from "./PaneContext.ts";
+import { DayMetrics, Hourly, Next, ReportLink, RequestCharts } from "./TodayCharts.tsx";
+import { TodayAgents, TodayComputers } from "./TodayTables.tsx";
+import { TodayDetail } from "./TodayDetail.tsx";
+import "./today.css";
+import { messageOf, useDisplayTimeZone, useNow, useSession, useTaskDay, useRunners, useManagedAgents, useRefreshWhenLimitsEnd } from "./session.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 
 const PANEL = "min-w-0 rounded-xl border border-ink-200 bg-white shadow-xs dark:border-ink-800 dark:bg-ink-950";
@@ -26,7 +34,8 @@ const NOWRAP_CHIP = `${CHIP} whitespace-nowrap`;
  * `YYYY-MM-DD` before today; absent for today.
  */
 export function Today({ day }: { readonly day?: string | undefined }) {
-  const { me, boardView } = useSession();
+  const { me, boardView, api } = useSession();
+  const pane = usePane();
   const subscribeView = useCallback((notify: () => void) => boardView.subscribe(notify), [boardView]);
   const getViewSnapshot = useCallback(() => boardView.get(), [boardView]);
   const { home } = useSyncExternalStore(subscribeView, getViewSnapshot);
@@ -47,216 +56,227 @@ export function Today({ day }: { readonly day?: string | undefined }) {
     return home === "all" || listed.some((each) => each.value === home) ? listed : [...listed, { value: home, label: home === "none" ? "No Home" : home }];
   }, [entries, home]);
 
-  const { sources, open, agents } = useLiveWork();
+  const { sources, open, waiting, agents, actors, runs } = useLiveWork();
   const attention = useMemo(
     () => (!isToday || open.data === undefined ? undefined : needsAttention(arrangeBoard({ ...sources, closed: [] }), now, home)),
     [isToday, open.data, sources, now, home],
   );
-  const [stuckOpen, setStuckOpen] = useState(false);
+  const full = home === "all" && me.kind === "human" && me.role === "owner";
+  const live = full && isToday;
+  // These reads cover seven days. Keep them out of per-message invalidations for live Task and Run queries.
+  const cadence = { enabled: full, retry: false, staleTime: 30_000, refetchInterval: live ? 60_000 : false as const };
+  const trends = useQuery({
+    queryKey: ["today", "trends", key, timeZone],
+    queryFn: () => api.taskTrends(key, timeZone),
+    ...cadence,
+  });
+  const usage = useQuery({
+    queryKey: ["today", "usage", key, timeZone],
+    queryFn: () => api.workspaceUsage({ period: "7d", tz: timeZone, ending: key }),
+    ...cadence,
+  });
+  const runners = useRunners({ enabled: live, cachedUsage: true });
+  const managed = useManagedAgents(live);
+  const current = runs.isError ? undefined : runs.data;
+  useRefreshWhenLimitsEnd(current?.limits ?? []);
+  const week = reportWeek(key, read.data && view, !!read.data?.truncated, full ? trends.data : undefined, full ? usage.data : undefined);
+  const daily = full ? usage.data?.days.find((row) => row.date === key) : undefined;
+  const rows = full ? agentRows(read.data && view, sources.agents, daily, trends.data) : [];
+  const showManagedPane = pane.manage && full && (isToday || pane.manage.kind === "agent");
+  const report = pane.today ?? (pane.manage && !showManagedPane ? "computers" : undefined);
+  const hours = useMemo(() => completionHours(view.done.flatMap((group) => group.entries), span, timeZone), [view, span, timeZone]);
+  const machineTable = (inPanel = false) => live && <TodayComputers inPanel={inPanel} runners={runners} runs={current} agents={managed.data?.agents ?? []} now={now} />;
   const releaseTracked = read.data?.release_tracked === true;
+  const errors = [
+    { name: "Tasks", query: read }, { name: "Open Tasks", query: open, skip: !isToday },
+    { name: "Waiting Tasks", query: waiting, skip: !isToday }, { name: "People", query: actors },
+    { name: "Trends", query: trends, skip: !full }, { name: "Usage", query: usage, skip: !full },
+    { name: "Runs", query: runs, skip: !live }, { name: "Agents", query: managed, skip: !live },
+  ];
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className={HEADER}>
-        <BackLink />
-        <BoardViewSwitch current="today" />
-        <nav aria-label="Day" className="flex items-center gap-0.5">
-          <a href={hashForToday(shiftDateKey(key, -1))} className={ICON_BUTTON} aria-label="The day before">
-            <Icon name="back" />
-          </a>
-          <span className="px-1 text-sm font-medium whitespace-nowrap tabular-nums" aria-current="date">
-            {isToday ? `Today · ${formatDateKeyDay(key)}` : formatDateKeyDay(key)}
-          </span>
-          {isToday ? (
-            <button type="button" className={ICON_BUTTON} aria-label="The day after" disabled>
-              <Icon name="next" />
-            </button>
-          ) : (
-            <a href={hashForToday(shiftDateKey(key, 1) < todayKey ? shiftDateKey(key, 1) : undefined)} className={ICON_BUTTON} aria-label="The day after">
-              <Icon name="next" />
+    <>
+      {/* WebKit discards the scroll offset if this list stops taking up space while a phone panel is open. */}
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${pane.open ? "max-lg:invisible max-lg:absolute max-lg:inset-0" : ""}`}>
+        <header className={HEADER}>
+          <BackLink />
+          <BoardViewSwitch current="today" />
+          <nav aria-label="Day" className="flex items-center gap-0.5">
+            <a href={hashForToday(shiftDateKey(key, -1))} className={ICON_BUTTON} aria-label="The day before">
+              <Icon name="back" />
             </a>
-          )}
-          {!isToday && (
-            <a href={hashForToday()} className={`${QUIET_BUTTON} max-sm:hidden`}>
-              Back to today
-            </a>
-          )}
-        </nav>
-        <div className="ml-auto flex items-center">
-          <Select<HomeFilterValue>
-            label="Filter by project"
-            value={home}
-            options={[{ value: "all", label: "All projects" }, ...projects]}
-            onChange={(next) => boardView.update({ home: next })}
-            className={FILTER_SELECT}
-          />
-        </div>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {read.data === undefined ? (
-          read.error === null ? (
-            <p className="p-4 text-sm text-ink-500">Loading…</p>
-          ) : (
-            <p role="alert" className={`p-4 ${ALERT}`}>
-              {messageOf(read.error)}
-            </p>
-          )
-        ) : (
-          <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
-            <section aria-label="The day at a glance" className={`${PANEL} grid ${isToday ? "grid-cols-5" : "grid-cols-3"} gap-0.5 p-1`}>
-              <Tile
-                value={view.doneCount}
-                label="Done"
-                short="Done"
-                sub={view.canceled.length > 0 ? `${view.canceled.length} canceled, not counted` : `in ${view.done.length} ${view.done.length === 1 ? "project" : "projects"}`}
-                target="today-done"
-              />
-              <Tile value={view.mergedPrs.length} label="Merged PRs" short="PRs" sub="recorded as Tasks were done" target="today-done" />
-              <Tile value={view.movingCount} label="Moving" short="Moving" sub={isToday ? "open, with activity today" : "open at the day's end"} target="today-moving" />
-              {isToday && (
-                <Tile value={attention?.waitingOnYou.length} label="Waiting on you" short="On you" sub="answers and approvals" tone="amber" target="today-you" />
-              )}
-              {isToday && (
-                <Tile
-                  value={attention?.stuck.length}
-                  label="Stuck"
-                  short="Stuck"
-                  sub="unattended, or waiting 24h+"
-                  tone="rose"
-                  target="today-stuck"
-                  onClick={() => setStuckOpen(true)}
+            <span className="px-1 text-sm font-medium whitespace-nowrap tabular-nums" aria-current="date">
+              <span className="max-sm:hidden">{isToday ? `Today · ${formatDateKeyDay(key)}` : formatDateKeyDay(key)}</span>
+              <span className="sm:hidden">{formatDateKeyShort(key)}</span>
+            </span>
+            {isToday ? (
+              <button type="button" className={ICON_BUTTON} aria-label="The day after" disabled>
+                <Icon name="next" />
+              </button>
+            ) : (
+              <a href={hashForToday(shiftDateKey(key, 1) < todayKey ? shiftDateKey(key, 1) : undefined)} className={ICON_BUTTON} aria-label="The day after">
+                <Icon name="next" />
+              </a>
+            )}
+            {!isToday && (
+              <a href={hashForToday()} className={`${QUIET_BUTTON} max-sm:hidden`}>
+                Back to today
+              </a>
+            )}
+          </nav>
+          <div className="ml-auto flex min-w-0 items-center max-sm:max-w-20 max-[360px]:max-w-14">
+            <Select<HomeFilterValue>
+              label="Filter by project"
+              value={home}
+              options={[{ value: "all", label: "All projects" }, ...projects]}
+              onChange={(next) => boardView.update({ home: next })}
+              compactLabel={home === "all" ? "All" : home}
+              className={FILTER_SELECT}
+            />
+          </div>
+        </header>
+        <div className="td-scroll min-h-0 flex-1 overflow-y-auto" key={key}>
+          <div className="td-page">
+            {errors.map(({ name, query, skip }) => !skip && query.error && (
+              <p key={name} role="alert" className={ALERT}>
+                {name} · {messageOf(query.error)} {query.dataUpdatedAt > 0 && `Showing readings from ${formatFullDateTime(new Date(query.dataUpdatedAt).toISOString(), timeZone)}.`}
+                <button type="button" className={QUIET_BUTTON} onClick={() => void query.refetch()}>Retry</button>
+              </p>
+            ))}
+            <div className="td-meta">
+              <b>{isToday ? "Today so far" : formatDateKeyDay(key)}</b>
+              <small title={timeZone}>
+                {isToday ? `${formatHourMinute(new Date(now).toISOString(), timeZone)} ${shortZoneLabel(now, timeZone)}` : timeZone}
+              </small>
+              {full && <ReportLink panel="week" className="td-go">7-day trends<span> · {formatDateKeyShort(week[0]!.date)} – {formatDateKeyShort(key)}</span><Next /></ReportLink>}
+            </div>
+            <DayMetrics days={week} full={full} notInBuild={view.notInBuild} moving={read.data && view.movingCount} />
+            <div className="td-pair">
+              {read.data ? <Hourly hours={hours} now={now} zone={timeZone} /> : <p className="td-empty">{read.isPending ? "Loading Tasks…" : "No Task data."}</p>}
+              {isToday && <Attention key={home} items={attention} day={full ? week.at(-1) : undefined} now={now} />}
+              {!isToday && full && <RequestCharts days={week} />}
+            </div>
+            {full && <div className="td-pair">
+              <TodayAgents key={key} rows={rows} actors={actors.data?.actors} loaded={!read.isPending && !usage.isPending && !trends.isPending && !actors.isPending}
+                complete={!!read.data && !!daily && !!trends.data && !!sources.agents} limited={!!read.data?.truncated} />
+              {machineTable()}
+            </div>}
+            {read.data && <div className="td-pair td-projects">
+              <section className={PANEL} aria-labelledby="today-done">
+                <SectionTitle
+                  id="today-done"
+                  title="Done"
+                  count={view.doneCount}
+                  note={
+                    view.mergedPrs.length === 0
+                      ? undefined
+                      : `${view.mergedPrs.length} merged ${view.mergedPrs.length === 1 ? "PR" : "PRs"} recorded${view.notInBuild > 0 ? ` · ${view.notInBuild} not listed in this build` : ""}`
+                  }
                 />
-              )}
-            </section>
+                {view.done.length === 0 && <Empty text={isToday ? "Nothing done yet today." : "Nothing was done this day."} />}
+                {view.done.map((group) => (
+                  <Group key={`${key} ${group.key}`} group={group} note={doneNote(group)}>
+                    {(entry) => <Row agents={agents} key={entry.task.id} task={entry.task} time={formatHourMinute(entry.at, timeZone)} chips={<PrChip entry={entry} />} />}
+                  </Group>
+                ))}
+                {view.canceled.length > 0 && (
+                  <Group
+                    key={`${key} canceled`}
+                    group={{ key: "canceled", name: "Canceled", entries: view.canceled }}
+                    note={`${view.canceled.length} · not counted as done`}
+                    limit={0}
+                  >
+                    {(entry) => <Row agents={agents} key={entry.task.id} task={entry.task} time={formatHourMinute(entry.at, timeZone)} chips={null} />}
+                  </Group>
+                )}
+              </section>
 
-            {isToday && attention !== undefined && (
-              <section className={PANEL} aria-labelledby="today-you">
-                <SectionTitle id="today-you" title="Waiting on you" count={attention.waitingOnYou.length} />
-                {attention.waitingOnYou.length === 0 ? (
-                  <p className={`border-t border-ink-100 px-3 py-2 sm:px-4 dark:border-ink-800 ${NOTE}`}>Nothing waits on you.</p>
-                ) : (
-                  <ul className={`${LIST} border-t border-ink-100 dark:border-ink-800`}>
-                    {attention.waitingOnYou.map(({ task }) => (
+              <section className={PANEL} aria-labelledby="today-moving">
+                <SectionTitle
+                  id="today-moving"
+                  title="Moving"
+                  count={view.movingCount}
+                  note={isToday ? "open now, with activity today" : "open at the day's end, with activity that day"}
+                />
+                {view.moving.length === 0 && <Empty text={isToday ? "Nothing has moved yet today." : "Nothing moved this day."} />}
+                {view.moving.map((group) => (
+                  <Group key={`${key} ${group.key}`} group={group} note={`${group.entries.length}`}>
+                    {(entry) => (
                       <Row
                         agents={agents}
-                        key={task.id}
-                        task={task}
-                        time={waitAge(task, now) ?? ""}
-                        detail={task.waiting_note?.split("\n")[0]}
-                        chips={<span className={`${NOWRAP_CHIP} ${TONE.amber}`}>{task.waiting_on === "approval" ? "Approval" : "Answer"}</span>}
+                        key={entry.task.id}
+                        task={entry.task}
+                        time={formatHourMinute(entry.at, timeZone)}
+                        chips={
+                          <>
+                            {entry.messages > 0 && (
+                              <span className={`${NOTE} whitespace-nowrap tabular-nums`}>
+                                {entry.messages} {entry.messages === 1 ? "message" : "messages"}
+                              </span>
+                            )}
+                            {isToday && <LiveChips task={entry.task} me={me.handle} />}
+                          </>
+                        }
                       />
-                    ))}
-                  </ul>
-                )}
-                <div id="today-stuck" className="scroll-mt-3 border-t border-ink-100 dark:border-ink-800">
-                  <button
-                    type="button"
-                    aria-expanded={stuckOpen}
-                    onClick={() => setStuckOpen(!stuckOpen)}
-                    className={`flex w-full items-baseline gap-2 px-3 py-2 text-left text-sm sm:px-4 ${ROW_HOVER}`}
-                  >
-                    <span aria-hidden="true" className="text-ink-400">
-                      {stuckOpen ? "▾" : "▸"}
-                    </span>
-                    <span className="font-semibold">Stuck</span>
-                    <span className={`font-semibold tabular-nums ${attention.stuck.length > 0 ? "text-rose-600 dark:text-rose-400" : "text-ink-500"}`}>
-                      {attention.stuck.length}
-                    </span>
-                    <span className={`truncate ${NOTE}`}>Unattended, or waiting on someone else or outside Pier for 24h or more</span>
-                  </button>
-                  {stuckOpen && attention.stuck.length > 0 && (
-                    <ul className={`${LIST} border-t border-ink-100 dark:border-ink-800`}>
-                      {attention.stuck.map(({ card, reason }) => (
-                        <Row
-                        agents={agents}
-                          key={card.task.id}
-                          task={card.task}
-                          time=""
-                          chips={
-                            <span className={`${NOWRAP_CHIP} ${TONE.rose}`}>
-                              {stuckLabel(reason)}
-                              {reason.kind === "waiting" ? ` · ${waitAge(card.task, now) ?? ""}` : ""}
-                            </span>
-                          }
-                        />
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                    )}
+                  </Group>
+                ))}
               </section>
+            </div>}
+            {live && <RequestCharts days={week} />}
+            {read.data && (
+              <p className={NOTE}>
+                {isToday ? "A Task counts once, by where it stands now" : "A Task counts once, by where it stood at the end of the day"} (days in {timeZone}).
+                PR dates reflect when the Task closed. Pier does not record the time GitHub merged the PR.
+                {releaseTracked && " On this server and Not listed in this build compare with the build running now."}
+                {read.data.truncated && " Only the 500 most recently active Tasks are shown."}
+              </p>
             )}
-
-            <section className={PANEL} aria-labelledby="today-done">
-              <SectionTitle
-                id="today-done"
-                title="Done"
-                count={view.doneCount}
-                note={
-                  view.mergedPrs.length === 0
-                    ? undefined
-                    : `${view.mergedPrs.length} merged ${view.mergedPrs.length === 1 ? "PR" : "PRs"} recorded${view.notInBuild > 0 ? ` · ${view.notInBuild} not listed in this build` : ""}`
-                }
-              />
-              {view.done.length === 0 && <Empty text={isToday ? "Nothing done yet today." : "Nothing was done this day."} />}
-              {view.done.map((group) => (
-                <Group key={`${key} ${group.key}`} group={group} note={doneNote(group)}>
-                  {(entry) => <Row agents={agents} key={entry.task.id} task={entry.task} time={formatHourMinute(entry.at, timeZone)} chips={<PrChip entry={entry} />} />}
-                </Group>
-              ))}
-              {view.canceled.length > 0 && (
-                <Group
-                  key={`${key} canceled`}
-                  group={{ key: "canceled", name: "Canceled", entries: view.canceled }}
-                  note={`${view.canceled.length} · not counted as done`}
-                  limit={0}
-                >
-                  {(entry) => <Row agents={agents} key={entry.task.id} task={entry.task} time={formatHourMinute(entry.at, timeZone)} chips={null} />}
-                </Group>
-              )}
-            </section>
-
-            <section className={PANEL} aria-labelledby="today-moving">
-              <SectionTitle
-                id="today-moving"
-                title="Moving"
-                count={view.movingCount}
-                note={isToday ? "open now, with activity today" : "open at the day's end, with activity that day"}
-              />
-              {view.moving.length === 0 && <Empty text={isToday ? "Nothing has moved yet today." : "Nothing moved this day."} />}
-              {view.moving.map((group) => (
-                <Group key={`${key} ${group.key}`} group={group} note={`${group.entries.length}`}>
-                  {(entry) => (
-                    <Row
-                        agents={agents}
-                      key={entry.task.id}
-                      task={entry.task}
-                      time={formatHourMinute(entry.at, timeZone)}
-                      chips={
-                        <>
-                          {entry.messages > 0 && (
-                            <span className={`${NOTE} whitespace-nowrap tabular-nums`}>
-                              {entry.messages} {entry.messages === 1 ? "message" : "messages"}
-                            </span>
-                          )}
-                          {isToday && <LiveChips task={entry.task} me={me.handle} />}
-                        </>
-                      }
-                    />
-                  )}
-                </Group>
-              ))}
-            </section>
-
-            <p className={NOTE}>
-              {isToday ? "A Task counts once, by where it stands now" : "A Task counts once, by where it stood at the end of the day"} (days in {timeZone}).
-              Merged PRs are those recorded as each Task was done; when GitHub merged them is not kept.
-              {releaseTracked && " On this server and Not listed in this build compare with the build running now."}
-              {read.data.truncated && " Only the 500 most recently active Tasks are shown."}
-            </p>
           </div>
-        )}
+        </div>
       </div>
-    </div>
+      {report && <TodayDetail panel={report} key={report} hours={hours} week={week} todayKey={todayKey}
+        view={read.data && view} zone={timeZone} full={full} machines={machineTable(true)} usage={daily} trends={trends.data} />}
+      {showManagedPane && (
+        <ComputerPane runnersQuery={runners} agents={managed.data?.agents ?? []} runs={current?.runs}
+          queued={current?.queued ?? []} limits={current?.limits ?? []} nowMs={now} />
+      )}
+    </>
+  );
+}
+
+function Attention({ items, day, now }: {
+  items: ReturnType<typeof needsAttention>; day: ReportDay | undefined; now: number;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const task = (row: TaskDto, label: string, urgent: boolean) => (
+    <a key={row.id} className="td-request" href={hashForTaskView(row.ref, "conversation")} data-pane-link="today">
+      <span className="td-line">
+        <b className={urgent ? "td-urgent" : ""}>{label}</b>
+        <span className={REF}>{row.ref}</span>
+        <small>{urgent && (row.waiting_on === "approval" ? "Approval · " : "Answer · ")}{waitAge(row, now)}</small>
+        <Next />
+      </span>
+      <span className="line-clamp-2" title={row.title}>{row.waiting_note?.split("\n")[0] || row.title}</span>
+    </a>
+  );
+  return (
+    <section aria-label="Waiting on you and stuck Tasks" className="td-panel td-attention">
+      {!items ? <p className="td-empty">Waiting for the Board…</p> : <>
+        {!items.waitingOnYou.length && <p className="td-empty">Nothing waits on you.</p>}
+        {items.waitingOnYou.slice(0, expanded ? undefined : 1).map(({ task: row }) => task(row, "Waiting on you", true))}
+        {!items.stuck.length && <p className="td-empty">No stuck Tasks.</p>}
+        {items.stuck.slice(0, expanded ? undefined : 1).map(({ card, reason }) => task(card.task, stuckLabel(reason), false))}
+        {(items.waitingOnYou.length > 1 || items.stuck.length > 1) && (
+          <button type="button" aria-expanded={expanded} className="td-foot" onClick={() => setExpanded(!expanded)}>
+            {expanded ? "Show fewer" : `See all · ${items.waitingOnYou.length} waiting on you · ${items.stuck.length} stuck`}
+          </button>
+        )}
+      </>}
+      {day && <ReportLink panel="requests" className="td-foot">
+        <span><b>{day.asks ?? "—"}</b> requests today · <b>{waitText(day.wait)}</b> avg. wait</span><span className="td-go">Details<Next /></span>
+      </ReportLink>}
+    </section>
   );
 }
 
@@ -264,50 +284,6 @@ const doneNote = (group: DayGroup): string => {
   const prs = new Set(group.entries.flatMap((entry) => entry.merged_prs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`))).size;
   return `${group.entries.length} done${prs > 0 ? ` · ${prs} ${prs === 1 ? "PR" : "PRs"}` : ""}`;
 };
-
-function Tile({
-  value,
-  label,
-  short,
-  sub,
-  tone,
-  target,
-  onClick,
-}: {
-  readonly value: number | undefined;
-  readonly label: string;
-  readonly short: string;
-  readonly sub: string;
-  readonly tone?: "amber" | "rose" | undefined;
-  /** The id of the section it goes to. */
-  readonly target: string;
-  readonly onClick?: (() => void) | undefined;
-}) {
-  const color =
-    value === undefined || value === 0 || tone === undefined
-      ? ""
-      : tone === "amber"
-        ? "text-amber-600 dark:text-amber-400"
-        : "text-rose-600 dark:text-rose-400";
-  return (
-    <button
-      type="button"
-      // The fragment is the page's route: go to the section without touching it.
-      onClick={() => {
-        onClick?.();
-        requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView({ block: "start" }));
-      }}
-      className={`block min-w-0 rounded-lg px-1 py-2 text-center sm:px-4 sm:py-3 sm:text-left ${ROW_HOVER}`}
-    >
-      <span className={`block text-xl font-semibold tracking-tight tabular-nums sm:text-3xl ${color}`}>{value ?? "–"}</span>
-      <span className="mt-0.5 block truncate text-xs font-medium sm:text-sm max-[360px]:text-[11px]">
-        <span className="sm:hidden">{short}</span>
-        <span className="max-sm:hidden">{label}</span>
-      </span>
-      <span className={`block truncate max-sm:hidden ${NOTE}`}>{sub}</span>
-    </button>
-  );
-}
 
 function SectionTitle({ id, title, count, note }: { readonly id: string; readonly title: string; readonly count: number; readonly note?: string | undefined }) {
   return (
@@ -368,36 +344,33 @@ function Row({
   agents,
   time,
   chips,
-  detail,
 }: {
   readonly task: TaskDto;
   /** Who of those named is an agent; unknown while loading, when all are drawn as agents. */
   readonly agents: ReadonlySet<string> | undefined;
   readonly time: string;
   readonly chips: ReactNode;
-  readonly detail?: string | undefined;
 }) {
   const who = <Who handle={task.assignee} agent={task.assignee === null || agents === undefined || agents.has(task.assignee)} />;
   return (
     <li>
       <a
-        href={hashForTaskView(task.ref, "conversation")}
-        className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-3 py-2 sm:grid-cols-[2.5rem_3.25rem_minmax(0,1fr)_auto_6rem] sm:px-4 ${ROW_HOVER}`}
+        data-pane-link="today" href={hashForTaskView(task.ref, "conversation")}
+        className={`td-task ${ROW_HOVER}`}
       >
-        <span className={`${NOTE} tabular-nums max-sm:hidden`}>{time}</span>
+        <span className={`${NOTE} tabular-nums td-clock`}>{time}</span>
         <span className="flex">
           <span className={REF}>{task.ref}</span>
         </span>
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium">{task.title}</span>
-          {detail !== undefined && detail !== "" && <span className={`block truncate ${NOTE}`}>{detail}</span>}
         </span>
-        <span className="flex flex-wrap items-center justify-end gap-1 max-sm:col-start-2 max-sm:justify-start">
-          <span className="sm:hidden">{who}</span>
+        <span className="flex flex-wrap items-center justify-end gap-1 td-chips">
+          <span className="td-mobile">{who}</span>
           {chips}
-          {time !== "" && <span className={`${NOTE} tabular-nums sm:hidden`}>· {time}</span>}
+          {time !== "" && <span className={`${NOTE} tabular-nums td-mobile`}>· {time}</span>}
         </span>
-        <span className="min-w-0 max-sm:hidden">{who}</span>
+        <span className="td-who">{who}</span>
       </a>
     </li>
   );

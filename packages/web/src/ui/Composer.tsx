@@ -9,16 +9,16 @@ import {
   type KeyboardEvent,
 } from "react";
 
-import { MAX_ATTACHMENT_BYTES } from "@pier/shared/protocol";
-
 import { ApiError } from "../api/client.ts";
 import { enterKeyAction, pageFocusHold } from "../keyboard.ts";
+import { canSubmitDraft, draftContent, type Upload } from "../messages/draftFiles.ts";
 import { EMPTY_DRAFT } from "../messages/drafts.ts";
 import { archivedMentionNotice, channelMentionNotice, mentionedHandles } from "../messages/mention.ts";
 import { randomKey } from "../messages/sendAttempt.ts";
 import { computeComposerMaxHeightPx } from "../pwa/viewport.ts";
 import { AttachButton } from "./Attachments.tsx";
 import { ALERT, formatTime, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { DraftFiles } from "./DraftFiles.tsx";
 import { reportFailure, toasts } from "./kit.tsx";
 import { useMentions } from "./Mentions.tsx";
 import { messageOf, useActors, useActorsIn, useChannels, useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
@@ -78,7 +78,9 @@ export function Composer({
   const legacyKey = legacyDraftKey !== undefined && legacyDraftKey !== key ? legacyDraftKey : undefined;
   const subscribe = useCallback((notify: () => void) => drafts.subscribe(key, notify), [drafts, key]);
   const getSnapshot = useCallback(() => drafts.get(key), [drafts, key]);
-  const { text, sending, uploading, problem } = useSyncExternalStore(subscribe, getSnapshot);
+  const draft = useSyncExternalStore(subscribe, getSnapshot);
+  const { text, sending, files, problem } = draft;
+  const canSubmit = canSend && !sending && canSubmitDraft(draft);
   const subscribeLegacy = useCallback(
     (notify: () => void) => (legacyKey === undefined ? noopSubscribe() : drafts.subscribe(legacyKey, notify)),
     [drafts, legacyKey],
@@ -88,7 +90,7 @@ export function Composer({
     [drafts, legacyKey],
   );
   const legacyDraft = useSyncExternalStore(subscribeLegacy, getLegacySnapshot);
-  const busyUploading = uploading > 0;
+  const busyUploading = files.some((item) => item.state === "uploading");
   const box = useRef<HTMLTextAreaElement>(null);
 
   // As tall as its text, up to a limit (tighter while the mobile software keyboard is open so message context stays readable).
@@ -130,41 +132,30 @@ export function Composer({
     [draftHandles, channel, me.handle, channelActors.data, allActors.data, dmWith, text],
   );
 
-  /** Uploads the files and puts their Markdown where the cursor is, on lines of its own. */
-  // A send clears the box once it is stored; a link an upload put there meanwhile would go with it, unsent.
-  // So the two never overlap: no attaching while a message is sending, no sending while a file is uploading.
-  const attach = async (picked: File[]): Promise<void> => {
-    if (picked.length === 0 || !canSend) return;
-    const tooLarge = picked.find((file) => file.size > MAX_ATTACHMENT_BYTES);
-    if (tooLarge !== undefined) {
-      drafts.setProblem(key, `${tooLarge.name} is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.`);
-      return;
-    }
-    const attachKey = key;
-    if (!drafts.beginUpload(attachKey, draftLabel)) return;
+  const upload: Upload = async (file, options) => {
     try {
-      const lines: string[] = [];
-      for (const file of picked) lines.push((await api.attach(target, file)).attachment.markdown);
-      const area = box.current;
-      const at = area !== null && attachKey === key ? area.selectionStart : undefined;
-      drafts.endUpload(attachKey, { markdown: lines.join("\n"), at });
-      if (attachKey === key) area?.focus({ preventScroll: true });
+      return (await api.attach(target, file, options)).attachment;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 0) reportNetworkFailure();
-      drafts.endUpload(attachKey, { problem: `Not attached: ${messageOf(error)}` });
+      if (!options.signal.aborted && error instanceof ApiError && error.status === 0) reportNetworkFailure();
+      throw error;
     }
+  };
+  const attach = (picked: File[]): void => {
+    if (!canSend || sending) return;
+    for (const file of picked) void drafts.attach(key, file, upload, draftLabel);
+    if (!coarsePointer) box.current?.focus({ preventScroll: true });
   };
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>): void => {
     const pasted = [...event.clipboardData.files];
     if (pasted.length === 0) return;
     event.preventDefault();
-    void attach(pasted);
+    attach(pasted);
   };
-  const onDrop = (event: DragEvent<HTMLTextAreaElement>): void => {
+  const onDrop = (event: DragEvent<HTMLDivElement>): void => {
     const dropped = [...event.dataTransfer.files];
     if (dropped.length === 0) return;
     event.preventDefault();
-    void attach(dropped);
+    attach(dropped);
   };
 
   const send = async (): Promise<void> => {
@@ -177,7 +168,7 @@ export function Composer({
       drafts.finishSend(sentKey, attempt);
     } catch (error) {
       if (error instanceof ApiError && error.status === 0) reportNetworkFailure();
-      drafts.failSend(sentKey, attempt, `Not sent: ${messageOf(error)} Your text is still here; send it again.`);
+      drafts.failSend(sentKey, attempt, `Not sent: ${messageOf(error)} Your draft is still here. Try sending it again.`);
     }
     if (sentKey === key) box.current?.focus({ preventScroll: true });
   };
@@ -186,7 +177,6 @@ export function Composer({
     // Input-method composition takes precedence before mention candidate keys and Enter submission.
     if (mentions.isComposingKey(event)) return;
     if (mentions.onKeyDown(event)) return;
-    const canSubmit = canSend && text.trim() !== "" && !sending && !busyUploading;
     const action = enterKeyAction(event.nativeEvent, { coarsePointer, canSubmit });
     if (action === "passthrough") return;
     event.preventDefault();
@@ -200,7 +190,7 @@ export function Composer({
           {problem}
         </p>
       )}
-      {legacyKey !== undefined && legacyDraft.text !== "" && (
+      {legacyKey !== undefined && draftContent(legacyDraft) !== "" && (
         <div
           data-legacy-draft-recovery={legacyKey}
           className="mb-2 space-y-1.5 rounded-lg bg-ink-50 p-2.5 text-xs ring-1 ring-ink-200 ring-inset dark:bg-ink-900/80 dark:ring-ink-700"
@@ -225,21 +215,21 @@ export function Composer({
               <button
                 type="button"
                 className={`${OUTLINE_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => copyDraftText(legacyDraft.text)}
+                onClick={() => copyDraftText(draftContent(legacyDraft))}
               >
                 Copy
               </button>
               <button
                 type="button"
                 className={`${QUIET_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => drafts.write(legacyKey, "")}
+                onClick={() => drafts.discard(legacyKey)}
               >
                 Discard
               </button>
             </div>
           </div>
           <pre className="max-h-24 overflow-y-auto font-sans text-xs break-words whitespace-pre-wrap text-ink-700 dark:text-ink-300">
-            {legacyDraft.text}
+            {draftContent(legacyDraft)}
           </pre>
         </div>
       )}
@@ -260,9 +250,22 @@ export function Composer({
         {mentions.list}
         <div
           data-composer-box
-          className="flex items-end gap-1 rounded-lg border border-ink-300/80 bg-ink-50 p-1 shadow-xs transition-[background-color,border-color,box-shadow] focus-within:border-ink-400 focus-within:bg-white focus-within:ring-3 focus-within:ring-ink-900/[0.06] sm:p-1.5 dark:border-ink-600 dark:bg-ink-950 dark:focus-within:border-ink-400 dark:focus-within:bg-ink-950 dark:focus-within:ring-white/[0.08]"
+          onDrop={onDrop}
+          onDragOver={(event) => {
+            if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+          }}
+          className="flex flex-wrap items-end gap-1 rounded-lg border border-ink-300/80 bg-ink-50 p-1 shadow-xs transition-[background-color,border-color,box-shadow] focus-within:border-ink-400 focus-within:bg-white focus-within:ring-3 focus-within:ring-ink-900/[0.06] sm:p-1.5 dark:border-ink-600 dark:bg-ink-950 dark:focus-within:border-ink-400 dark:focus-within:bg-ink-950 dark:focus-within:ring-white/[0.08]"
         >
-          <AttachButton busy={busyUploading} disabled={!canSend || sending} onFiles={(picked) => void attach(picked)} />
+          {files.length > 0 && (
+            <DraftFiles
+              files={files}
+              disabled={sending}
+              canUpload={canSend}
+              retry={(file, id) => void drafts.attach(key, file, upload, draftLabel, id)}
+              remove={(id) => drafts.removeFile(key, id)}
+            />
+          )}
+          <AttachButton busy={false} disabled={!canSend || sending} onFiles={attach} />
           <textarea
             {...mentions.fieldProps}
             ref={box}
@@ -277,7 +280,6 @@ export function Composer({
             }}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            onDrop={onDrop}
             placeholder={placeholder}
             aria-label={ariaLabel ?? placeholder}
             className="min-h-7 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1 text-base leading-5 sm:text-sm outline-none placeholder:text-ink-500 focus-visible:outline-none dark:placeholder:text-ink-400"
@@ -285,11 +287,11 @@ export function Composer({
           <button
             type="button"
             className={`${PRIMARY_BUTTON} h-7 disabled:bg-ink-100 disabled:text-ink-500 disabled:opacity-100 disabled:shadow-none dark:disabled:bg-ink-800 dark:disabled:text-ink-400`}
-            disabled={!canSend || text.trim() === "" || sending || busyUploading}
+            disabled={!canSubmit}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void send()}
           >
-            {sending ? "Sending…" : busyUploading ? "Uploading…" : offline ? "Offline" : sendLabel ?? "Send"}
+            {sending ? "Sending…" : offline ? "Offline" : sendLabel ?? "Send"}
           </button>
         </div>
       </div>
@@ -339,7 +341,7 @@ export function ArchivedComposerNotice({
   const legacyKey = legacyDraftKey !== undefined && legacyDraftKey !== draftKey ? legacyDraftKey : undefined;
   const subscribe = useCallback((notify: () => void) => drafts.subscribe(draftKey, notify), [drafts, draftKey]);
   const getSnapshot = useCallback(() => drafts.get(draftKey), [drafts, draftKey]);
-  const { text } = useSyncExternalStore(subscribe, getSnapshot);
+  const text = draftContent(useSyncExternalStore(subscribe, getSnapshot));
   const subscribeLegacy = useCallback(
     (notify: () => void) => (legacyKey === undefined ? noopSubscribe() : drafts.subscribe(legacyKey, notify)),
     [drafts, legacyKey],
@@ -370,7 +372,7 @@ export function ArchivedComposerNotice({
               <button
                 type="button"
                 className={`${QUIET_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => drafts.write(draftKey, "")}
+                onClick={() => drafts.discard(draftKey)}
               >
                 Discard
               </button>
@@ -381,7 +383,7 @@ export function ArchivedComposerNotice({
           </pre>
         </div>
       )}
-      {legacyKey !== undefined && legacyDraft.text !== "" && (
+      {legacyKey !== undefined && draftContent(legacyDraft) !== "" && (
         <div
           data-legacy-draft-recovery={legacyKey}
           className="space-y-1.5 rounded-lg bg-white p-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"
@@ -394,21 +396,21 @@ export function ArchivedComposerNotice({
               <button
                 type="button"
                 className={`${OUTLINE_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => copyDraftText(legacyDraft.text)}
+                onClick={() => copyDraftText(draftContent(legacyDraft))}
               >
                 Copy
               </button>
               <button
                 type="button"
                 className={`${QUIET_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => drafts.write(legacyKey, "")}
+                onClick={() => drafts.discard(legacyKey)}
               >
                 Discard
               </button>
             </div>
           </div>
           <pre className="max-h-28 overflow-y-auto font-sans text-xs break-words whitespace-pre-wrap text-ink-700 dark:text-ink-300">
-            {legacyDraft.text}
+            {draftContent(legacyDraft)}
           </pre>
         </div>
       )}

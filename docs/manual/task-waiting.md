@@ -48,7 +48,12 @@ Give a person something to click:
 To ask a person several things at once, put them in one card instead of asking one after another: `--question` (up to 4), each followed by its options (2 to 6). `--multi` after a question lets any number of its options be chosen.
 
 ```
-pier task block T-9 --for @alice --reason "3 questions about the new flag: tap your answers" \
+pier task block T-9 --for @alice --reason "Choose how I add verbose logging. Turning it on by default will make every log longer.
+
+- Keeping the old flag lets existing scripts work.
+- Leaving logging off by default keeps today's output.
+
+See D-2 §3." \
   --question "Keep the old --verbose flag?" --option "Keep it" --option "Drop it" \
   --question "Which docs should change with it?" --multi --option "pier manual" --option "D-2" --option "README" \
   --question "Turn it on by default?" --option "On" --detail "everyone gets it with the next release" --option "Off"
@@ -69,13 +74,23 @@ pier task block T-9 --for @alice --reason "3 questions about the new flag: tap y
 
 ## Writing the reason
 
-The web page shows the reason's **first line** as the headline of the Task, so:
+Write questions and approvals so the reader can decide without opening another page.
 
-- Put in the first line the one thing you ask, who acts, and how to answer: "Shall I merge PR #81 (<link>)? Answer 'merge it' and I will", "May I delete the old backups? Approve and I delete them".
-- Send the background to `T-n` as a message of its own **before** blocking, not packed into the reason. Wait for its receipt, `Sent as T-n:5.`, and cite it by that number. Without a receipt do not guess the number: a claim, a wake called off and other events take numbers too. The same goes for `pier task done`.
-- A push notification to a person says only "@you requests an answer · T-n" and the start of the reason.
+1. Use the **first line** to name the decision, the main cost (effort, money or risk), how to reply and who will do what next. A push preview shows only the start. Replace “Approve the first step in the Doc?” with the actual proposal.
+2. Give 2–4 short bullets covering the choices, what each buys or risks, what is outside the request and what happens if the reader declines or defers. Say when a cost is unknown.
+3. End with direct sources. Use a Doc section such as `D-12 §2` (the number in `pier doc show D-12 --outline`) or a Markdown link to the PR. Send longer background to `T-n` **before** blocking. Wait for its receipt, `Sent as T-n:5.`, before citing it. Never guess a message number, including in `pier task done`.
 
-When a Task waits for a person, the message it came from (with `--from-msg`) also shows the question.
+For example, this asks for one approval and leaves a larger change for later.
+
+```
+pier task block T-9 --on approval --reason "May we spend 1–2 days fixing missing CI recovery alerts? Approve and I will open a Task.
+
+- Send one alert when a failed check passes again on the same commit.
+- Keep existing permissions and skip the GitHub App.
+- If you decline, we will keep checking reruns by hand.
+
+See D-12 §2 and T-9:5."
+```
 
 ## While it waits
 

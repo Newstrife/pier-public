@@ -206,8 +206,8 @@ export function Activity({ taskRef }: ActivityProps) {
       const target = event.target instanceof Element ? event.target : document.activeElement;
       if (isEditableTarget(target instanceof HTMLElement ? target : target)) return;
 
-      if (target instanceof Element && target.closest("[data-side-pane]")) {
-        // Leave ArrowUp/ArrowDown and j/k untouched when focus lives inside the right-hand TaskPane or trace pane.
+      if (target instanceof Element && target.closest("[data-side-pane], [data-kept-chat]")) {
+        // Leave keyboard navigation to the focused panel or chat.
         return;
       }
       if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -268,7 +268,7 @@ export function Activity({ taskRef }: ActivityProps) {
         </header>
 
         <div ref={listRef} className="min-h-0 flex-1 scroll-pt-20 overflow-y-auto px-3 pb-4 sm:px-4">
-          <div className="@container mx-auto w-full max-w-4xl">
+          <div className="@container">
             <div className="sticky top-0 z-10 mb-1 bg-ink-50 py-3 dark:bg-ink-900">
               {incomplete && <p role="status" className="mb-2 text-xs text-amber-700 dark:text-amber-300">Some live information is unavailable.</p>}
               <div className="flex flex-wrap items-center justify-between gap-1.5">

@@ -457,6 +457,8 @@ const ICONS = {
   toc: "M4 7h16M4 12h10M4 17h13",
   saved: "M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.35-4.35",
+  retry: "M3 4v6h6M3 10a9 9 0 1 1 .4 6",
+  minus: "M5 12h14",
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M18 6L6 18",
   shuffle: "M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5",

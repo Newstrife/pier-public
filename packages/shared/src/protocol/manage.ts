@@ -5,6 +5,7 @@
  */
 
 import type { MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
+import type { RuntimeUsageWindowDto } from "./runtimeUsage.ts";
 import type { CredentialLimitDto } from "./index.ts";
 
 /** The runtimes a daemon can start (its `RUNTIME_KINDS`); it refuses any other when a Run starts. */
@@ -126,9 +127,21 @@ export interface RunnerDto {
   };
 }
 
+/** The last reported windows, without the account, credits or any spendable resets. */
+export interface CachedRuntimeUsageDto {
+  readonly runner_id: string;
+  readonly runtime: string;
+  readonly read_at: string;
+  readonly windows: readonly RuntimeUsageWindowDto[];
+  /** The latest refresh failed and these windows are from an earlier read. */
+  readonly refresh_failed?: boolean;
+}
+
 /** `GET /api/runners`. */
 export interface RunnersResponse {
   readonly runners: readonly RunnerDto[];
+  /** Only with `?usage=cached`. Listing computers never starts a runtime. */
+  readonly usage?: readonly CachedRuntimeUsageDto[];
 }
 
 /**

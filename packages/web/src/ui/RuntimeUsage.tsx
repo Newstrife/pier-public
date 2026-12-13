@@ -5,6 +5,7 @@ import type {
   CredentialLimitDto,
   LimitResetResponse,
   RunnerDto,
+  RunnersResponse,
   RuntimeUsageResponse,
   RuntimeUsageWindowDto,
 } from "@pier/shared/protocol";
@@ -28,7 +29,7 @@ import {
 import { ALERT, CHIP, DANGER_BUTTON, formatTime, OUTLINE_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { LimitNotice } from "./Runs.tsx";
-import { messageOf, useNow, useSession } from "./session.ts";
+import { COMPUTERS_QUERY, messageOf, useNow, useSession } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 const BAR = { normal: "bg-sky-700 dark:bg-sky-500", high: "bg-amber-500", full: "bg-rose-500" } as const;
@@ -43,7 +44,7 @@ export function RuntimeUsage({ runner, limits }: { readonly runner: RunnerDto; r
     return <p className={`px-3 pb-3 ${NOTE}`}>No runtime on this computer has said it is installed and signed in.</p>;
   }
   return (
-    <div className="grid gap-3 px-3 pb-3 sm:grid-cols-2">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3 px-3 pb-3">
       {runtimes.map((runtime) => (
         <UsageCard
           key={runtime}
@@ -68,12 +69,19 @@ function UsageCard({
   const { api } = useSession();
   const queries = useQueryClient();
   const queryKey = ["runtime-usage", runner.id, runtime];
+  const updateSummary = () => void queries.invalidateQueries({ queryKey: COMPUTERS_QUERY });
   // Each read starts the runtime on the computer, so the server reads it only the first time, or on Refresh, and
   // otherwise answers with the last read, however old. Asking the server again costs nothing on the computer.
   // Asked again only after a reset is spent: what Pier knows of the account's limit comes with `limit` (T-424).
   const usage = useQuery({
     queryKey,
-    queryFn: () => api.runtimeUsage(runner.id, runtime, false),
+    queryFn: async () => {
+      const answer = await api.runtimeUsage(runner.id, runtime, false);
+      const cached = queries.getQueryData<RunnersResponse>(COMPUTERS_QUERY)?.usage
+        ?.find((entry) => entry.runner_id === runner.id && entry.runtime === runtime);
+      if (answer.usage.status === "available" && answer.read_at !== cached?.read_at) updateSummary();
+      return answer;
+    },
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: false,
@@ -86,6 +94,7 @@ function UsageCard({
 
   const show = (fresh: RuntimeUsageResponse): void => {
     queries.setQueryData(queryKey, fresh);
+    updateSummary();
   };
   const refresh = async (): Promise<void> => {
     setRefreshing(true);
@@ -165,7 +174,10 @@ function UsageCard({
             spending={spending}
             setSpending={setSpending}
             // What the server shows now, a reset spent since the last read: the runtime is read on Refresh.
-            onSettled={() => void queries.invalidateQueries({ queryKey })}
+            onSettled={() => {
+              updateSummary();
+              void queries.invalidateQueries({ queryKey });
+            }}
             now={now}
           />
         </>

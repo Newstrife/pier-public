@@ -1,66 +1,35 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
-import {
-  formatWakeWait,
   HANDLE_PATTERN,
-  MAX_TASK_SLOTS,
-  RUNNER_PAUSE_LIMITS,
+  type CachedRuntimeUsageDto,
   type CredentialLimitDto,
   type ManagedAgentDto,
   type QueuedWakeDto,
   type RunDto,
   type RunnerDto,
-  type RunnersResponse,
 } from "@pier/shared/protocol";
 import { limitNote } from "../agents/agentDetails.ts";
-import {
-  buildComputersSectionSummary,
-  describeComputerStatus,
-  normalizePairCode,
-  suggestedName,
-  summarizeComputerSlotGroups,
-} from "../manage/manageView.ts";
+import { buildComputersSectionSummary, describeComputerStatus, normalizePairCode, suggestedName, summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { describeComputerMachine } from "../manage/computerMachine.ts";
+import { activeAgents, comparisonRows } from "../manage/computerSummary.ts";
 import {
   cliFileName,
   cliInstallCommand,
   DOWNLOADS_FOLDER,
   installScriptCommand,
 } from "../manage/cliInstall.ts";
-import { hashForConversation, hashForTarget, MANAGE_HASH } from "../routes.ts";
-import {
-  buildComputerRuntimeSlots,
-  describeTaskSlotsCap,
-  parseTaskSlotsDraft,
-  type ComputerRuntimeSlotGroup,
-} from "../runs/slots.ts";
-import {
-  ALERT,
-  CHIP,
-  FIELD,
-  formatTime,
-  Icon,
-  LINK,
-  OUTLINE_BUTTON,
-  PRESSED_BUTTON,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-  RuntimeIcon,
-  TONE,
-  Working,
-} from "./bits.tsx";
-import { BusyWaitNote } from "./BusyWaitNote.tsx";
+import { MANAGE_HASH } from "../routes.ts";
+import { managePaneHash } from "../paneRoute.ts";
+import { buildComputerRuntimeSlots } from "../runs/slots.ts";
+import { ALERT, Avatar, CHIP, FIELD, formatTime, Icon, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
 import { saveBlobAs } from "./ImagePreview.tsx";
 import { reportFailure } from "./kit.tsx";
-import { RuntimeUsage } from "./RuntimeUsage.tsx";
-import { messageOf, useNow, useRunners, useSession } from "./session.ts";
-import { DOT_BG, FORM_CARD, LABEL, NAME_RULE, NOTE, SectionHead, useRefresh } from "./ManageShared.tsx";
+import { messageOf, useActors, useRunners, useSession } from "./session.ts";
+import { FORM_CARD, LABEL, NAME_RULE, NOTE, SectionHead, useRefresh } from "./ManageShared.tsx";
+import { usePane } from "./PaneContext.ts";
+import { useAgentChanges } from "./ComputerPane.tsx";
+import "./computerComparison.css";
 
 export function Computers({
   sectionRef,
@@ -100,6 +69,7 @@ export function Computers({
   return (
     <section
       ref={sectionRef}
+      className="computers"
       id="manage-computers"
       aria-labelledby="manage-computers-heading"
     >
@@ -109,7 +79,10 @@ export function Computers({
         count={runnersList?.length}
         summary={
           (sectionSummary.alertNotes.length > 0 || sectionSummary.activityNotes.length > 0) && (
-            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs tabular-nums">
+            <span
+              className="computer-summary flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs tabular-nums"
+              data-wrap={sectionSummary.alertNotes.length > 0 || sectionSummary.activityNotes.length > 1}
+            >
               {sectionSummary.alertNotes.map((note) => (
                 <span key={note} className={`${CHIP} ${TONE.amber}`}>
                   {note}
@@ -148,30 +121,61 @@ export function Computers({
           </p>
         </div>
       ) : (
-        <ul className="mt-2.5 space-y-2.5">
-          {runnersList.map((runner) => (
-            <ComputerRow
-              key={runner.id}
-              runner={runner}
-              totalComputers={runnersList.length}
-              agents={managedAgents}
-              runs={runs}
-              queued={queued}
-              limits={limits}
-              nowMs={nowMs}
-              onFilterAgents={() => onFilterAgentsByComputer(runner.id)}
-            />
-          ))}
-        </ul>
+        <div className="comparison">
+          <div className="computer-heading" aria-hidden="true">
+            <span>Computer</span>
+            <span>Memory &amp; disk</span>
+            <RuntimeHeadings />
+          </div>
+          <ul>
+            {runnersList.map((runner) => (
+              <ComputerRow
+                key={runner.id}
+                runner={runner}
+                usage={runnersQuery.data?.usage ?? []}
+                totalComputers={runnersList.length}
+                agents={managedAgents}
+                runs={runs}
+                queued={queued}
+                limits={limits}
+                nowMs={nowMs}
+                onFilterAgents={() => onFilterAgentsByComputer(runner.id)}
+              />
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );
 }
 
-const INITIAL_COMPUTER_AGENT_CHIPS = 10;
+function RuntimeHeadings() {
+  return (
+    <div className="runtime-line runtime-headings" aria-hidden="true">
+      <span>Runtime</span><span>Task slots</span><span>Weekly quota</span><span>Resets in</span>
+    </div>
+  );
+}
+
+function Warning() {
+  return (
+    <svg aria-hidden="true" className="size-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round">
+      <path d="M1.7 12.3 7 2.5a1.1 1.1 0 0 1 2 0l5.3 9.8a1 1 0 0 1-.9 1.6H2.6a1 1 0 0 1-.9-1.6ZM8 6v3m0 2.3v.1" />
+    </svg>
+  );
+}
+
+function Meter({ ratio, low }: { readonly ratio: number; readonly low: boolean }) {
+  return (
+    <span aria-hidden="true" className="computer-meter">
+      <span className={low ? "low" : ""} style={{ width: `${ratio * 100}%` }} />
+    </span>
+  );
+}
 
 function ComputerRow({
   runner,
+  usage,
   totalComputers,
   agents,
   runs,
@@ -181,6 +185,7 @@ function ComputerRow({
   onFilterAgents,
 }: {
   readonly runner: RunnerDto;
+  readonly usage: readonly CachedRuntimeUsageDto[];
   readonly totalComputers: number;
   readonly agents: readonly ManagedAgentDto[];
   readonly runs: readonly RunDto[] | undefined;
@@ -190,49 +195,14 @@ function ComputerRow({
   onFilterAgents(): void;
 }) {
   const { api } = useSession();
-  const queries = useQueryClient();
   const refresh = useRefresh();
-  // Closed until asked: each read starts the runtimes on the computer.
-  const [showLimits, setShowLimits] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [showAllAgents, setShowAllAgents] = useState(false);
-  const [confirmingPause, setConfirmingPause] = useState(false);
-  const [pauseReason, setPauseReason] = useState("");
-  const [pausing, setPausing] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const [slotsDraft, setSlotsDraft] = useState<string>();
-  const [savingSlots, setSavingSlots] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-
-  const shownSlots = slotsDraft ?? String(runner.task_slots);
-  const dirtySlots = slotsDraft !== undefined && slotsDraft.trim() !== String(runner.task_slots);
-  const parsedSlots = parseTaskSlotsDraft(shownSlots);
   const slotGroups =
     runs === undefined ? undefined : buildComputerRuntimeSlots({ runner, agents, runs, queued, limits, nowMs });
-  const slotSummary = useMemo(() => summarizeComputerSlotGroups(slotGroups), [slotGroups]);
+  const slotSummary = summarizeComputerSlotGroups(slotGroups);
 
   const status = describeComputerStatus(runner, (iso) => formatTime(iso));
   const { pause } = runner;
-  const shownAgentHandles = showAllAgents ? runner.agents : runner.agents.slice(0, INITIAL_COMPUTER_AGENT_CHIPS);
-  const hiddenAgentsCount = runner.agents.length - shownAgentHandles.length;
-
-  const pauseComputer = (event: FormEvent): void => {
-    event.preventDefault();
-    setPausing(true);
-    const trimmed = pauseReason.trim();
-    api
-      .pauseRunner(runner.id, trimmed === "" ? {} : { reason: trimmed })
-      .then(
-        () => {
-          setConfirmingPause(false);
-          setPauseReason("");
-          refresh();
-        },
-        (error: unknown) => reportFailure(`${runner.name} was not paused`, messageOf(error)),
-      )
-      .finally(() => setPausing(false));
-  };
-
   const resume = (): void => {
     setResuming(true);
     api.resumeRunner(runner.id).then(
@@ -247,117 +217,154 @@ function ComputerRow({
     );
   };
 
-  const saveSlots = (event: FormEvent): void => {
-    event.preventDefault();
-    if (!parsedSlots.ok || !dirtySlots) return;
-    setSavingSlots(true);
-    api
-      .updateRunner(runner.id, { task_slots: parsedSlots.value })
-      .then(
-        ({ runner: updated }) => {
-          queries.setQueryData<RunnersResponse>(["manage", "runners"], (current) =>
-            current === undefined
-              ? current
-              : { runners: current.runners.map((each) => (each.id === updated.id ? updated : each)) },
-          );
-          setSlotsDraft(undefined);
-          refresh();
-        },
-        (error: unknown) => reportFailure(`Task slots on ${runner.name} were not changed`, messageOf(error)),
-      )
-      .finally(() => setSavingSlots(false));
-  };
-
   const agentCountText =
     runner.agents.length === 0
       ? "No agents"
       : `${runner.agents.length} ${runner.agents.length === 1 ? "agent" : "agents"}`;
 
-  return (
-    <li className="overflow-hidden rounded-xl border border-ink-200 bg-white shadow-2xs dark:border-ink-800 dark:bg-ink-950/60">
-      {/* First-screen compact computer summary */}
-      <div className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT_BG[status.dotTone]}`} />
-            <h3 className="text-sm font-semibold break-words">{runner.name}</h3>
-            <span className={`${CHIP} ${TONE[status.tone]}`}>{status.label}</span>
-          </div>
+  const pane = usePane();
+  const { data: actors } = useActors();
+  const { changes } = useAgentChanges(runner);
+  const people = activeAgents(slotGroups ?? []);
+  const metrics = describeComputerMachine(runner, new Date(nowMs), (iso) => formatTime(iso));
+  const rows = comparisonRows(runner, slotGroups, usage, nowMs);
+  const limitsHref = managePaneHash(pane.base, "limits", runner.id);
+  const detailHref = managePaneHash(pane.base, "computer", runner.id);
+  const selected = pane.manage?.id === runner.id;
+  const online = status.dotTone === "emerald";
+  const working = slotSummary.atWorkCount > 0;
+  const ages = new Set(rows.map((row) => row.age));
+  const sharedAge = ages.size === 1 ? rows[0]?.age : undefined;
 
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
-            {!runner.online && <span>{status.detail}</span>}
-            {slotSummary.atWorkCount > 0 && (
-              <span className="tabular-nums">{slotSummary.atWorkCount} at work</span>
+  return (
+    <li className={selected ? "bg-ink-100/70 dark:bg-ink-800/60" : ""}>
+      <div className={runner.online ? "computer-row" : "computer-row offline"}>
+        <div className="computer-identity">
+          <h3>
+            <button
+              type="button"
+              aria-label={`Details of ${runner.name}`}
+              aria-description={status.detail}
+              aria-expanded={selected && pane.manage?.kind === "computer"}
+              title={status.detail}
+              onClick={(event) => pane.show(detailHref, event.currentTarget)}
+            >
+              {online && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-emerald-500" />}
+              {runner.name}
+              <Icon name="next" className="computer-arrow size-4 text-ink-400" />
+            </button>
+          </h3>
+          <div className="computer-activity">
+            {!online && <strong className="warning"><Warning />{status.label}</strong>}
+            {(online || working) && (
+              <strong className={working ? "at-work" : ""}>
+                {working ? `${slotSummary.atWorkCount} at work` : runs === undefined ? "—" : "Idle"}
+              </strong>
             )}
+            {slotSummary.queuedCount > 0 && <span className={`${CHIP} ${TONE.amber}`}>{slotSummary.queuedCount} waiting</span>}
+          </div>
+          <div className="computer-assigned">
             {totalComputers > 1 && runner.agents.length > 0 ? (
-              <button
-                type="button"
-                onClick={onFilterAgents}
-                aria-label={`Filter agents on ${runner.name} (${runner.agents.length})`}
-                className={`${LINK} text-xs tabular-nums`}
-              >
+              <button type="button" onClick={onFilterAgents} aria-label={`Filter agents on ${runner.name} (${runner.agents.length})`} className={LINK}>
                 {agentCountText}
               </button>
-            ) : (
-              <span className="tabular-nums">{agentCountText}</span>
-            )}
-            {slotSummary.overCap && <span className={`${CHIP} ${TONE.amber}`}>Over lowered cap</span>}
-            {slotSummary.queuedCount > 0 && (
-              <span className={`${CHIP} tabular-nums ${TONE.amber}`}>{slotSummary.queuedCount} waiting</span>
-            )}
-            {slotSummary.limits.map(({ runtime, runtimeLabel, limit }) => (
-              <span
-                key={runtime ?? "__none__"}
-                className={`${CHIP} gap-1 ${TONE.amber}`}
-                title={limitNote(limit, (iso) => formatTime(iso))}
-              >
-                <RuntimeIcon runtime={limit.runtime} className="size-3.5" />
-                <span>
-                  {runtimeLabel} {limit.failure === "rate_limited" ? "rate limited" : "usage limit"} until{" "}
-                  {formatTime(limit.until)}
-                </span>
-              </span>
+            ) : agentCountText}
+          </div>
+          {people.length > 0 && (
+            <div className="computer-active">
+              {people.slice(0, 3).map(([handle, count]) => (
+                <button
+                  type="button" key={handle} aria-label={`Details of @${handle}, ${count} at work`}
+                  onClick={(event) => pane.show(managePaneHash(pane.base, "agent", handle), event.currentTarget)}
+                >
+                  <Avatar agent handle={handle} size="tiny" seed={actors?.actors.find((actor) => actor.handle === handle)?.avatar_seed} />
+                  <span className="truncate">{handle}</span>
+                  {count > 1 && <span className={NOTE}>×{count}</span>}
+                </button>
+              ))}
+              {people.length > 3 && (
+                <button type="button" className={LINK} onClick={(event) => pane.show(detailHref, event.currentTarget)}>
+                  +{people.length - 3} more
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="computer-resources">
+          {metrics === null ? <span className={NOTE}>No readings</span> : metrics.items.map((item) => (
+            <div key={item.kind} title={item.title}>
+              <div className={`resource-line ${item.low ? "warning" : ""}`}>
+                <span>{item.low && <Warning />}{item.label}</span><strong>{item.value}</strong>
+              </div>
+              <Meter ratio={item.usedRatio} low={item.low} />
+              {!item.current && <div className={NOTE}>{item.updated}</div>}
+            </div>
+          ))}
+        </div>
+        <div className="computer-runtimes">
+          <div className="runtime-data">
+            {rows.length > 0 && <RuntimeHeadings />}
+            {rows.map(({ runtime, label, slots, quota, failed, age }) => (
+              <div key={runtime}>
+                <div className="runtime-line">
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium wrap-anywhere">
+                    <RuntimeIcon runtime={runtime} className="size-4" />{label}
+                  </span>
+                  {slots ? (
+                    <span className={`slot-count ${slots.full ? "warning" : slots.used ? "at-work" : ""}`}>
+                      <Meter ratio={slots.ratio} low={slots.full} />
+                      <span><span className="sr-only">Task slots </span><b>{slots.used}</b> / {slots.cap}</span>
+                    </span>
+                  ) : <span>—</span>}
+                  <span className={`quota-left ${quota && quota.level !== "normal" && runner.online ? `warning ${quota.level}` : ""}`}>
+                    {quota && quota.level !== "normal" && runner.online && <Warning />}
+                    <span className="sr-only">Weekly quota </span>{quota ? `${quota.remaining} left` : "—"}
+                  </span>
+                  <span title={quota?.resetAt && formatTime(quota.resetAt)}><span className="sr-only">Resets in </span>{quota?.reset ?? "—"}</span>
+                </div>
+                {(failed || (!sharedAge && age)) && (
+                  <p className={`text-right ${NOTE}`}>{failed && "Refresh failed. "}{!sharedAge && age && `Limits read ${age}`}</p>
+                )}
+              </div>
             ))}
           </div>
-          <ComputerMachine runner={runner} />
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {runner.runtimes !== null && (
             <button
               type="button"
-              className={showLimits ? PRESSED_BUTTON : OUTLINE_BUTTON}
-              aria-expanded={showLimits}
+              className="open-limits"
               aria-label={`Account limits on ${runner.name}`}
-              onClick={() => setShowLimits((open) => !open)}
+              aria-expanded={selected && pane.manage?.kind === "limits"}
+              title={`Account limits on ${runner.name}`}
+              onClick={(event) => pane.show(limitsHref, event.currentTarget)}
             >
-              Account limits
+              {sharedAge ? `Limits read ${sharedAge}` : "Account limits"}
             </button>
           )}
-          <button
-            type="button"
-            className={detailsOpen ? PRESSED_BUTTON : QUIET_BUTTON}
-            aria-expanded={detailsOpen}
-            aria-label={`Details of ${runner.name}`}
-            onClick={() => setDetailsOpen((open) => !open)}
-          >
-            <span>Details</span>
-            <Icon
-              name="chevronDown"
-              className={`size-3.5 text-ink-400 transition-transform ${detailsOpen ? "rotate-180" : ""}`}
-            />
-          </button>
+        </div>
+        <div className={`computer-version ${NOTE}`}>
+          {!runner.online ? status.detail : runner.speaks === false ? "Cannot take work" : changes.length > 0 ? (
+            <span title={changes[0]?.text}>↑ Older daemon <code>{status.shortSha}</code></span>
+          ) : null}
         </div>
       </div>
-
-      {/* First-screen conditional alerts: protocol mismatch & active pause */}
-      {runner.speaks === false && (
-        <p className={`mx-3.5 mb-2.5 rounded-md px-3 py-2 text-xs ring-1 ring-inset ${TONE.amber}`}>
-          Its daemon speaks no protocol version this server does, so it is given no work. Upgrade it: on the computer,
-          run <code className="font-mono">pier daemon upgrade</code>.
-        </p>
+      {(slotSummary.overCap || slotSummary.limits.length > 0) && (
+        <div className="flex flex-wrap gap-1.5 px-3.5 pb-2">
+          {slotSummary.overCap && <span className={`${CHIP} ${TONE.amber}`}>Over lowered cap</span>}
+          {slotSummary.limits.map(({ runtime, runtimeLabel, limit }) => (
+            <span
+              key={runtime ?? "__none__"}
+              className={`${CHIP} gap-1 ${TONE.amber}`}
+              title={limitNote(limit, (iso) => formatTime(iso))}
+            >
+              <RuntimeIcon runtime={limit.runtime} className="size-3.5" />
+              <span>
+                {runtimeLabel} {limit.failure === "rate_limited" ? "rate limited" : "usage limit"} until{" "}
+                {formatTime(limit.until)}
+              </span>
+            </span>
+          ))}
+        </div>
       )}
-
       {pause !== null && (
         <div
           className={`mx-3.5 mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md px-3 py-2 text-xs ring-1 ring-inset ${TONE.amber}`}
@@ -376,462 +383,7 @@ function ComputerRow({
           </button>
         </div>
       )}
-
-      {/* Folded: Runtime account quotas & limit resets (lazy-loaded on click) */}
-      {showLimits && runner.runtimes !== null && (
-        <div className="border-t border-ink-100 bg-ink-50/45 pt-3 dark:border-ink-800/80 dark:bg-ink-900/35">
-          <p className={`mb-2.5 px-3.5 ${NOTE}`}>
-            Account limits reported by signed-in runtimes on {runner.name}. Use Refresh on a card to read it again.
-          </p>
-          <RuntimeUsage runner={runner} limits={limits} />
-        </div>
-      )}
-
-      {/* Folded: Version, Pause, assigned agents, task-slots config, and per-runtime slot breakdown */}
-      {detailsOpen && (
-        <div className="space-y-4 border-t border-ink-200/75 bg-ink-50/70 px-3.5 py-4 dark:border-ink-800/80 dark:bg-ink-900/30">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className={NOTE}>{status.detail}</span>
-              {runner.version !== null && (
-                <span title={runner.build_sha ?? undefined} className={`${CHIP} font-mono ${TONE.neutral}`}>
-                  version {runner.version}
-                  {status.shortSha !== null ? ` · ${status.shortSha}` : ""}
-                </span>
-              )}
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                aria-expanded={renaming}
-                aria-label={`Rename ${runner.name}`}
-                className={renaming ? PRESSED_BUTTON : OUTLINE_BUTTON}
-                onClick={() => {
-                  setConfirmingPause(false);
-                  setRenaming((open) => !open);
-                }}
-              >
-                Rename
-              </button>
-              {pause === null && (
-                <button
-                  type="button"
-                  aria-expanded={confirmingPause}
-                  aria-label={`Pause ${runner.name}`}
-                  className={confirmingPause ? PRESSED_BUTTON : OUTLINE_BUTTON}
-                  onClick={() => {
-                    setRenaming(false);
-                    setConfirmingPause((open) => !open);
-                  }}
-                >
-                  Pause
-                </button>
-              )}
-            </div>
-          </div>
-
-          <p className={NOTE}>
-            Its service, on {runner.name}: <code className="font-mono">pier daemon status</code> shows it,{" "}
-            <code className="font-mono">pier daemon logs -f</code> follows its log,{" "}
-            <code className="font-mono">pier daemon upgrade</code> moves it to the version this server offers, and{" "}
-            <code className="font-mono">pier daemon uninstall</code> stops and removes it.
-          </p>
-
-          {renaming && <ComputerRename runner={runner} onDone={() => setRenaming(false)} />}
-
-          {confirmingPause && pause === null && (
-            <form
-              onSubmit={pauseComputer}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !pausing) {
-                  event.preventDefault();
-                  setConfirmingPause(false);
-                }
-              }}
-              className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"
-            >
-              <p className="text-xs text-ink-700 dark:text-ink-300">
-                Pause new work on <span className="font-semibold">{runner.name}</span>? Turns already in flight finish;
-                no new turns start until resumed.
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  aria-label={`Reason for pausing ${runner.name}`}
-                  placeholder="Optional reason (for example, upgrading macOS)"
-                  maxLength={RUNNER_PAUSE_LIMITS.reason}
-                  value={pauseReason}
-                  onChange={(event) => setPauseReason(event.target.value)}
-                  disabled={pausing}
-                  className={`${FIELD} flex-1 basis-52`}
-                />
-                <button type="submit" className={OUTLINE_BUTTON} disabled={pausing}>
-                  {pausing ? "Pausing…" : "Pause computer"}
-                </button>
-                <button
-                  type="button"
-                  className={QUIET_BUTTON}
-                  disabled={pausing}
-                  onClick={() => setConfirmingPause(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Assigned agents strip */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            <span className="font-medium text-ink-500 dark:text-ink-400">
-              {runner.agents.length === 0 ? "No agents assigned" : `${agentCountText}:`}
-            </span>
-            {shownAgentHandles.map((handle) => (
-              <a
-                key={handle}
-                href={hashForTarget(`@${handle}`)}
-                className={`${CHIP} bg-white text-ink-700 ring-ink-200/80 transition-colors hover:bg-ink-100 hover:text-ink-950 dark:bg-ink-900 dark:text-ink-300 dark:ring-ink-800 dark:hover:bg-ink-800 dark:hover:text-white`}
-              >
-                @{handle}
-              </a>
-            ))}
-            {hiddenAgentsCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowAllAgents(true)}
-                className="rounded-md px-1.5 py-px text-[11px] font-medium text-ink-500 hover:bg-ink-100 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100"
-              >
-                +{hiddenAgentsCount} more
-              </button>
-            )}
-            {showAllAgents && runner.agents.length > INITIAL_COMPUTER_AGENT_CHIPS && (
-              <button
-                type="button"
-                onClick={() => setShowAllAgents(false)}
-                className="rounded-md px-1.5 py-px text-[11px] font-medium text-ink-500 hover:bg-ink-100 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100"
-              >
-                Show fewer
-              </button>
-            )}
-            {totalComputers > 1 && runner.agents.length > 0 && (
-              <button
-                type="button"
-                onClick={onFilterAgents}
-                className={`ml-auto text-xs ${LINK} inline-flex items-center`}
-              >
-                Filter in Agents
-              </button>
-            )}
-          </div>
-
-          {/* Concurrency & per-runtime slots */}
-          <div className="border-t border-ink-200/70 pt-3 dark:border-ink-800/80">
-            <form className="flex flex-wrap items-center gap-x-2.5 gap-y-2" onSubmit={saveSlots}>
-              <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink-700 dark:text-ink-300">
-                <span>Task slots per runtime</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={MAX_TASK_SLOTS}
-                  step={1}
-                  inputMode="numeric"
-                  aria-label={`Task slots per runtime on ${runner.name}`}
-                  className={`${FIELD} w-20 max-w-full text-right tabular-nums`}
-                  value={shownSlots}
-                  onChange={(event) => setSlotsDraft(event.target.value)}
-                />
-              </label>
-              <button type="submit" className={PRIMARY_BUTTON} disabled={savingSlots || !dirtySlots || !parsedSlots.ok}>
-                {savingSlots ? "Saving…" : "Save"}
-              </button>
-              {slotsDraft !== undefined && (
-                <button
-                  type="button"
-                  className={QUIET_BUTTON}
-                  disabled={savingSlots}
-                  onClick={() => setSlotsDraft(undefined)}
-                >
-                  Cancel
-                </button>
-              )}
-              <p className={`w-full ${NOTE} break-words`}>
-                {parsedSlots.ok ? (
-                  describeTaskSlotsCap(parsedSlots.value)
-                ) : (
-                  <span role="alert" className="text-red-700 dark:text-red-400">
-                    {parsedSlots.error}
-                  </span>
-                )}
-              </p>
-            </form>
-
-            {slotGroups !== undefined && slotGroups.length > 0 && (
-              <div className="mt-3 space-y-2">
-                {slotGroups.map((group) => (
-                  <RuntimeSlotCard key={group.runtime ?? "__none__"} group={group} />
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </li>
-  );
-}
-
-/**
- * Renames a computer, by its id. Everything that keeps a computer keeps its id, so only what is shown changes, and
- * what `--runner` takes; its old name is free at once.
- */
-/** Its memory and disk as last read, each with how long ago; nothing for a daemon that never reported them. */
-function ComputerMachine({ runner }: { readonly runner: RunnerDto }) {
-  const hasReading = runner.machine.memory !== null || runner.machine.disk !== null;
-  const nowMs = useNow(hasReading, 30_000);
-  const view = describeComputerMachine(runner, new Date(nowMs), (iso) => formatTime(iso));
-  if (view === null) return null;
-  return (
-    <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-500 tabular-nums dark:text-ink-400">
-      {view.items.map((item) => (
-        <span
-          key={item.kind}
-          title={item.title}
-          className={item.low ? "font-medium text-amber-800 dark:text-amber-300" : undefined}
-        >
-          {item.text}
-          {view.updated === null && <span className="text-ink-400 dark:text-ink-500"> · {item.updated}</span>}
-        </span>
-      ))}
-      {view.updated !== null && <span className="text-ink-400 dark:text-ink-500">{view.updated}</span>}
-    </p>
-  );
-}
-
-function ComputerRename({ runner, onDone }: { readonly runner: RunnerDto; onDone(): void }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
-  const refresh = useRefresh();
-  const [name, setName] = useState(runner.name);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
-  const wanted = name.trim();
-
-  const save = async (): Promise<void> => {
-    if (wanted === runner.name) return onDone();
-    setBusy(true);
-    setProblem(undefined);
-    try {
-      const { runner: renamed } = await api.updateRunner(runner.id, { name: wanted });
-      queries.setQueryData<RunnersResponse>(["manage", "runners"], (current) =>
-        current === undefined ? current : { runners: current.runners.map((each) => (each.id === renamed.id ? renamed : each)) },
-      );
-      refresh();
-      onDone();
-    } catch (error) {
-      setProblem(messageOf(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
-      className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"
-    >
-      <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink-700 dark:text-ink-300">
-        <span>New name</span>
-        <input
-          aria-label={`New name for ${runner.name}`}
-          className={`${FIELD} min-w-0 flex-1 basis-52`}
-          value={name}
-          maxLength={32}
-          autoFocus
-          autoComplete="off"
-          spellCheck={false}
-          disabled={busy}
-          onChange={(event) => setName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !busy) onDone();
-          }}
-        />
-      </label>
-      {problem !== undefined && (
-        <p role="alert" className="text-xs text-red-700 dark:text-red-400">
-          {problem}
-        </p>
-      )}
-      <p className={NOTE}>
-        Its agents, Runs and daemon stay as they are. Commands that name it with --runner take the new name from now on.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" className={OUTLINE_BUTTON} disabled={busy || wanted === ""}>
-          {busy ? "Renaming…" : "Rename"}
-        </button>
-        <button type="button" className={QUIET_BUTTON} disabled={busy} onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </form>
-  );
-}
-
-function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }) {
-  const { counts, limit, atWork, queued, idle } = group;
-  const overCap = counts !== null && (counts.overTaskLimit || counts.overTotalLimit);
-  const full = counts !== null && (counts.totalFull || counts.taskFull);
-  const hasRows = atWork.length > 0 || queued.length > 0 || idle.length > 0;
-  const fillPct =
-    counts !== null && counts.totalLimit > 0
-      ? Math.min(100, Math.round((counts.atWorkTotal / counts.totalLimit) * 100))
-      : 0;
-
-  return (
-    <div className="rounded-lg bg-ink-100/70 px-3 py-2.5 dark:bg-ink-800/60">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {group.runtime !== null && <RuntimeIcon runtime={group.runtime} className="size-3.5" />}
-          <span className="text-xs font-semibold text-ink-800 dark:text-ink-200">{group.label}</span>
-          {overCap && <span className={`${CHIP} ${TONE.amber}`}>Over lowered cap</span>}
-          {limit !== null && (
-            <span className={`${CHIP} ${TONE.amber}`}>
-              {limit.failure === "rate_limited" ? "Rate limited" : "Usage limit"} until {formatTime(limit.until)}
-            </span>
-          )}
-        </div>
-        {counts !== null && (
-          <span
-            className={`text-xs tabular-nums ${
-              overCap
-                ? "font-medium text-amber-800 dark:text-amber-300"
-                : full
-                  ? "font-medium text-ink-800 dark:text-ink-200"
-                  : "text-ink-500"
-            }`}
-          >
-            {counts.summary}
-          </span>
-        )}
-      </div>
-
-      {counts !== null && counts.atWorkTotal > 0 && (
-        <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-ink-200/75 dark:bg-ink-800">
-          <div
-            style={{ width: `${fillPct}%` }}
-            className={`h-full rounded-full ${overCap ? "bg-amber-500" : "bg-sky-600 dark:bg-sky-500"}`}
-          />
-        </div>
-      )}
-
-      {hasRows && (
-        <ul className="mt-2 space-y-1.5 border-t border-ink-200/70 pt-1.5 text-xs dark:border-ink-800">
-          {atWork.map((entry) => (
-            <li key={entry.run.id} className="min-w-0 break-words">
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                {entry.status === "running" && <Working label={`@${entry.run.agent_handle} is working`} />}
-                <a className="font-medium hover:underline" href={hashForTarget(`@${entry.run.agent_handle}`)}>
-                  @{entry.run.agent_handle}
-                </a>
-                <span className={`${CHIP} ${entry.status === "running" ? TONE.sea : TONE.amber}`}>
-                  {entry.status === "running" ? "working" : "starting"}
-                </span>
-                <span className={`${CHIP} ${TONE.neutral}`}>{entry.forTask ? "Task" : "Conversation"}</span>
-                {entry.run.conversation === null ? (
-                  <span className="text-ink-500">in a conversation you cannot see</span>
-                ) : (
-                  <span>
-                    {"in "}
-                    <a className={LINK} href={hashForConversation(entry.run.conversation)}>
-                      {entry.run.conversation.target}
-                    </a>
-                  </span>
-                )}
-                <span className="ml-auto text-ink-500 tabular-nums">{entry.elapsed}</span>
-              </div>
-              {entry.activity !== null && (entry.activity.summary !== null || entry.activity.age !== null) && (
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-ink-600 dark:text-ink-300">
-                  {entry.activity.summary !== null && (
-                    <span className="min-w-0 break-words font-mono">{entry.activity.summary}</span>
-                  )}
-                  {entry.activity.age !== null && (
-                    <span
-                      className={
-                        entry.activity.stale
-                          ? "font-medium text-amber-700 dark:text-amber-400"
-                          : "text-ink-400 dark:text-ink-500"
-                      }
-                    >
-                      {entry.activity.summary !== null ? `· ${entry.activity.age}` : entry.activity.age}
-                    </span>
-                  )}
-                </p>
-              )}
-            </li>
-          ))}
-          {queued.map((entry) => (
-            <li
-              key={`queued-${entry.wake.agent_handle}-${entry.wake.conversation?.id ?? entry.wake.since}`}
-              className="min-w-0 break-words"
-            >
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <a className="font-medium hover:underline" href={hashForTarget(`@${entry.wake.agent_handle}`)}>
-                  @{entry.wake.agent_handle}
-                </a>
-                <span className={`${CHIP} ${TONE.amber}`}>{entry.label}</span>
-                <span className={`${CHIP} ${TONE.neutral}`}>{entry.wake.for_task ? "Task" : "Conversation"}</span>
-                {entry.wake.conversation === null ? (
-                  <span className="text-ink-500">in a conversation you cannot see</span>
-                ) : (
-                  <span>
-                    {"in "}
-                    <a className={LINK} href={hashForConversation(entry.wake.conversation)}>
-                      {entry.wake.conversation.target}
-                    </a>
-                  </span>
-                )}
-                <span className="ml-auto text-amber-800 tabular-nums dark:text-amber-300">
-                  waiting {entry.waitingFor}
-                </span>
-              </div>
-              <p className="mt-0.5 text-ink-500">
-                since {formatTime(entry.wake.since)} ·{" "}
-                {entry.wake.reason === "busy" ? (
-                  <BusyWaitNote target={entry.busyTarget} />
-                ) : (
-                  formatWakeWait(entry.wake, entry.heldBy, (iso) => formatTime(iso))
-                )}
-              </p>
-            </li>
-          ))}
-          {idle.length > 0 && (
-            <li className="min-w-0 break-words text-ink-500">
-              <span>Idle between turns (holds no slot): </span>
-              {idle.map((entry, index) => (
-                <span key={entry.run.id}>
-                  {index > 0 && ", "}
-                  <a
-                    className="font-medium text-ink-700 hover:underline dark:text-ink-300"
-                    href={hashForTarget(`@${entry.run.agent_handle}`)}
-                  >
-                    @{entry.run.agent_handle}
-                  </a>{" "}
-                  {entry.run.conversation === null ? (
-                    <span>in a conversation you cannot see</span>
-                  ) : (
-                    <>
-                      {"in "}
-                      <a className={LINK} href={hashForConversation(entry.run.conversation)}>
-                        {entry.run.conversation.target}
-                      </a>
-                    </>
-                  )}
-                </span>
-              ))}
-            </li>
-          )}
-        </ul>
-      )}
-    </div>
   );
 }
 

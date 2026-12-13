@@ -17,6 +17,17 @@ import {
 } from "./toc.ts";
 
 describe("Doc outline, ToC slugs, scroll-spy, and comment anchor resolution", () => {
+  it("follows the manual's outline numbers while preserving numeric slugs and duplicate headings", () => {
+    const content = "# Title\n\n## 2\n\nSubtitle\n---\n\n```\n## Example\n```\n\n  ### Scope\n\n### Scope";
+    const { headings } = extractDocOutline(content);
+    const jump = (section: string) => findHeadingForSectionParam(headings, section, content)?.slug;
+    expect(jump("2")).toBe("2");
+    expect(jump("§1")).toBe("2");
+    expect(jump("§2")).toBe("scope");
+    expect(jump("§3")).toBe("scope-2");
+    expect(jump("§4")).toBeUndefined();
+  });
+
   it("builds clean Unicode slugs without @-mentions and deduplicates collisions", () => {
     expect(slugifyHeadingBase("需要 @marlow 拍板")).toBe("需要-marlow-拍板");
     expect(slugifyHeadingBase("@max")).toBe("max");

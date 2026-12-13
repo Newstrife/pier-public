@@ -251,6 +251,7 @@ export function MobileBottomNav({
           hasAttention={docsAction.kind === "count"}
           badge={<CompactActionPill indicator={docsAction} />}
         />
+        <div id="kept-chat-nav" className="contents" />
         <Menu.Root
           open={menuOpen}
           onOpenChange={(nextOpen) => {

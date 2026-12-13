@@ -1,4 +1,5 @@
 import type { ActivityRowView } from "../activityFeed.ts";
+import { Markdown } from "../messages/Markdown.tsx";
 import { isPlainLeftClick, navigateHash } from "../routes.ts";
 import { ChannelIcon, formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
 import { widePaneLayout } from "./PaneContext.ts";
@@ -13,14 +14,15 @@ interface RequestRowProps {
   onOpenTask(taskRef: string, opener: HTMLElement | null): void;
 }
 
-/** The row opens the full request. A PR link and one-tap answers are separate controls outside the link. */
+/** Keep sources and one-tap answers outside the link that opens the Task. */
 export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOpenTask }: RequestRowProps) {
   const { taskDrafts } = useSession();
   const { request, target } = row;
   const doc = row.kind === "doc";
   const quick = compact ? undefined : request?.quick;
-  const pr = request?.pr;
-  const action = doc ? "Comments" : quick ? "Open" : request?.action ?? "Open";
+  const note = compact ? undefined : request?.note;
+  const pr = note ? undefined : request?.pr;
+  const action = doc ? "Comments" : request?.action ?? "Open";
   const prompt = doc ? row.title : (request ? request.prompt : row.previewBody) ?? row.title;
   const detail = doc ? "Comment for you" : row.title === prompt ? row.locator : row.title;
   const status = row.chips.filter((chip) => chip.tone === "sea").map((chip) => chip.label).join(" · ");
@@ -48,12 +50,12 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
             else onOpenTask(target, event.currentTarget);
           }}
           className={`flex min-w-0 flex-1 gap-2 pl-2.5 outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-signal-500 focus-visible:after:ring-inset @[34rem]:gap-3 @[34rem]:pl-4 ${
-            compact ? "min-h-[45px] items-center py-1" : "min-h-16 items-baseline pt-3"
-          } ${!compact && !quick ? "pb-3" : ""}`}
+            compact ? "min-h-[45px] items-center py-1" : note ? "items-center pt-3" : "min-h-16 items-baseline py-3"
+          }`}
         >
           <span
             title={request?.since ? formatTime(request.since) : undefined}
-            className="flex w-11 shrink-0 items-center justify-end text-[11px] font-semibold whitespace-nowrap text-ink-500 tabular-nums @[34rem]:w-14 @[34rem]:text-xs dark:text-ink-400"
+            className={`flex shrink-0 items-center text-[11px] font-semibold whitespace-nowrap text-ink-500 tabular-nums @[34rem]:text-xs dark:text-ink-400 ${note ? "" : "w-11 justify-end @[34rem]:w-14"}`}
           >
             {request?.age ? (
               <span className="group-first:text-signal-700 dark:group-first:text-signal-300">
@@ -61,16 +63,18 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
               </span>
             ) : <Icon name={doc ? "docs" : "task"} />}
           </span>
-          <span className="min-w-0 flex-1">
-            <span className={`font-semibold text-ink-950 dark:text-white ${
-              compact ? "block truncate text-sm leading-[19px]" : `text-[15px] leading-[21px] break-words ${quick ? "block" : "line-clamp-2"}`
-            }`}>
-              {prompt}
-            </span>
-            <span className={`flex items-center gap-1.5 text-xs leading-4 text-ink-500 dark:text-ink-400 ${compact ? "" : "mt-1"}`}>
+          <span className={`min-w-0 max-w-3xl flex-1 ${compact ? "" : "@4xl:max-w-[min(48rem,50cqw-3.5rem)]"}`}>
+            {!note && (
+              <span className={`font-semibold text-ink-950 dark:text-white ${
+                compact ? "block truncate text-sm leading-[19px]" : "line-clamp-2 text-[15px] leading-[21px] break-words"
+              }`}>
+                {prompt}
+              </span>
+            )}
+            <span className={`flex items-center gap-1.5 text-xs leading-4 text-ink-500 dark:text-ink-400 ${compact || note ? "" : "mt-1"}`}>
               {row.isPrivate && <><ChannelIcon kind="private" className="size-3 shrink-0" /><span className="sr-only">Private channel</span></>}
               <span className="shrink-0 font-mono text-[11px]">{target}</span>
-              {pr && action !== "Answer" && (
+              {(note || (pr && action !== "Answer")) && (
                 <span className={action === "Review" ? "shrink-0 font-semibold text-signal-700 dark:text-signal-300" : "shrink-0"}>{action}</span>
               )}
               {row.workingLabel && <Working label={row.workingLabel} />}
@@ -83,8 +87,10 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
               <UnreadBadge unread={row.unread} />
             </span>
           </span>
-          {!pr && (
-            <span className={`inline-flex shrink-0 items-center text-xs font-semibold ${
+          {note ? (
+            <span className={`${OUTLINE_BUTTON} ml-auto shrink-0 gap-1 px-2`}>Open Task<Icon name="next" className="size-3.5" /></span>
+          ) : !pr && (
+            <span className={`ml-auto inline-flex shrink-0 items-center text-xs font-semibold ${
               action === "Review" ? "text-signal-700 dark:text-signal-300" : "text-ink-600 dark:text-ink-300"
             }`}>
               {action}<Icon name="next" className="size-3.5" />
@@ -106,8 +112,13 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
           </a>
         )}
       </div>
+      {note && (
+        <div className={`request-prose mt-1.5 max-w-3xl px-2.5 @[34rem]:px-4 [&_:is(a,button,pre,table)]:relative ${quick ? "" : "pb-3"}`}>
+          <Markdown text={note} tldr deferMedia />
+        </div>
+      )}
       {quick && (
-        <div className="relative ml-[62px] flex w-fit max-w-[calc(100%-72px)] flex-wrap gap-1.5 pt-1 pb-3 @[34rem]:ml-[84px] @[34rem]:max-w-[calc(100%-100px)]">
+        <div className="relative flex w-fit max-w-full flex-wrap gap-1.5 px-2.5 pt-2 pb-3 @[34rem]:px-4">
           <WaitingOptionButtons key={quick.task.waiting_event_id} task={quick.task} options={quick.options} compact />
           <button
             type="button"

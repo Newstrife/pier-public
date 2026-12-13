@@ -190,6 +190,16 @@ export function OfflineDraftShell({
             </button>
           ))}
         </div>
+        {draft.files.length > 0 && (
+          <ul aria-label="Attachments" className="flex gap-2 overflow-x-auto text-xs">
+            {draft.files.map((file) => (
+              <li key={file.id} className="flex shrink-0 items-center gap-2 rounded-md border border-ink-300 px-2 py-1 dark:border-ink-700">
+                {file.name}
+                <button type="button" className={QUIET_BUTTON} aria-label={`Remove ${file.name}`} onClick={() => drafts.removeFile(selectedTarget, file.id)}>×</button>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           rows={6}
           autoFocus={!isCoarsePointer()}

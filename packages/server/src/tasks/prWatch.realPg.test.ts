@@ -56,7 +56,8 @@ const keys = async (task: TaskDto) =>
       .orderBy(asc(messages.convSeq))
   ).map((row) => (row.metadata.pr_result as { key: string }).key);
 
-const record = (task: TaskDto) => recordPrResults(database.db, { taskId: task.id, prs: [pr], askedAt: new Date(), wakeDepthLimit: 4 });
+const record = (task: TaskDto, reading: PrStatusDto = pr, askedAt = new Date()) => recordPrResults(database.db, { taskId: task.id, prs: [reading], askedAt, wakeDepthLimit: 4 });
+const failed: PrStatusDto = { ...pr, checks: { signature: "fail-0123456789abcdef", total: 3, failed: ["check (failure)"] } };
 
 describe("what two daemons say of a Task's pull request at once", () => {
   it("is written once, the second finding it under the workroom's lock", async () => {
@@ -79,6 +80,32 @@ describe("what two daemons say of a Task's pull request at once", () => {
     const written = await both;
     expect(written.filter((each) => each !== undefined)).toHaveLength(1);
     expect(await keys(task)).toEqual(["watching", `checks:${HEAD}:pass`]);
+  });
+
+  it("says checks that pass again after failing once, however many readings of it are written at once (D-74 A1)", async () => {
+    const task = await taskInProgress();
+    const at = Date.now();
+    await record(task, pr, new Date(at - 3_000));
+    await record(task, failed, new Date(at - 2_000));
+    const holding = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holder = database.db.transaction(async (tx) => {
+      await lockConversationsInOrder(tx, [task.workroom_conversation_id]);
+      holding.resolve();
+      await release.promise;
+    });
+    await holding.promise;
+    // Two readings asked for one after the other, and a third at the same moment as the second.
+    const all = Promise.all([record(task, pr, new Date(at - 1_000)), record(task, pr, new Date(at)), record(task, pr, new Date(at))]);
+    try {
+      await untilABackendWaitsForLock(observer, "advisory");
+    } finally {
+      release.resolve();
+      await holder;
+    }
+    const written = await all;
+    expect(written.filter((each) => each !== undefined)).toHaveLength(1);
+    expect(await keys(task)).toEqual(["watching", `checks:${HEAD}:pass`, `checks:${HEAD}:${failed.checks!.signature}`, expect.stringMatching(new RegExp(`^checks:${HEAD}:pass:`))]);
   });
 
   it("is not written once the Task was closed while it waited", async () => {

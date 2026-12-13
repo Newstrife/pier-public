@@ -39,6 +39,7 @@ import { holdCaller, managedVisibility, recordChannelChange } from "./conversati
 import { claimChannelName, lockChannelNames } from "./conversations/channelNames.ts";
 import { actors, conversationMembers, conversations, runners, runs, sideQuestions, tasks, type RunnerMachineReading } from "./db/schema.ts";
 import { ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "./errors.ts";
+import type { RuntimeUsage } from "./runs/runtimeUsage.ts";
 import { listLimits } from "./runs/credentialLimits.ts";
 import { idleStopOfConfig, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
 import { endRun, type EndedRun } from "./runs/runLifecycle.ts";
@@ -783,7 +784,7 @@ function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLi
   };
 }
 
-export async function listRunners(db: DbPool, caller: Actor, liveness: RunnerLiveness): Promise<RunnersResponse> {
+export async function listRunners(db: DbPool, caller: Actor, liveness: RunnerLiveness, usage?: RuntimeUsage): Promise<RunnersResponse> {
   requireOwnerOrAdminAgent(caller);
   const rows = await selectRunners(db).orderBy(asc(runners.createdAt));
   const agents = await db
@@ -792,13 +793,11 @@ export async function listRunners(db: DbPool, caller: Actor, liveness: RunnerLiv
     .where(eq(actors.kind, "agent"))
     .orderBy(asc(actors.handle));
   return {
-    runners: rows.map((row) =>
-      runnerDto(
-        row,
-        agents.filter((agent) => agent.runnerId === row.id).map((agent) => agent.handle),
-        liveness,
-      ),
-    ),
+    runners: rows.map((row) => {
+      const handles = agents.filter((agent) => agent.runnerId === row.id).map((agent) => agent.handle);
+      return runnerDto(row, handles, liveness);
+    }),
+    ...(usage && { usage: await usage.cached(caller) }),
   };
 }
 

@@ -20,6 +20,7 @@ import { diagramSource } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
 import { everyoneMentionTitle, pierRefs, pierRefTag, type EveryoneMention, type MentionedActor } from "./pierRefs.ts";
+import { groupMessageAttachments } from "./messageAttachments.ts";
 import { highlightTldr } from "./tldrFold.ts";
 
 /** Inline badge for a `T-n`, `D-n`, `#channel:seq`, `#channel`, or `dm:<a>+<b>:<seq>` reference in prose and compact rows. */
@@ -407,7 +408,7 @@ function MarkdownLink({
     wrapsAttachmentImage(node) ? (
       <>{children}</>
     ) : (
-      <AttachmentLink href={href} node={node}>
+      <AttachmentLink href={href} node={node} card={node?.properties?.dataFileCard === true}>
         {children}
       </AttachmentLink>
     )
@@ -481,6 +482,7 @@ export const Markdown = memo(function Markdown({
   breaks = true,
   tldr = false,
   deferMedia = false,
+  chat = false,
   knownChannels,
   myHandle,
   mentions,
@@ -491,6 +493,7 @@ export const Markdown = memo(function Markdown({
   readonly breaks?: boolean;
   /** Highlight the summary of a message that starts with a TL;DR line. */
   readonly tldr?: boolean;
+  readonly chat?: boolean;
   /** Renders attachment images as click-to-preview links and skips diagram iframes so dense card lists do not fan out media fetches. */
   readonly deferMedia?: boolean;
   readonly knownChannels?: ReadonlySet<string> | undefined;
@@ -526,8 +529,12 @@ export const Markdown = memo(function Markdown({
   const scope = useMemo(() => createAttachmentScope(), [text, breaks]);
   const docPlugin = docReading?.scope.plugin;
   const rehypePlugins = useMemo(
-    () => (docPlugin === undefined ? [htmlAsText, rehypeSanitize, scope.plugin] : [htmlAsText, rehypeSanitize, scope.plugin, docPlugin]),
-    [scope, docPlugin],
+    () => [
+      htmlAsText, rehypeSanitize, scope.plugin,
+      ...(chat && !deferMedia ? [groupMessageAttachments] : []),
+      ...(docPlugin === undefined ? [] : [docPlugin]),
+    ],
+    [scope, docPlugin, chat, deferMedia],
   );
   const components =
     docReading === undefined

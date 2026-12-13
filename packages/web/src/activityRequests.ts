@@ -41,6 +41,7 @@ export function describeRequest(task: TaskDto, me: string, now: number) {
     options.reduce((sum, option) => sum + textWidth(option.text), 0) <= 40
     ? { task, options } : undefined;
   return {
+    note,
     since: task.waiting_since,
     age: requestAge(task, now),
     asker: task.waiting_by ?? task.assignee,

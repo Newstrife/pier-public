@@ -10,6 +10,7 @@ import { z } from "zod";
 import { parseWith } from "@pier/shared/core";
 
 import type { DbPool } from "../db/client.ts";
+import { getTaskTrends } from "../tasks/taskTrends.ts";
 import { getTaskDay } from "../tasks/taskDay.ts";
 import type { TaskLiveState } from "../tasks/taskView.ts";
 import { valid, type Env } from "./requestHelpers.ts";
@@ -20,6 +21,9 @@ const taskDayQuerySchema = z.strictObject({
   until: z.iso.datetime({ offset: true }),
 });
 
-export function serveTaskDay(app: Hono<Env>, { db, live }: { readonly db: DbPool; readonly live: TaskLiveState }): void {
+export function serveTaskDay(app: Hono<Env>, { db, live, now }: { readonly db: DbPool; readonly live: TaskLiveState; readonly now: () => Date }): void {
+  app.get("/api/tasks/day/trends", async (c) =>
+    c.json(await getTaskTrends(db, c.var.actor, c.req.query("day") ?? "", c.req.query("tz"), now())),
+  );
   app.get("/api/tasks/day", async (c) => c.json(await getTaskDay(db, c.var.actor, valid(parseWith(taskDayQuerySchema, c.req.query())), live)));
 }

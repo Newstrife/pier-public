@@ -320,8 +320,8 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
       const target = event.target instanceof Element ? event.target : document.activeElement;
       if (isEditableTarget(target instanceof HTMLElement ? target : target)) return;
 
-      if (target instanceof Element && target.closest("[data-side-pane]")) {
-        // Leave keys untouched when focus lives inside the right-hand TaskPane or trace pane.
+      if (target instanceof Element && target.closest("[data-side-pane], [data-kept-chat]")) {
+        // Leave keyboard navigation to the focused panel or chat.
         return;
       }
       if (isArrowKey) {

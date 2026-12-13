@@ -95,7 +95,7 @@ export function AgentReview({ period }: { readonly period: ReviewPeriod }) {
   );
 }
 
-function AgentLine({ row, zone }: { readonly row: ReviewRow; readonly zone: string }) {
+export function AgentLine({ row, zone }: { readonly row: ReviewRow; readonly zone: string }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const work = examplesFor(row, workKinds);

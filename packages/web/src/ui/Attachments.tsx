@@ -10,6 +10,7 @@ import {
   isPreviewableImageMime,
   type MarkdownAttachmentScope,
 } from "../messages/imagePreview.ts";
+import { attachmentType } from "../messages/messageAttachments.ts";
 import { Icon, ICON_BUTTON } from "./bits.tsx";
 import {
   cachedAttachmentMime,
@@ -90,10 +91,12 @@ export function AttachButton({ busy, disabled = false, onFiles }: { readonly bus
  */
 export function AttachmentLink({
   href,
+  card,
   children,
   node,
 }: {
   readonly href: string;
+  readonly card?: boolean;
   readonly children: ReactNode;
   readonly node?: object | undefined;
 }) {
@@ -133,10 +136,12 @@ export function AttachmentLink({
     }
   };
 
+  const name = attachmentFilename(href, "file");
   return (
     <a
       href={href}
-      title={problem ?? undefined}
+      data-file-card={card || undefined}
+      title={problem ?? (card ? name : undefined)}
       className={problem === undefined ? undefined : "text-red-700 dark:text-red-400"}
       onClick={(event) => {
         event.preventDefault();
@@ -155,7 +160,18 @@ export function AttachmentLink({
         }
       }}
     >
-      {children}
+      {card ? (
+        <>
+          <Icon name="docs" className="mx-1 size-6 text-ink-500" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold">{children || name}</span>
+            <span className="block truncate text-xs text-ink-500 dark:text-ink-400">
+              {problem ?? (typeof children === "string" && children !== name ? name : attachmentType(name))}
+            </span>
+          </span>
+          <Icon name="download" className="size-4 text-ink-500" />
+        </>
+      ) : children}
     </a>
   );
 }

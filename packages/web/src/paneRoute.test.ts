@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detailHash, paneHref, paneRoute, traceHash } from "./paneRoute.ts";
+import { detailHash, managePaneHash, paneHref, paneRoute, traceHash } from "./paneRoute.ts";
 
 describe("Workspace pane links", () => {
   const id = "db0bd255-3a54-44fa-aea3-b652967eaa17";
@@ -32,6 +32,31 @@ describe("Workspace pane links", () => {
     expect(paneRoute(traceHash("#/board?task=T-8", id))).toMatchObject({
       base: "#/board", task: "T-8", trace: id, withoutTrace: "#/board?task=T-8",
     });
+  });
+
+  it("keeps Manage sections and pairing links when switching from a computer to its agents or limits", () => {
+    for (const base of ["#/manage", "#/manage?section=computers", "#/pair/ABC-123"]) {
+      const computer = managePaneHash(base, "computer", id);
+      expect(paneHref(base, computer)).toBe(computer);
+      expect(paneRoute(computer)).toMatchObject({ base, open: true, manage: { kind: "computer", id } });
+      expect(paneRoute(managePaneHash(base, "agent", "keel"))).toMatchObject({ base, manage: { kind: "agent", id: "keel" } });
+      expect(paneRoute(managePaneHash(base, "limits", id)).base).toBe(base);
+    }
+    for (const pane of ["agent:", "computer:unknown", "agent:keel:more", "limits:bad", "/d/D-1"]) {
+      expect(paneRoute("#/manage?pane=" + pane).open).toBe(false);
+    }
+  });
+
+  it("keeps the selected day when switching reports, computers, agents and Tasks", () => {
+    const base = "#/today?day=2026-11-01";
+    const hash = base + "&pane=hour-24";
+    expect(paneHref(base, "#/today?pane=hour-24")).toBe(hash);
+    expect(paneRoute(hash)).toMatchObject({ base, today: "hour-24", open: true });
+    expect(paneRoute(paneHref(base, "#/t/T-1")!)).toMatchObject({ base, task: "T-1" });
+    expect(paneRoute(paneHref(base, managePaneHash(base, "computer", id))!)).toMatchObject({ base, manage: { kind: "computer", id } });
+    expect(paneRoute(managePaneHash(base, "agent", "kai")).manage?.id).toBe("kai");
+    expect(paneRoute(base + "&pane=hour-25").open).toBe(false);
+    expect(paneRoute("#/board?pane=week").open).toBe(false);
   });
 
   it("ignores invalid or nested destinations and unrelated pages", () => {

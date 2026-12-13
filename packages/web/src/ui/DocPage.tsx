@@ -457,7 +457,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       appliedRouteSectionRef.current = key;
       return;
     }
-    const target = findHeadingForSectionParam(outline.headings, section);
+    const target = findHeadingForSectionParam(outline.headings, section, content);
     if (target === undefined) {
       appliedRouteSectionRef.current = key;
       return;
@@ -480,7 +480,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       return () => cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [doc.data, editing, previewOpen, scrollTargetIntoReadingView, section, outline.headings]);
+  }, [doc.data, editing, previewOpen, scrollTargetIntoReadingView, section, outline.headings, content]);
 
   // Let section links work before comments arrive. A fresh response can open a review after the jump.
   useLayoutEffect(() => {

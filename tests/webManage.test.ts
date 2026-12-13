@@ -1,7 +1,7 @@
 /**
  * End-to-end WebKit verification for the layered Manage page (`#/manage`, T-159):
  * - Single-line Token usage entry link (`Token usage · ... in 14 days`) without redundant overview/nav chrome
- * - Compact first-screen Computer cards with folded Details (version, Pause, task slots, per-runtime slot breakdown),
+ * - Computer comparison rows with a details panel (version, Pause, task slots, per-runtime slot breakdown),
  *   direct Resume banner when paused, and clickable agent-count filter shortcut into Agents
  * - Compact first-screen Agent rows with folded Filter bar, clickable header active/attention shortcuts, and
  *   expandable row details (distinct display name, description, joined #channel links)
@@ -163,6 +163,48 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     await api("POST", "/api/channels/dev/guide", { doc: createdDoc.doc.ref });
   }, 60_000);
 
+  it("keeps the computer and the active agent in the shared panel history", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      const list = page.locator("#manage-computers");
+      const panel = page.locator("[data-side-pane]");
+      const active = list.getByRole("button", { name: `Details of @${adminAgent.handle}, 1 at work` });
+      await active.click();
+      await panel.getByRole("button", { name: `Close details of @${adminAgent.handle}` }).click();
+      await panel.waitFor({ state: "detached" });
+      await expect.poll(() => page.evaluate("document.activeElement?.getAttribute('aria-label')"))
+        .toBe(`Details of @${adminAgent.handle}, 1 at work`);
+
+      const computer = list.locator("li").filter({ has: page.getByRole("button", { name: /, 1 at work$/ }) });
+      await computer.getByRole("button", { name: /^Details of [^@]/ }).click();
+      const slots = panel.locator('input[aria-label^="Task slots per runtime on "]');
+      await slots.waitFor();
+      const computerUrl = page.url();
+      await panel.getByRole("button", { name: "Show side by side" }).click();
+      await page.locator('[data-side-pane="docked"]').waitFor();
+      await panel.getByRole("link", { name: `@${adminAgent.handle}`, exact: true }).first().click();
+      await panel.getByRole("button", { name: `Close details of @${adminAgent.handle}` }).waitFor();
+      await page.goBack();
+      await slots.waitFor();
+      expect(page.url()).toBe(computerUrl);
+      expect(await panel.getAttribute("data-side-pane")).toBe("docked");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await panel.getByRole("button", { name: /^Rename / }).click();
+      const input = panel.locator('input[aria-label^="New name for "]');
+      await input.press("Escape");
+      await input.waitFor({ state: "detached" });
+      await panel.getByRole("link", { name: "Back to Manage" }).click();
+      await list.waitFor();
+      expect(page.url()).toBe(`${server.url}/#/manage`);
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
   it("renders a concise first screen, folds rare details, and preserves all Manage workflows on desktop (1280x800)", async ({ web: { browser, server, signIn } }) => {
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -201,15 +243,16 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await addComputerForm.press("Escape");
       expect(await addComputerForm.count()).toBe(0);
 
-      // Pause inside folded Details, then verify Resume surfaces directly on the first screen even when Details is closed
+      // The computer can be resumed directly from the list after the panel closes.
       const firstDetailsToggle = computersSection.locator('button[aria-label^="Details of "]').first();
       await firstDetailsToggle.click();
-      expect(await computersSection.locator('input[aria-label^="Task slots per runtime on "]').count()).toBe(1);
-      await computersSection.getByRole("button", { name: /^Pause / }).first().click();
-      const pauseReasonInput = computersSection.locator('input[aria-label^="Reason for pausing "]').first();
+      const panel = page.locator("[data-side-pane]");
+      await panel.locator('input[aria-label^="Task slots per runtime on "]').waitFor();
+      await panel.getByRole("button", { name: /^Pause / }).first().click();
+      const pauseReasonInput = panel.locator('input[aria-label^="Reason for pausing "]').first();
       await pauseReasonInput.fill("Scheduled maintenance check");
-      await computersSection.getByRole("button", { name: "Pause computer" }).click();
-      await firstDetailsToggle.click();
+      await panel.getByRole("button", { name: "Pause computer" }).click();
+      await panel.getByRole("button", { name: "Close computer panel" }).click();
       await expect
         .poll(async () => (await computersSection.textContent()) ?? "", { timeout: 5_000 })
         .toContain("Scheduled maintenance check");
@@ -357,7 +400,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
 
     try {
       // Simulate online runners so only the rate-limited agent triggers "1 limited" (matching real workspace state).
-      await page.route("**/api/runners", async (route) => {
+      await page.route((url) => url.pathname === "/api/runners", async (route) => {
         const resp = await route.fetch();
         const json = (await resp.json()) as { runners: Record<string, unknown>[] };
         await route.fulfill({
@@ -415,6 +458,9 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       // Open all inline creation forms + folded details on 375px and verify zero horizontal overflow.
       await page.getByRole("button", { name: "Add a computer" }).click();
       await page.locator('section#manage-computers button[aria-label^="Details of "]').first().click();
+      await page.locator("[data-side-pane]").waitFor();
+      await assertMobileFit("Computer details on 375px");
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Add an agent" }).click();
       await page.locator('section#manage-agents button[aria-label^="Details of "]').first().click();
       await page.getByRole("button", { name: "New channel" }).click();
@@ -596,12 +642,21 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       })()`);
     const buttonChanges = (): Promise<unknown> => page.evaluate("window.__pierButtonChanges");
 
-    await page.route("**/api/runners", async (route) => {
+    let used = 0.96;
+    await page.route((url) => url.pathname === "/api/runners", async (route) => {
       const response = await route.fetch();
       const json = (await response.json()) as { runners: Record<string, unknown>[] };
       await route.fulfill({
         response,
         json: {
+          usage: new URL(route.request().url()).searchParams.get("usage") === "cached"
+            ? json.runners.filter((runner) => runner.name === "workstation-local").map((runner) => ({
+                runner_id: runner.id,
+                runtime: "codex",
+                read_at: new Date().toISOString(),
+                windows: [{ label: "Weekly", used_ratio: used }],
+              }))
+            : undefined,
           runners: json.runners.map((runner) => ({
             ...runner,
             online: true,
@@ -618,6 +673,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       async (route) => {
         const url = new URL(route.request().url());
         usageReads.push(url.pathname + url.search);
+        if (url.searchParams.get("refresh") === "true") used = 0.98;
         await new Promise((resolve) => setTimeout(resolve, 400));
         const parts = url.pathname.split("/");
         await route.fulfill({
@@ -650,9 +706,12 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await expect.poll(() => page.evaluate("(window.__pierManageTestSockets ?? []).some((ws) => ws.readyState === WebSocket.OPEN)")).toBe(true);
 
       const computersSection = page.locator("section#manage-computers");
+      await computersSection.getByText("4% left", { exact: false }).waitFor();
+      expect(usageReads).toEqual([]);
       await computersSection.getByRole("button", { name: "Account limits on workstation-local" }).click();
-      const codexCard = computersSection.getByRole("article", { name: "Codex usage" });
-      const antigravityCard = computersSection.getByRole("article", { name: "Antigravity usage" });
+      const pane = page.locator("[data-side-pane]");
+      const codexCard = pane.getByRole("article", { name: "Codex usage" });
+      const antigravityCard = pane.getByRole("article", { name: "Antigravity usage" });
       await codexCard.getByText("5-hour window").waitFor();
       await antigravityCard.getByText("5-hour window").waitFor();
       expect((await antigravityCard.getByRole("status").first().textContent()) ?? "").toContain("Antigravity on workstation-local is rate limited for now.");
@@ -674,6 +733,8 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await codexCard.getByRole("button", { name: "Reading…" }).waitFor();
       await codexCard.getByRole("button", { name: "Refresh" }).waitFor();
       expect(usageReads.at(-1)).toMatch(/\/runtime-usage\/codex\?refresh=true$/);
+
+      await expect.poll(() => computersSection.textContent()).toContain("2% left");
 
       // Token usage is read again with the Runs, unseen: Reload neither greys out nor says "Reading…".
       await page.goto(`${server.url}/#/manage/usage`, { waitUntil: "networkidle" });

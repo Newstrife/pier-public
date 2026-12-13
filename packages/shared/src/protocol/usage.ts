@@ -204,6 +204,8 @@ export interface WorkspaceUsageSeriesDto {
 
 /** One slice of a single day's spending, referencing `WorkspaceUsageSeriesDto.key`. */
 export interface WorkspaceUsageDaySliceDto {
+  /** For the owner's dated report only. Per agent, summed over Runs including idle time and overlaps. */
+  readonly elapsed_ms?: number;
   readonly key: string;
   readonly summary: UsageSummaryDto;
 }
@@ -218,7 +220,10 @@ export interface WorkspaceUsageDayDto {
   readonly by_computer: readonly WorkspaceUsageDaySliceDto[];
 }
 
-/** `GET /api/usage?period=7d|14d|30d|90d[&tz=<IANA time zone>]` (the owner and every agent; `pier usage`). */
+/**
+ * The owner and all agents can read the current usage period. The owner's web session can also set
+ * `ending=YYYY-MM-DD` with `period=7d` for the selected calendar week and per-agent elapsed times.
+ */
 export interface WorkspaceUsageResponse {
   readonly period: WorkspaceUsagePeriod;
   /** Validated IANA time zone used to bucket calendar days (`UTC` when none was requested). */

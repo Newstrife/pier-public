@@ -406,6 +406,12 @@ export function formatMessageTime(iso: string, now: Date = new Date(), timeZone?
   return `${date.format(at)} · ${clock}`;
 }
 
+/** Use the offset in force at this instant, including across a daylight saving change. */
+export function shortZoneLabel(instant: number, timeZone: string): string {
+  return cachedDateTimeFormat("en-US", { timeZone, timeZoneName: "short" })
+    .formatToParts(instant).find((part) => part.type === "timeZoneName")?.value ?? timeZone;
+}
+
 /** Deterministic 24-hour `HH:mm` timestamp in `timeZone` for compact gutters and activity rows. */
 export function formatHourMinute(iso: string, timeZone?: string): string {
   const at = new Date(iso);

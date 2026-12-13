@@ -87,6 +87,27 @@ describeWeb("Live work in Activity", () => {
       await page.goBack();
       for (const target of old) await row(target).waitFor();
       expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(375);
+
+      // The list uses the available pane width. Only a split moves the preview below the title.
+      await page.setViewportSize({ width: 1600, height: 900 });
+      const title = question.getByText("Verify the upgrade", { exact: true });
+      const preview = question.getByText("Which version is running?", { exact: true });
+      const list = page.getByRole("region", { name: "Waiting", exact: true }).getByRole("list");
+      const main = page.locator("main header").first();
+      const fullWidth = (await main.boundingBox())!.width;
+      expect((await list.boundingBox())!.width).toBeGreaterThanOrEqual(fullWidth - 40);
+      const titleBox = (await title.boundingBox())!;
+      expect((await preview.boundingBox())!.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+      await row(request.task.ref).click();
+      const split = page.getByRole("button", { name: "Show side by side" });
+      await split.waitFor();
+      expect((await title.boundingBox())!.width).toBe(titleBox.width);
+      await split.click();
+      const splitWidth = (await main.boundingBox())!.width;
+      expect(splitWidth).toBeLessThan(fullWidth);
+      expect((await list.boundingBox())!.width).toBeGreaterThanOrEqual(splitWidth - 40);
+      const stacked = (await title.boundingBox())!;
+      expect((await preview.boundingBox())!.y).toBeGreaterThanOrEqual(stacked.y + stacked.height);
     } finally {
       await context.close();
     }

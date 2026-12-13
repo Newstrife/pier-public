@@ -26,6 +26,7 @@ import {
   AGENT_RUNTIMES,
   REDEEMABLE_RUNTIMES,
   RUNTIME_USAGE_TIMING,
+  type CachedRuntimeUsageDto,
   type LimitResetBody,
   type LimitResetOutcome,
   type LimitResetResponse,
@@ -36,7 +37,7 @@ import {
   type ServerFrame,
 } from "@pier/shared/protocol";
 
-import { isOwner, isOwnerOrAdminAgent } from "../auth/permissions.ts";
+import { isOwner, isOwnerOrAdminAgent, requireOwnerOrAdminAgent } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { runners, runtimeUsageSnapshots } from "../db/schema.ts";
@@ -60,6 +61,8 @@ function checkRuntime(runtime: string): void {
 }
 
 export interface RuntimeUsage {
+  /** One read of the saved windows for Manage, even when no daemon is connected. */
+  cached(actor: Actor): Promise<readonly CachedRuntimeUsageDto[]>;
   /** The runtime's usage on the machine as last read: read now only when nobody has yet, or on `refresh` when the last read is not very recent. */
   read(actor: Actor, runnerId: string, runtime: string, options: { readonly refresh: boolean }): Promise<RuntimeUsageResponse>;
   /** Spends one of the account's limit resets, for the person Pier serves. */
@@ -400,6 +403,32 @@ export function createRuntimeUsage({
   };
 
   return {
+    async cached(actor) {
+      requireOwnerOrAdminAgent(actor);
+      const rows = await db.select().from(runtimeUsageSnapshots);
+      const result: CachedRuntimeUsageDto[] = [];
+      for (const row of rows) {
+        const key = credentialKeyOf(row.runnerId, row.runtime);
+        // A refresh or reset may have completed while the query was in flight.
+        const current = reads.get(key);
+        const storedAt = row.readAt.getTime();
+        const latest = current && current.readAt >= storedAt ? current : undefined;
+        const readAt = latest?.readAt ?? storedAt;
+        // A reset invalidates the same reading in both stores, even when only one knows about the reset.
+        if (latest?.resetSpentAt !== undefined || (row.resetSpentAt && row.resetSpentAt.getTime() >= readAt)) continue;
+        const usage = latest?.usage ?? (row.usage as RuntimeUsageDto);
+        if (usage.status !== "available") continue;
+        result.push({
+          runner_id: row.runnerId,
+          runtime: row.runtime,
+          read_at: new Date(readAt).toISOString(),
+          windows: usage.windows,
+          ...((failures.get(key)?.at ?? -Infinity) > readAt && { refresh_failed: true }),
+        });
+      }
+      return result;
+    },
+
     async read(actor, runnerId, runtime, { refresh }) {
       // As for the list of machines: the person Pier serves, and the agents they made admins, to plan work by (T-407).
       // Spending a reset stays the person's.

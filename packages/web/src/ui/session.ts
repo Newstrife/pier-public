@@ -114,14 +114,20 @@ export function useManagedChannels() {
   return useQuery({ queryKey: ["channels", "manage"], queryFn: () => api.channels({ archived: "include" }) });
 }
 // An owner's settings: changed only from that page, which marks them stale itself.
-export function useRunners({ enabled = true, poll = true } = {}) {
+export const COMPUTERS_QUERY = ["manage", "runners", "cached"] as const;
+export function useRunners({ enabled = true, poll = true, cachedUsage = false } = {}) {
   const { api } = useSession();
   // Whether a computer is online changes without word from the server.
-  return useQuery({ queryKey: ["manage", "runners"], queryFn: () => api.runners(), enabled, refetchInterval: enabled && poll ? 10_000 : false });
+  return useQuery({
+    queryKey: cachedUsage ? COMPUTERS_QUERY : ["manage", "runners"],
+    queryFn: () => api.runners(cachedUsage ? "cached" : undefined),
+    enabled,
+    refetchInterval: enabled && poll ? 10_000 : false,
+  });
 }
-export function useManagedAgents() {
+export function useManagedAgents(enabled = true) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["manage", "agents"], queryFn: () => api.managedAgents() });
+  return useQuery({ queryKey: ["manage", "agents"], queryFn: () => api.managedAgents(), enabled });
 }
 export function useChannelMembers(name: string, enabled = true) {
   const { api } = useSession();
@@ -466,6 +472,9 @@ export const usePageVisible = (): boolean => useSyncExternalStore(onVisibilityCh
 /** How often a page the owner looks on at asks for what is new (T-235): the server pushes nothing of it. */
 export const LOOK_ON_REFRESH_MS = 15_000;
 
+// Each tick covers all visible conversations, even when the owner has opened more than one pane.
+const lookOnTimers = new WeakMap<Api, { users: number; timer: ReturnType<typeof setInterval> }>();
+
 /**
  * While `active` and the page is in view, fetches every `LOOK_ON_REFRESH_MS` what is new in the open direct
  * conversations of two others, and once more whenever the page comes back into view.
@@ -481,9 +490,19 @@ export function useLookOnRefresh(active: boolean): void {
     if (!active || !visible) return;
     const refresh = (): void =>
       void catchUpLookedOn(api, queries).catch((error: unknown) => console.error("Fetching what is new failed:", error));
-    if (cameBack) refresh();
-    const timer = setInterval(refresh, LOOK_ON_REFRESH_MS);
-    return () => clearInterval(timer);
+    let shared = lookOnTimers.get(api);
+    if (!shared) {
+      if (cameBack) refresh();
+      shared = { users: 0, timer: setInterval(refresh, LOOK_ON_REFRESH_MS) };
+      lookOnTimers.set(api, shared);
+    }
+    shared.users++;
+    return () => {
+      if (--shared.users === 0) {
+        clearInterval(shared.timer);
+        lookOnTimers.delete(api);
+      }
+    };
   }, [active, visible, api, queries]);
 }
 

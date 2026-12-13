@@ -18,6 +18,7 @@ import {
   type DocEditDraftStore,
 } from "../docs/docEditDrafts.ts";
 import { clearPersistedDrafts, createDraftStore, draftStorageKey, type DraftStore } from "../messages/drafts.ts";
+import { saveKeptChat } from "../messages/keptChat.ts";
 import { titleAttentionCount } from "../messages/inboxSummary.ts";
 import { PierRefsContext } from "../messages/Markdown.tsx";
 import { channelNamesFromList } from "../messages/pierRefs.ts";
@@ -236,6 +237,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
       if (leftRef.current) return;
       leftRef.current = true;
       connectivityRef.current?.dispose();
+      saveKeptChat(initialActor.id);
       drafts.dispose({ clearPersisted: true });
       taskDrafts.dispose({ clearPersisted: true });
       docDrafts.dispose({ clearPersisted: true });
@@ -244,7 +246,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
       restoreStaticFavicon(document);
       onSignOut(reason);
     },
-    [drafts, taskDrafts, docDrafts, boardView, channelPins, onSignOut],
+    [drafts, taskDrafts, docDrafts, boardView, channelPins, onSignOut, initialActor.id],
   );
   const refused = useCallback(() => leave("refused"), [leave]);
   const asked = useCallback(() => leave("asked"), [leave]);
@@ -267,6 +269,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
         }
       },
       onActorChanged: (who) => {
+        saveKeptChat(initialActor.id);
         drafts.dispose({ clearPersisted: true });
         taskDrafts.dispose({ clearPersisted: true });
         docDrafts.dispose({ clearPersisted: true });
@@ -303,6 +306,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
             .me()
             .then(({ actor }) => {
               if (actor.id !== initialActor.id) {
+                saveKeptChat(initialActor.id);
                 clearPersistedDrafts(initialActor.id);
                 clearPersistedTaskFormDrafts(initialActor.id);
                 clearPersistedDocEditDrafts(initialActor.id);
@@ -421,6 +425,7 @@ function SignedIn({
   useEffect(() => {
     if (actor === undefined) return;
     if (actor.id !== initialActor.id) {
+      saveKeptChat(initialActor.id);
       drafts.dispose({ clearPersisted: true });
       taskDrafts.dispose({ clearPersisted: true });
       docDrafts.dispose({ clearPersisted: true });

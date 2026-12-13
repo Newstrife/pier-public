@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { taskNumberOf, type InboxEntry, type MessageDto } from "@pier/shared/protocol";
 
@@ -13,6 +13,7 @@ import {
   summarizeChannelHeaderThreadWork,
   summarizeChannelHeaderUnreadThreads,
 } from "../messages/threadSignals.ts";
+import { detailParent, streamAddress } from "../messages/keptChat.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import {
   addSent,
@@ -54,6 +55,7 @@ import {
   PAGE_NOTICE,
 } from "./bits.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
+import { KeepOpenButton, KeepOpenContext, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { toasts } from "./kit.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
 import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskFlowSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
@@ -109,7 +111,7 @@ export function Conversation({
 
 /** A channel (optionally with a thread, Task, or channel details open beside it), a direct conversation, a Task's or a Doc's conversation. */
 function Stream({
-  target,
+  target: routeTarget,
   openThread,
   asDetail,
   openDetails,
@@ -133,6 +135,9 @@ function Stream({
   const actorList = useActors().data?.actors;
   const actors = useMemo(() => new Map(actorList?.map((actor) => [actor.id, actor])), [actorList]);
   const runs = useRuns().data?.runs ?? [];
+  const openChannels = useChannels().data?.channels;
+  const kept = useContext(KeepOpenContext)?.chat;
+  const target = asDetail && openThread !== undefined ? detailParent(routeTarget, kept, openChannels) : routeTarget;
   // Fetched once, then kept up to date by the event socket; dropped when the conversation is closed,
   // so that opening it again shows afresh what is new.
   const timeline = useQuery({
@@ -144,7 +149,6 @@ function Stream({
   const { trace, open, show, close, inspect, maximized, setMaximized } = usePane();
   const isTask = taskNumberOf(target) !== undefined;
   const standaloneTask = useTask(target, isTask).data?.task;
-  const openChannels = useChannels().data?.channels;
   const resolved = useMemo(
     () =>
       resolveChannelView({
@@ -176,6 +180,7 @@ function Stream({
 
   // Nothing of another two's direct conversation is pushed to the owner's page: it asks while one is open (T-235).
   useLookOnRefresh(between !== undefined);
+  useKeepChatIdentity(channelLabel, conversationId);
 
   // If someone opened an active (non-archived) thread directly by its standalone UUID (`#/t/<thread-uuid>`),
   // move to its parent-plus-thread view (`#/c/...:<seq>` or `#/dm/...:<seq>`) so the root message and parent stream are visible.
@@ -193,6 +198,8 @@ function Stream({
     }
   }, [standaloneThreadTarget, asDetail]);
 
+  const listTitle = kind === "thread" ? (between ? "this thread" : standaloneThreadTarget ?? "this thread")
+    : isDm || isChannel ? channelLabel : target;
   const composer = isTask
     ? taskComposer(standaloneTask, me.handle, target.toUpperCase())
     : isChannel
@@ -613,6 +620,9 @@ function Stream({
                   <span className="max-sm:sr-only">{directPinned ? "Pinned" : "Pin"}</span>
                 </button>
               )}
+              {(isChannel || isDm || kind === "thread" || (direct && timeline.data && !conversationId)) && (
+                <KeepOpenButton address={timeline.data?.conversation ? streamAddress(timeline.data.conversation) : { parent: target }} />
+              )}
               {agent !== undefined && (
                 <button
                   type="button"
@@ -637,7 +647,7 @@ function Stream({
                 <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
                   <MessageList
                     timeline={timeline.data}
-                    title={target}
+                    title={listTitle}
                     myId={me.id}
                     actors={actors}
                     onLoadEarlier={onLoadEarlier}
@@ -674,7 +684,7 @@ function Stream({
                       {...composer}
                       ariaLabel={isChannel ? `Message ${channelLabel}` : undefined}
                       target={addressTarget}
-                      dmWith={target.startsWith("@") ? target.slice(1) : undefined}
+                      dmWith={dmTarget?.slice(1)}
                       draftKey={draftKey}
                       draftLabel={isChannel ? channelLabel : undefined}
                       legacyDraftKey={isChannel && openChannel !== undefined ? openChannel : undefined}

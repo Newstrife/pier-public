@@ -96,6 +96,7 @@ import {
   type ReviewPeriod,
   type CollabResponse,
   type TaskDayResponse,
+  type TaskTrendsResponse,
   type CollabItemsResponse,
   type TaskResponse,
   type TasksResponse,
@@ -116,6 +117,7 @@ import {
 import { forgetPushBinding } from "../pwa/pushSettings.ts";
 import { updateBadge } from "../pwa/pushBinding.ts";
 import { clearSessionKey, loadSessionKey, saveSessionActor, saveSessionKey } from "../session.ts";
+import { uploadFile, type UploadOptions } from "./upload.ts";
 
 /** A request the server refused, or could not be asked. */
 export class ApiError extends Error {
@@ -181,7 +183,7 @@ export interface Api {
   /** What an agent's Runs spent by Task, by conversation, Run by Run and turn by turn, with list-price cost estimates. */
   agentUsage(handle: string, options?: { readonly period?: UsagePeriod; readonly group?: string | null }): Promise<AgentUsageResponse>;
   /** Daily token consumption across the workspace by model, agent, runtime, and computer. Owners only. */
-  workspaceUsage(options?: { readonly period?: WorkspaceUsagePeriod; readonly tz?: string }): Promise<WorkspaceUsageResponse>;
+  workspaceUsage(options?: { readonly period?: WorkspaceUsagePeriod; readonly tz?: string; readonly ending?: string }): Promise<WorkspaceUsageResponse>;
   /** An agent's memory: the files `main` holds. For the agent and the workspace's owner. */
   agentMemory(handle: string): Promise<AgentMemoryResponse>;
   agentMemoryFile(handle: string, rev: string, path: string): Promise<AgentMemoryFileResponse>;
@@ -190,7 +192,7 @@ export interface Api {
   agentMemoryCommit(handle: string, sha: string): Promise<AgentMemoryCommitResponse>;
   channels(options?: { readonly archived?: "include" | undefined }): Promise<ChannelsResponse>;
   // An owner's settings (protocol/manage.ts).
-  runners(): Promise<RunnersResponse>;
+  runners(usage?: "cached"): Promise<RunnersResponse>;
   updateRunner(runnerId: string, body: UpdateRunnerBody): Promise<RunnerResponse>;
   runnerPackage(): Promise<RunnerPackageMetadata | null>;
   downloadRunnerPackage(target: RunnerPackageMetadata): Promise<Blob>;
@@ -288,7 +290,8 @@ export interface Api {
   task(ref: string): Promise<TaskResponse>;
   /** How the Task went: who had its next move, from when to when (T-250). */
   taskFlow(ref: string): Promise<TaskFlowResponse>;
-  /** Who reached whom from `since` up to now (T-251). */
+  /** Visible work and formal requests over seven calendar days ending on the selected date. */
+  taskTrends(day: string, tz: string): Promise<TaskTrendsResponse>;
   /** What the day from `since` to `until` did to the Tasks the caller sees (T-422). */
   taskDay(span: { readonly since: string; readonly until: string }): Promise<TaskDayResponse>;
   agentReview(period: ReviewPeriod): Promise<AgentReviewResponse>;
@@ -336,7 +339,7 @@ export interface Api {
   /** The latest wake trace records, newest first, filtered and paged by `next_before`. Owners only. */
   debugTraces(query?: DebugTracesQuery): Promise<WakeTracesResponse>;
   /** Uploads a file to the conversation `to` names, such as `#general` or `D-12`. */
-  attach(to: string, file: File): Promise<AttachmentResponse>;
+  attach(to: string, file: File, upload?: UploadOptions): Promise<AttachmentResponse>;
   /** An attachment's bytes, by its path `/api/attachments/<id>/<name>`. */
   attachment(path: string): Promise<Blob>;
 }
@@ -376,16 +379,15 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
   const ask = async (
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
-    body?: { type: string; content: BodyInit },
+    body?: { type: string; content: BodyInit; upload?: UploadOptions | undefined },
     extraHeaders?: Record<string, string>,
   ): Promise<Response> => {
     let response: Response;
     try {
-      response = await request(path, {
-        method,
-        headers: { ...credential(), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders },
-        ...(body === undefined ? {} : { body: body.content }),
-      });
+      const headers = { ...credential(), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
+      response = body?.upload !== undefined && body.content instanceof File
+        ? await uploadFile(path, headers, body.content, body.upload)
+        : await request(path, { method, headers, ...(body === undefined ? {} : { body: body.content }) });
     } catch {
       throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
     }
@@ -453,6 +455,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     workspaceUsage(filter) {
       const query = new URLSearchParams();
       if (filter?.period !== undefined) query.set("period", filter.period);
+      if (filter?.ending !== undefined) query.set("ending", filter.ending);
       if (filter?.tz !== undefined && filter.tz !== "") query.set("tz", filter.tz);
       const suffix = query.size === 0 ? "" : `?${query.toString()}`;
       return call("GET", `/api/usage${suffix}`);
@@ -462,7 +465,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     agentMemoryLog: (handle, rev) => call("GET", `${agentMemoryPath(handle)}/log?${new URLSearchParams({ rev }).toString()}`),
     agentMemoryCommit: (handle, sha) => call("GET", `${agentMemoryPath(handle)}/commits/${encodeURIComponent(sha)}`),
     channels: (query) => call("GET", query?.archived === "include" ? "/api/channels?archived=include" : "/api/channels"),
-    runners: () => call("GET", "/api/runners"),
+    runners: (usage) => call("GET", usage === "cached" ? "/api/runners?usage=cached" : "/api/runners"),
     updateRunner: (runnerId, body) => call("PATCH", `/api/runners/${encodeURIComponent(runnerId)}`, body),
     async runnerPackage() {
       try {
@@ -578,6 +581,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
     taskFlow: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/flow`),
+    taskTrends: (day, tz) => call("GET", `/api/tasks/day/trends?${new URLSearchParams({ day, tz })}`),
     taskDay: (span) => call("GET", `/api/tasks/day?${new URLSearchParams(span).toString()}`),
     agentReview: (period) => call("GET", `/api/agent-review?period=${period}`),
     collab: (since) => call("GET", `/api/collab?${new URLSearchParams({ since }).toString()}`),
@@ -630,9 +634,11 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       const search = query.toString();
       return call("GET", search === "" ? "/api/debug/traces" : `/api/debug/traces?${search}`);
     },
-    async attach(to, file) {
+    async attach(to, file, upload) {
       const query = new URLSearchParams({ to, name: file.name === "" ? "file" : file.name });
-      const response = await ask("POST", `${ATTACHMENTS_PATH}?${query.toString()}`, { type: file.type === "" ? "application/octet-stream" : file.type, content: file });
+      const response = await ask("POST", `${ATTACHMENTS_PATH}?${query.toString()}`, {
+        type: file.type || "application/octet-stream", content: file, upload,
+      });
       return (await response.json()) as AttachmentResponse;
     },
     attachment: async (path) => (await ask("GET", path)).blob(),

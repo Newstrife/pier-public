@@ -15,8 +15,8 @@ import { MessageTime } from "./MessageBody.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 
 /** A reader opening a report at the bottom wants to read from its start, even if it is taller than the screen. */
-export function useActivityFold(onResize: () => void) {
-  const [expanded, setExpanded] = useState(false);
+export function useActivityFold(onResize: () => void, initiallyExpanded = false) {
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const anchor = useRef<HTMLLIElement>(null);
   const pending = useRef<PendingFold | undefined>(undefined);
   useLayoutEffect(() => {

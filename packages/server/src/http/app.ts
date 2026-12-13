@@ -402,7 +402,7 @@ export function createApp({
     c.json(await getAgentUsage(db, c.var.actor, c.req.param("handle"), { period: c.req.query("period"), group: c.req.query("group") }, now())),
   );
   app.get("/api/usage", async (c) =>
-    c.json(await getWorkspaceUsage(db, c.var.actor, { period: c.req.query("period"), tz: c.req.query("tz") }, now())),
+    c.json(await getWorkspaceUsage(db, c.var.actor, { period: c.req.query("period"), tz: c.req.query("tz"), ending: c.req.query("ending") }, now())),
   );
   app.on(...apiV1.getInbox.route, async (c) => {
     const query = valid(parseWith(apiV1.getInbox.query, c.req.query()));
@@ -427,7 +427,7 @@ export function createApp({
     return c.json(await db.transaction((tx) => approvePairing(tx, c.var.actor, { code: c.req.param("code"), name })));
   });
   // An admin agent reads them too, to name the runner in what it asks an owner to approve (tasks/waitingAction.ts).
-  app.get("/api/runners", async (c) => c.json(await listRunners(db, c.var.actor, liveness)));
+  app.get("/api/runners", async (c) => c.json(await listRunners(db, c.var.actor, liveness, c.req.query("usage") === "cached" ? runtimeUsage : undefined)));
   app.patch("/api/runners/:id", beforeParsing(requireOwner), async (c) => {
     const changes = valid(parseWith(updateRunnerBodySchema, await jsonBody(c.req)));
     const runnerId = c.req.param("id").toLowerCase();
@@ -769,7 +769,7 @@ export function createApp({
     return c.json(response, 201);
   });
 
-  serveTaskDay(app, { db, live: { runActivity, waitingWakes, release } }); // Before `/:ref`, which would take `day`.
+  serveTaskDay(app, { db, now, live: { runActivity, waitingWakes, release } }); // Before `/:ref`, which would take `day`.
   app.get("/api/tasks/:ref", async (c) => {
     const response: TaskResponse = { task: await getTask(db, c.var.actor.id, c.req.param("ref"), { runActivity, waitingWakes, release }) };
     return c.json(response);

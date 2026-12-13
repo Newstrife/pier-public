@@ -39,7 +39,7 @@ import {
   type RowBox,
   type ScrollAnchorSnapshot,
 } from "../messages/listEnd.ts";
-import { INLINE_REF_TAG, Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
+import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { parseReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { formatFullDateTime } from "../time.ts";
@@ -559,7 +559,7 @@ function ProjectionRow({
   const { me, taskDrafts } = useSession();
   const openTaskSidebar = useContext(TaskSidebarContext);
   const { message, parsed, liveTask, activeWaiting, waitingOnMe } = entry;
-  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize);
+  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, activeWaiting);
 
   const activeNote = activeWaiting && liveTask !== undefined ? (liveTask.waiting_note ?? parsed.detail) : undefined;
   const wholeNote = liveTask?.waiting_action != null || (liveTask?.waiting_options?.length ?? 0) > 0;
@@ -605,40 +605,37 @@ function ProjectionRow({
               : ""
         }`}
       >
-        <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-1">
-          <span className={`grid size-5 place-items-center rounded-full text-sm font-bold ${actionable ? TONE.amber : TONE.neutral}`}>?</span>
+        <span aria-hidden="true" className="hidden w-9 shrink-0 justify-center pt-1 sm:flex">
+          <span className={`grid size-5 place-items-center rounded-full text-sm font-bold ${actionable ? TONE.signal : TONE.neutral}`}>?</span>
         </span>
         <div
-          className={`min-w-0 flex-1 rounded-md px-3 py-2 ring-1 ring-inset ${
+          className={`min-w-0 flex-1 rounded-lg p-3 ring-1 ring-inset sm:px-4 ${
             actionable
-              ? "bg-amber-50/75 ring-amber-200/80 dark:bg-amber-950/40 dark:ring-amber-900/60"
+              ? "bg-signal-50/45 ring-signal-600/20 dark:bg-signal-950/30 dark:ring-signal-400/25"
               : "bg-ink-50/70 ring-ink-200/80 dark:bg-ink-900/50 dark:ring-ink-800"
           }`}
         >
-          <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs break-words">
-            <span className={`font-semibold ${actionable ? "text-amber-950 dark:text-amber-100" : "text-ink-800 dark:text-ink-200"}`}>
-              {heading}
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:flex-nowrap">
+            <span className="min-w-0 flex-1 break-words sm:max-w-[55%] sm:flex-none">
+              <span className={`mr-1.5 font-semibold ${actionable ? "text-signal-800 dark:text-signal-200" : "text-ink-800 dark:text-ink-200"}`}>
+                {heading}
+              </span>
+              <MessageTime at={message.created_at} />
             </span>
-            <span aria-hidden="true" className="text-ink-400">
-              ·
+            <span className="order-last basis-full truncate text-ink-600 sm:order-none sm:flex-1 dark:text-ink-300">
+              {liveTask.title}
             </span>
-            <TaskLink taskRef={liveTask.ref} data-pier-ref={liveTask.ref} className={INLINE_REF_TAG}>
-              {liveTask.ref}
+            <TaskLink taskRef={liveTask.ref} data-pier-ref={liveTask.ref} title={liveTask.title} className={`${OUTLINE_BUTTON} shrink-0 gap-1 px-2`}>
+              Open Task {liveTask.ref}<Icon name="next" className="size-3.5" />
             </TaskLink>
-            <span className="min-w-0 text-ink-600 dark:text-ink-300">{liveTask.title}</span>
-            <MessageTime at={message.created_at} />
           </p>
           {shownPrompt !== null && (
-            <div
-              className={`mt-1 min-w-0 break-words text-sm ${
-                actionable ? "text-amber-950 dark:text-amber-50" : "text-ink-900 dark:text-ink-100"
-              }`}
-            >
-              <Markdown text={shownPrompt} deferMedia={!expanded} />
+            <div className="request-prose mt-1.5">
+              <Markdown text={shownPrompt} tldr deferMedia />
             </div>
           )}
           {(answerable || mayDecide || activePrompt.hasMore) && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
               {options.length > 0 && (
                 <>
                   <WaitingOptionButtons task={liveTask} options={options} compact />
@@ -683,7 +680,7 @@ function ProjectionRow({
                   type="button"
                   aria-expanded={expanded}
                   onClick={toggle}
-                  className={`${QUIET_BUTTON} px-2 py-1 text-xs font-medium`}
+                  className={`${QUIET_BUTTON} ml-auto px-1`}
                 >
                   {expanded ? "Show less" : "Show full request"}
                 </button>
@@ -757,6 +754,7 @@ function ActivityRow({
   const touchSelected = touchActiveSeq === entry.message.conv_seq;
   return entry.kind === "projection" ? (
     <ProjectionRow
+      key={entry.activeWaiting ? entry.liveTask?.waiting_event_id ?? "active" : "history"}
       entry={entry}
       onUserBodyResize={onUserBodyResize}
       debugOpen={debugOpen}

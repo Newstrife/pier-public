@@ -272,9 +272,9 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       expect(await taskPane.isVisible()).toBe(true);
       expect(await activeElementText(page)).toBe("Answer…");
 
-      // 2nd Esc: closes TaskPane, restores focus to the original Board card.
+      // The second Escape goes back through browser history before restoring focus to the Board card.
       await page.keyboard.press("Escape");
-      expect(await taskPane.count()).toBe(0);
+      await expect.poll(() => taskPane.count()).toBe(0);
       expect(await activeElementAttr(page, "data-task-card")).toBe(answerTaskRef);
 
       // Reopen from the focused card with Enter, then open Answer… -> draft is intact.
@@ -291,7 +291,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       expect(await taskPane.isVisible()).toBe(true);
       await page.locator('header h1:has-text("Board")').click();
       await page.keyboard.press("Escape");
-      expect(await taskPane.count()).toBe(0);
+      await expect.poll(() => taskPane.count()).toBe(0);
       expect(await activeElementAttr(page, "data-task-card")).toBe(answerTaskRef);
 
       // Reopen once more to confirm Ask draft also survived closing and reopening the Task sidebar.
@@ -349,7 +349,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       // Click outside the right sidebar in the main channel header, then press Esc once.
       await page.locator(`header h1:has-text("${channel.slice(1)}")`).click();
       await page.keyboard.press("Escape");
-      expect(await tracePane.count()).toBe(0);
+      await expect.poll(() => tracePane.count()).toBe(0);
       expect(await threadPane.isVisible()).toBe(true);
 
       // 3. Thread Composer → @ Mention list: 1st Esc dismisses @ mentions only; 2nd Esc closes Thread and returns focus to thread trigger.
@@ -365,7 +365,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       expect(await replyBox.inputValue()).toBe("@");
 
       await page.keyboard.press("Escape");
-      expect(await threadPane.count()).toBe(0);
+      await expect.poll(() => threadPane.count()).toBe(0);
       expect(await activeElementAttr(page, "data-thread-trigger")).toBe(String(rootMessageSeq));
 
       // 4. Typing `?` inside a textarea enters `?` without opening Shortcuts; pressing `?` outside opens Shortcuts.
@@ -425,7 +425,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       expect(await threadPane.isVisible()).toBe(true);
 
       await page.keyboard.press("Escape");
-      expect(await threadPane.count()).toBe(0);
+      await expect.poll(() => threadPane.count()).toBe(0);
 
       // 5. Channel Details & DM Agent Details also close via Esc and restore focus to their Details buttons.
       await page.getByRole("button", { name: "Details" }).click();
@@ -433,7 +433,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await channelDetails.waitFor();
       await page.locator(`header h1:has-text("${channel.slice(1)}")`).click();
       await page.keyboard.press("Escape");
-      expect(await channelDetails.count()).toBe(0);
+      await expect.poll(() => channelDetails.count()).toBe(0);
       expect(await activeElementText(page)).toBe("Details");
 
       await page.goto(`${server.url}/${hashForTarget(dmTarget)}`, { waitUntil: "networkidle" });
@@ -452,13 +452,13 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
         await dmTracePane.waitFor();
         expect(await agentDetails.isHidden()).toBe(true);
         await page.keyboard.press("Escape");
-        expect(await dmTracePane.count()).toBe(0);
+        await expect.poll(() => dmTracePane.count()).toBe(0);
         expect(await agentDetails.isVisible()).toBe(true);
         expect(await agentDetails.getByRole("tab", { name: "Usage" }).getAttribute("aria-selected")).toBe("true");
       }
 
       await page.keyboard.press("Escape");
-      expect(await agentDetails.count()).toBe(0);
+      await expect.poll(() => agentDetails.count()).toBe(0);
       expect(await activeElementText(page)).toBe("Details");
 
       // 6. Doc Public preview closes on Esc while preserving unsaved title/byline/body edits across reopen.
