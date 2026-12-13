@@ -24,6 +24,8 @@ async function listedFrom(page: Page, selector: string): Promise<string[]> {
   await page.locator(selector).first().click();
   const dialog = page.getByRole("dialog", { name: "References" });
   await dialog.locator("[data-ref-source]").first().waitFor();
+  // The dialog opens with the focus on its list, not on Close, whose ring would read as an error (T-575).
+  expect(await page.evaluate("document.activeElement?.getAttribute('aria-label') ?? ''")).not.toBe("Close");
   const listed = await dialog.locator("[data-ref-source]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-ref-source")));
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });

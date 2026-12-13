@@ -3,10 +3,40 @@
  * (`#general`, `@keel`, `T-42`, a conversation id) resolve to one.
  *
  * Every path that shows conversation content goes through `visibleTo`: reading,
- * sending, the inbox, and deciding whose mentions count. The one exception is the owner reading, in the web page,
+ * sending, the inbox, search, and deciding whose mentions count. The one exception is the owner reading, in the web page,
  * a direct conversation of two others (`observable`, T-235), and only where a path asks for it. A Task is seen by
  * whoever sees its workroom, which is whoever sees its Home, and a Doc likewise
- * by its own conversation.
+ * by its own conversation. `actors.role` is `owner`, `admin` or `member`; there is no guest role. Agent memory has a
+ * rule of its own (docs/DESIGN.md §4.4).
+ *
+ * Threads under direct messages. A top-level message of a channel or a DM has a thread; a reply in a thread, or a
+ * message in a Task's workroom or a Doc's conversation, does not, and no Task or Doc has a thread as its Home. The
+ * thread under message 12 of a DM is `@handle:12`, `@handle` being the other one, so the same thread reads `@bob:12`
+ * to alice and `@alice:12` to bob, and each writes to it as it is shown to them. `@handle:<seq>` resolves only within
+ * the caller's own DM with `@handle`: a third person's `@bob:12` is their own DM with bob. Links meant for someone
+ * else use the immutable `<thread id>` or `<DM id>:<seq>`, which a third person gets the same answer for as for one
+ * that does not exist. When the thread is made, both members of the DM follow it in the same transaction (besides
+ * the root's author and whom it names, as in a channel), so the first reply reaches the other one and wakes an agent
+ * as the same words in the DM would; after that, following is as in any thread (§4.5 item 1). Mentions there reach
+ * only the two and pull no one in, and a person's message there counts the other one among its receipts'
+ * recipients. A Task made from a top-level DM message reports into the DM; one made from a message in its thread
+ * reports into that thread.
+ *
+ * The owner reads others' DMs, read-only (T-235). Pier serves one person, so a DM between two others (two agents,
+ * in practice) hides nothing from the owner. Putting the owner in `visibleTo` would bring these DMs into the owner's
+ * inbox and let the owner post in them, so instead `findConversation(..., { observe })` also returns such a DM, or a
+ * thread under one, with `between` and a target that is the same for anyone. Only reads pass `observe`, and only for
+ * the owner signed in to the web page (`isOwnerWebSession`; a request made directly with the owner's API token is
+ * refused, which is no second secret, since the web sign-in accepts that token too): `GET .../messages`,
+ * `GET .../threads`, `GET .../receipts`, downloading an attachment of the DM or a thread under it, and the
+ * collaboration map (`GET /api/collab`, T-251). Such a read moves no cursor and writes no receipt even without
+ * `peek` (it returns `last_read_seq = last_seq`, so the page shows nothing unread), and `refs=` is refused, because
+ * it would keep a read state. Sending, marking read, pinning, watching, wakes, Tasks from a message, search, refs and
+ * wake traces still answer `404`. A Task or Doc whose Home is such a DM is not covered and stays hidden. The web page
+ * opens such a DM by id from the collaboration map, without a composer and without marking anything read; there is
+ * no list of them (the Agent DMs page and `GET /api/agent-dms` were retired in T-471, and `#/agent-dms` opens the
+ * map). Nothing is pushed to the owner's page for them: an open one asks for what is new every 15 seconds while the
+ * page is in view, and when it comes back into view. Agents see exactly what they saw before.
  */
 
 import { and, arrayContains, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";

@@ -6,6 +6,10 @@
  * asking, and attaches what that Run has seen so the server's Freshness Gate can
  * judge its writes. It is also where a fenced Run is noticed first.
  *
+ * The server knows the caller by the runner token and `X-Pier-Run-Id` (`RUN_ID_HEADER`), and checks the Run's status
+ * inside the business write's transaction (docs/DESIGN.md §6 item 4). When it answers `409 LEASE_FENCED`, the proxy
+ * marks the Run fenced and has it stopped (`onFenced`).
+ *
  * Requests under `/local/` are not forwarded: they ask for something on this
  * machine, which the daemon does itself (`RunProxyOptions.onLocal`).
  * Attachments pass through as they are, in both directions: files, not JSON.
@@ -70,6 +74,11 @@ export interface RunProxy {
   registerRun(runId: string): string;
   /** The server handed the Run these messages directly; they count as seen when the Run next writes. */
   recordDelivered(runId: string, delivered: readonly DeliveredMessages[]): void;
+  /**
+   * Asks the server as the Run, for the daemon itself, such as to record the worktree it made before the Run's
+   * session starts. A refusal for being fenced is told to `onFenced` like any other. Unregistered: 401.
+   */
+  asRun(runId: string, method: "POST" | "PUT", path: string, body: unknown): Promise<ProxyAnswer>;
   /** Forgets the Run and everything it has seen; its token stops working. */
   forgetRun(runId: string): void;
   close(): Promise<void>;
@@ -310,6 +319,13 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
       for (const run of runsByToken.values()) {
         if (run.id === runId) delivered.forEach((messages) => run.seen.recordDelivered(messages));
       }
+    },
+    async asRun(runId, method, path, content) {
+      const run = [...runsByToken.values()].find((registered) => registered.id === runId);
+      if (run === undefined) return json(401, errorBody("UNAUTHENTICATED", "No Run on this machine has that id."));
+      if (run.fenced) return json(409, FENCED);
+      const { status, body } = await forward(run, method, path, Buffer.from(JSON.stringify(content)), { "content-type": "application/json" });
+      return { status, body };
     },
     forgetRun(runId) {
       for (const [token, run] of runsByToken) {

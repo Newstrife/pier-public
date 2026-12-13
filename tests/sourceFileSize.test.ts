@@ -28,7 +28,9 @@ const MAX_SOURCE_LINES = 800;
 const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   "packages/daemon/src/daemon.ts": 878,
   // T-217: the kimi and dsh runtimes, and DeepSeek Harness told to upload no session log.
-  "packages/daemon/src/runtime/oarAdapter.ts": 897,
+  // T-586: counts an input's parts where the transcript writes it, before it is cut (runs/contextParts.ts).
+  // T-603: a transcript's tool entry keeps the MCP server the runtime named.
+  "packages/daemon/src/runtime/oarAdapter.ts": 899,
   // T-217: setAgentRuntime, sharing moveAgent's locking and refusal of an agent at work.
   // T-239: `archived_at` in the owner's list of agents; archiving lives in actors/agentArchive.ts.
   // T-402: refusing the reserved handle `all`; what it means lives in shared protocol/mentions.ts.
@@ -37,14 +39,17 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-239: `actors.archived_at` and the check that only an agent has one.
   // T-410: the `saved_messages` table; saving lives in server/src/saved/.
   // T-421: `read_states.sidebar_position` and its check; what a place means lives in shared protocol/sidebar.ts.
-  "packages/server/src/db/schema.ts": 1213,
+  // T-577: the `push_outcomes` table and its check; recording and reading live in server/src/push/outcomes.ts.
+  "packages/server/src/db/schema.ts": 1230,
   "packages/server/src/docs/publicMarkdown.ts": 1261,
   "packages/server/src/docs/publicPreflight.ts": 956,
   "packages/server/src/docs/publicPreview.ts": 873,
   // T-255: lowered from 1138 when the Docs' routes moved to http/docsRoutes.ts; a new domain's routes go in a `serveX` of their own.
   // T-251: serveCollab and its import; the routes live in http/collabRoutes.ts.
   // T-263: installs the route-template middleware before authentication and the public routes.
-  "packages/server/src/http/app.ts": 917,
+  // T-586: serveConversationUsage and its import; the routes live in http/conversationUsageRoutes.ts.
+  // T-603: serveAgentMcp and its import; the route lives in http/agentMcpRoutes.ts.
+  "packages/server/src/http/app.ts": 920,
   // T-217: a Run is started only on the runtime its agent has now.
   // T-239: no Run starts for an agent archived since its need was found.
   // T-263: imports timing for reconcile passes and detaches work queued by HTTP requests.
@@ -55,14 +60,17 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-247: search's `sort`.
   // T-251: the two query schemas of the collaboration map.
   // T-421: exporting core/sidebar.ts.
-  "packages/shared/src/core/index.ts": 925,
+  // T-577: `push_installation`, shared by both forms of the sign-in body.
+  "packages/shared/src/core/index.ts": 926,
   "packages/shared/src/protocol/avatar.ts": 1309,
   // T-239: `archived_at` on an actor and an agent's details, and `not_woken_archived` on a sent message.
   // T-251: exporting protocol/collab.ts.
   // T-402: `mentions_all` on a message, and exporting protocol/mentions.ts.
   // T-410: exporting protocol/saved.ts.
   // T-421: `sidebar_position` on a channel and an actor, and exporting protocol/sidebar.ts.
-  "packages/shared/src/protocol/index.ts": 818,
+  // T-585: `needs_me_message` on an inbox entry.
+  // T-591: exporting protocol/links.ts.
+  "packages/shared/src/protocol/index.ts": 824,
   "packages/web/src/manage/manageView.ts": 848,
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-251: #/collab lights the Board tab.

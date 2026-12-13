@@ -235,6 +235,72 @@ describe("a refused token", () => {
   });
 });
 
+function signedIn(items: Map<string, string>, key: string, actorId: string): void {
+  items.set("pier.sessionKey", key);
+  items.set("pier.sessionActor", JSON.stringify({ sessionKey: key, actor: { id: actorId, handle: actorId, kind: "human", role: "member" } }));
+}
+
+function withKey() {
+  const items = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => items.get(name) ?? null,
+    setItem: (name: string, value: string) => void items.set(name, value),
+    removeItem: (name: string) => void items.delete(name),
+  });
+  signedIn(items, "key-1", "actor-me");
+  const sockets: FakeSocket[] = [];
+  const heard: string[] = [];
+  connectEvents({
+    url: "ws://pier.test/ws/web",
+    onReady: () => heard.push("ready"),
+    onEvent: () => undefined,
+    onLiveness: () => undefined,
+    onUnauthenticated: () => heard.push("unauthenticated"),
+    open: (_url, listener) => {
+      const socket = new FakeSocket(listener);
+      sockets.push(socket);
+      return socket;
+    },
+  });
+  return { items, sockets, heard };
+}
+
+describe("a refused sign-in key", () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("tries once more under the new key when the same person signed in again meanwhile", async () => {
+    const { items, sockets, heard } = withKey();
+    sockets[0]!.opens();
+    signedIn(items, "key-2", "actor-me");
+    sockets[0]!.ends(4401);
+    await vi.waitFor(() => expect(sockets.length).toBe(2));
+    sockets[1]!.opens();
+    expect(sockets[1]!.sent).toEqual([{ type: "auth", session_key: "key-2" }]);
+    expect(heard).toEqual([]);
+
+    // Refused under the new key as well: that one counts.
+    sockets[1]!.ends(4401);
+    await vi.waitFor(() => expect(heard).toEqual(["unauthenticated"]));
+    expect(sockets.length).toBe(2);
+  });
+
+  it("authenticates with the key of the moment it connected, which matches the cookie sent then", () => {
+    const { items, sockets } = withKey();
+    signedIn(items, "key-2", "actor-me");
+    sockets[0]!.opens();
+    expect(sockets[0]!.sent).toEqual([{ type: "auth", session_key: "key-1" }]);
+  });
+
+  it("signs out when another person signed in, or nobody did", async () => {
+    const { items, sockets, heard } = withKey();
+    sockets[0]!.opens();
+    signedIn(items, "key-2", "actor-other");
+    sockets[0]!.ends(4401);
+    await vi.waitFor(() => expect(heard).toEqual(["unauthenticated"]));
+    expect(sockets.length).toBe(1);
+  });
+});
+
 describe("foreground resume probe", () => {
   it("probes an authenticated socket with ping/pong, catches up once, and coalesces simultaneous resume triggers", () => {
     const { events, sockets, heard, latest } = connected();

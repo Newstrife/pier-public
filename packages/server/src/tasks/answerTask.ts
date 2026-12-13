@@ -1,4 +1,17 @@
-/** Whom a Task waits for answers it: a person, or an agent asked by another (docs/DESIGN.md §8, item 1). */
+/**
+ * Whom a Task waits for answers it: a person, or an agent asked by another (docs/DESIGN.md §8, items 1 and 2).
+ * Reached by `POST /api/tasks/:ref/answer {answer, waiting_event_id?}`, `pier task answer T-n "answer"` and the Answer
+ * button on the Web Task page. Only the one waited on now can answer, person or agent; an owner or admin cannot answer
+ * on their behalf. In one transaction the workroom gets `answered: <answer>`, which wakes the assignee, and the Task
+ * returns to `in_progress`. An ordinary message in the workroom counts as a follow-up question and does not end the
+ * wait.
+ *
+ * An answer is to the question asked now (`tasks.waiting_event_id`). One carrying a `waiting_event_id` that is not the
+ * current one gets `409`, checked under the Task's lock, so a tap on a stale card is refused; the Web always sends the
+ * event it displays. An agent that answers without one is checked against how far its Run has read the workroom (the
+ * Freshness cursor attached by the proxy, else its read cursor): if it has not seen the current question it gets
+ * `409 UNSEEN_MESSAGES` with the question, as at the Freshness Gate.
+ */
 
 import { eq } from "drizzle-orm";
 

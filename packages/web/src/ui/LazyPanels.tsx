@@ -3,6 +3,7 @@ import type { AgentDetailsProps } from "./AgentDetails.tsx";
 import type { ChannelDetailsPaneProps } from "./ChannelDetailsPane.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import type { MessageTracePaneProps } from "./MessageTracePane.tsx";
+import type { SignInNoticesProps } from "./SignInNotices.tsx";
 import type { TaskPaneProps } from "./TaskPane.tsx";
 
 // Lazy-loaded secondary panels opened on demand from Conversation, Board, Activity, or Debug.
@@ -14,10 +15,25 @@ const LazyMessageTracePane = createLazyComponent(
   async () => (await import("./MessageTracePane.tsx")).MessageTracePane,
 );
 const LazyTaskFlow = createLazyComponent(async () => (await import("./TaskFlow.tsx")).TaskFlow);
+const LazyTaskLinks = createLazyComponent(async () => (await import("./TaskLinks.tsx")).TaskLinks);
 const LazyTaskPane = createLazyComponent(async () => (await import("./TaskPane.tsx")).TaskPane);
 const LazyTaskPanel = createLazyComponent(async () => (await import("./TaskPanel.tsx")).TaskPanel);
 const LazyTaskPhoneStrip = createLazyComponent(async () => (await import("./TaskPhonePanel.tsx")).TaskPhoneStrip);
 const LazyTaskPhoneOverview = createLazyComponent(async () => (await import("./TaskPhonePanel.tsx")).TaskPhoneOverview);
+const LazySignInNoticesView = createLazyComponent(async () => (await import("./SignInNotices.tsx")).SignInNotices);
+
+/**
+ * Notices about this device's sign-in, loaded after the page: they matter days ahead, so they take no room in
+ * the first load and show nothing while loading; if the load fails, nothing shows until it is tried again when
+ * the page returns to the foreground or the network comes back.
+ */
+export function LazySignInNotices(props: SignInNoticesProps) {
+  return (
+    <LazySlot resetKey="sign-in-notices" quiet>
+      <LazySignInNoticesView {...props} />
+    </LazySlot>
+  );
+}
 
 /**
  * Compact lazy TaskPanel header banner for a Task workroom; on a phone (`phone`), only its one-line strip, the
@@ -45,6 +61,15 @@ export function LazyTaskFlowSlot({ taskRef }: { readonly taskRef: string }) {
   return (
     <LazySlot resetKey={`task-flow:${taskRef}`} label="the task flow">
       <LazyTaskFlow taskRef={taskRef} />
+    </LazySlot>
+  );
+}
+
+/** Lazy Links view (T-591) of a Task (`?v=links`) or a thread: `center` is `T-42` or `<conversation id>:<seq>`. */
+export function LazyTaskLinksSlot({ center, name }: { readonly center: string; readonly name?: string | undefined }) {
+  return (
+    <LazySlot resetKey={`links:${center}`} label="the links">
+      <LazyTaskLinks center={center} name={name} />
     </LazySlot>
   );
 }

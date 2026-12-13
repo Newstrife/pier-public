@@ -107,7 +107,7 @@ const spec = (overrides: Partial<RunSpec> = {}): RunSpec => ({
   runId: RUN_ID,
   runtime: "claude",
   handle: "scout",
-  cwd: workspace,
+  agentDir: workspace,
   ...overrides,
 });
 
@@ -173,7 +173,7 @@ describe("starting a Run", () => {
     await supervising.deliver(RUN_ID, { text: "@scout hello", urgent: true });
     const turn = await runtime.untilTurn(1);
 
-    expect(turn.input).toMatch(/^<memory-index file="MEMORY\.md" [^>]*>\n- The owner prefers short answers\.\n<\/memory-index>\n\n@scout hello$/);
+    expect(turn.input).toMatch(/^<memory-index file="[^"]*\/MEMORY\.md" [^>]*>\n- The owner prefers short answers\.\n<\/memory-index>\n\n@scout hello$/);
   });
 
   it("opens an agent's memory once for all its Runs: they work in the same files, one at a time", async () => {
@@ -189,7 +189,7 @@ describe("starting a Run", () => {
 
     await supervising.start(spec());
     await supervising.start(spec({ runId: OTHER_RUN_ID }));
-    await supervising.start(spec({ runId: THIRD_RUN_ID, handle: "wren", cwd: elsewhere }));
+    await supervising.start(spec({ runId: THIRD_RUN_ID, handle: "wren", agentDir: elsewhere }));
 
     expect(opened).toEqual([`@scout in ${workspace}`, `@wren in ${elsewhere}`]);
   });
@@ -229,7 +229,7 @@ describe("starting a Run", () => {
     const { supervising } = await supervisor(runtime.driver);
 
     await supervising.start(spec());
-    await supervising.start(spec({ runId: OTHER_RUN_ID, cwd: elsewhere }));
+    await supervising.start(spec({ runId: OTHER_RUN_ID, agentDir: elsewhere }));
     await supervising.deliver(RUN_ID, { text: "one", urgent: true });
     await supervising.deliver(OTHER_RUN_ID, { text: "two", urgent: true });
     await runtime.untilTurn(2);

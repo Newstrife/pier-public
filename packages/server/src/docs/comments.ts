@@ -1,12 +1,13 @@
 /**
- * Comments on a Doc (docs/DESIGN.md §4.3): threads anchored by quoting the
- * text, drafts published together as one review, and the gate that keeps an
- * agent from changing text whose comments it has not seen.
+ * Comments on a Doc (docs/DESIGN.md §4.3): threads anchored by quoting the text, drafts published together as one
+ * review, and the gate that keeps an agent from changing text whose comments it has not seen.
  *
- * A review is published as one chat message in the Doc's conversation, which
- * mentions whoever last wrote the text it is about: the conversation's own
- * inbox, delivery and wakes carry it, and an agent is woken once however many
- * comments the review has.
+ * A review is one atomic change set: the writer's `state='draft'` comments (with a whole-Doc submit's text, when
+ * `publish_drafts`) all become `'published'` in one transaction with the same `event_seq`, one chat message in the
+ * Doc's conversation that mentions whoever last wrote the text it is about, so an agent is woken once however many
+ * comments the review has. Editing quoted text is not resolving: the anchor only shows "text changed in vN".
+ * Resolving is explicit, and a published reply opens its thread again. The unread-comment gate counts only open
+ * threads on the blocks a change touches, or on the whole Doc.
  */
 
 import { and, asc, eq, inArray, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
@@ -37,6 +38,7 @@ import { appendMessage } from "../messages/appendMessage.ts";
 import { notWrittenBy } from "../messages/byServer.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
+import { enqueueMessagePush } from "../push/queue.ts";
 import { splitBlocks } from "./blocks.ts";
 import { changedPassage } from "./changedPassage.ts";
 import { lockDoc, type LockedDoc } from "./docLock.ts";
@@ -53,6 +55,8 @@ const rootThread = alias(docComments, "root_thread");
  * explicitly `@mentioned` in the published comments or whose specific comment was directly replied to.
  */
 export const DOC_REVIEW_DIRECT_FOR_KEY = "direct_for";
+/** On a published review, for each of `direct_for`: the number of the first comment for them (push/delivery.ts). */
+export const DOC_REVIEW_DIRECT_COMMENT_KEY = "direct_comment";
 
 /**
  * Metadata key written on `updateDoc` settle/reopen events (`{ doc_status: "settled" | "working" }`) so
@@ -605,7 +609,7 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
     await tx.update(docComments).set({ resolvedAt: null, resolvedBy: null }).where(inArray(docComments.id, answered));
   }
 
-  const { notified, directFor } = await whoToNotify(tx, writer, doc, drafts, answered);
+  const { notified, directFor, directComment } = await whoToNotify(tx, writer, doc, drafts, answered);
   const handles =
     notified.length === 0 ? [] : await tx.select({ handle: actors.handle }).from(actors).where(inArray(actors.id, notified));
   const message = await appendMessage(tx, {
@@ -614,7 +618,7 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
     kind: "chat",
     content: reviewText(doc, drafts, handles.map((row) => row.handle).toSorted()),
     mentions: notified,
-    metadata: { doc_review: doc.ref, [DOC_REVIEW_DIRECT_FOR_KEY]: directFor },
+    metadata: { doc_review: doc.ref, [DOC_REVIEW_DIRECT_FOR_KEY]: directFor, [DOC_REVIEW_DIRECT_COMMENT_KEY]: directComment },
     wakeDepth: doc.wakeDepth,
     countsUnread: true,
     breaksFreshness: true,
@@ -628,6 +632,8 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
     })
     .where(inArray(docComments.id, [...ids]));
   await follow(tx, [...new Set([writer.id, ...notified])], doc.conversationId);
+  // After the follow: a review needs those it is for, among those who follow the Doc (docs/DESIGN.md §4.7).
+  await enqueueMessagePush(tx, message, directFor);
 
   const published = await commentsOf(tx, writer.id, doc, inArray(docComments.id, [...ids]));
   return { comments: published.map((comment) => comment.dto), message: toMessageDto({ ...message, senderHandle: writer.handle }) };
@@ -640,6 +646,8 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
  *   mentioned as `@handle`.
  * - `directFor` (Docs sidebar `needs_me` badge): the narrower subset explicitly mentioned as `@handle`
  *   in a comment body or whose specific comment was directly replied to.
+ * - `directComment`: for each of `directFor`, the number of the first comment that is for it, which its notification
+ *   opens. Numbers, not where a reply is filed: publishing files a reply under its thread's first comment.
  */
 async function whoToNotify(
   tx: DbTx,
@@ -647,14 +655,16 @@ async function whoToNotify(
   doc: LockedDoc,
   comments: readonly Comment[],
   answeredThreads: readonly string[],
-): Promise<{ readonly notified: string[]; readonly directFor: string[] }> {
+): Promise<{ readonly notified: string[]; readonly directFor: string[]; readonly directComment: Record<string, number> }> {
   const blocks = splitBlocks(doc.content);
   const candidates = new Set<string>();
-  const directCandidates = new Set<string>();
+  // Those it is directly for, each with the first comment for them.
+  const firstFor = new Map<string, number>();
+  const direct = (id: string, number: number) => firstFor.set(id, Math.min(number, firstFor.get(id) ?? number));
   for (const comment of comments) {
     if (comment.directReplyAuthorId !== null) {
       candidates.add(comment.directReplyAuthorId);
-      directCandidates.add(comment.directReplyAuthorId);
+      direct(comment.directReplyAuthorId, comment.dto.number);
     }
     if (comment.rootId !== comment.id) continue;
     const anchor = comment.dto.anchor;
@@ -683,15 +693,17 @@ async function whoToNotify(
   for (const comment of comments) {
     for (const id of await mentionedActorIds(tx, conversation?.rootId ?? doc.conversationId, comment.dto.body)) {
       candidates.add(id);
-      directCandidates.add(id);
+      direct(id, comment.dto.number);
     }
   }
   candidates.delete(writer.id);
-  directCandidates.delete(writer.id);
+  firstFor.delete(writer.id);
   const seeing = new Set(await actorsWhoSee(tx, doc.conversationId, [...candidates]));
+  const directFor = [...firstFor.keys()].filter((id) => seeing.has(id)).toSorted();
   return {
     notified: [...seeing].toSorted(),
-    directFor: [...directCandidates].filter((id) => seeing.has(id)).toSorted(),
+    directFor,
+    directComment: Object.fromEntries(directFor.map((id) => [id, firstFor.get(id)!])),
   };
 }
 

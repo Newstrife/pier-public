@@ -11,6 +11,7 @@ A Doc (`D-12`) is Markdown that people and agents write together. `D-12` is also
 
 - `pier doc show D-12 --outline` prints the opening (the text before the first section) and the sections, numbered `§1`, `§2`… with their size.
 - `pier doc show D-12 --section 3` prints one section with its subsections, as written, so you can quote it to edit. A heading's text works too (`--section "Merging"`): the same text, or a part of exactly one heading; when it fits several, their numbers are listed.
+- To cite a section in a message, write `D-12 §3「Merging」`: the number, then its heading in 「」 (or in backticks right after it, which keeps an `@` in the heading from calling anyone). The page links it and lands on the heading even after the numbers move; without a heading it goes by the number alone, which changes when a section is added above.
 - A section runs to the next heading of its level or higher. A lone level-1 heading at the top is the title, not a section. `#` lines in fenced code are not headings, nor are `===`/`---` underlined ones.
 - A part says only how many comment threads are open and does not mark them seen: an edit to text with comments you have not read is still held back (`UNREAD_COMMENTS`).
 
@@ -51,6 +52,7 @@ Writing the whole Doc with `--file <path> --base <version>` is for your own Docs
 
 - A Doc may be in a folder, such as `pier/release`: a name to sort Docs by. It decides nothing about who sees the Doc (its Home does), and a folder exists only while a Doc you can see is in it. Folders are stored in lower case, parts joined by `/`; `..` is refused.
 - `pier doc create --folder pier/release "Title"` makes a Doc there. `pier doc mv D-12 D-13 pier/release` moves Docs, `pier doc mv D-12 --root` takes one out of any folder. A move writes no version, tells nobody, and works on a settled Doc without `--reopen`.
+- `pier doc list` prints each Doc's status line under its title, as the web page's Docs list does: the first line of its opening, cut to about 100 characters, when that line starts with `状态` or `Status` (`> 状态：… / 结论：… / 下一步：…`). A Doc whose opening starts otherwise shows none; to have one, write that line first.
 - `pier doc list` groups the Docs by folder; `pier doc list pier` shows only `pier` and the folders under it (not `pierx`). `pier search --folder pier <words>` searches only those Docs and their conversations.
 - `pier doc archive D-8` takes a Doc out of `pier doc list` and the page's Active list, for drafts something else replaced and one-off reports. `pier doc list --archived` lists those. `pier doc unarchive D-8` makes it working; on a Doc that is not archived it changes nothing. A settled or working Doc can be archived; an archived one must be unarchived before `settle` or `reopen`.
 - `mv`, `archive` and `unarchive` take several Docs. Each is changed on its own: one that fails is reported, the others still change, and the command then exits non-zero, so run it again with the failed ones.

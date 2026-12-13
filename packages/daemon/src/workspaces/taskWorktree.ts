@@ -7,6 +7,22 @@
  * of the repository's remote, fetched first, so that work does not begin on a main checkout that is behind;
  * without a remote, or when it cannot be reached, where the main checkout's HEAD is (a bare repository's own
  * HEAD). The directory says whose it is: nothing outside a Task's own directory is ever removed here.
+ *
+ * Creating a Task creates nothing; read-only research and Docs need no directory. Before a Run writes code in a
+ * repository it calls `pier task workspace <repo-path>`; the path is resolved with `git rev-parse --show-toplevel`
+ * and the worktree made with `git worktree add <pierHome>/worktrees/T-42/<repo-name> -b pier/T-42`, then recorded
+ * by the server (one per repository per Task, server tasks/workspaces.ts) and its path returned. A Task that has its
+ * branch already continues on it without asking the remote, and calling again returns the existing path. Tasks on
+ * one repository work in parallel in their own worktrees, without locks. Directories outside git, and locking a
+ * hot directory such as a main checkout for serial use, are not supported.
+ *
+ * A new worktree has only what git tracks (no `node_modules`, no `.env`). An executable `.pier/worktree-setup` runs
+ * once inside it, but only when the file at the branch's starting point is byte-for-byte the one in the main
+ * checkout's HEAD; otherwise it is not run, and `setup_skipped` gives the reason and asks the agent to read the
+ * script and run it itself. Without such a file, the answer says it is a fresh checkout (packages/cli/src/format.ts).
+ *
+ * When the Task closes, a clean worktree is removed with `git worktree remove` and its branch kept; one with
+ * uncommitted changes, or commits on no branch, is kept. Pier never merges. A crash or a fence removes nothing.
  */
 
 import { execFile } from "node:child_process";

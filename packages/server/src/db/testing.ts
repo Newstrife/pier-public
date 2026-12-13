@@ -22,6 +22,9 @@ import { generateToken, hashToken, issueActorToken } from "../auth/tokens.ts";
 import { connectDatabase, type Database, type DbPool, type DbTx } from "./client.ts";
 import { MIGRATIONS_FOLDER, migrateDatabase } from "./migrations.ts";
 import * as schema from "./schema.ts";
+import { appendMessage } from "../messages/appendMessage.ts";
+import { BY_SERVER } from "../messages/byServer.ts";
+import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
 
 /** The database that deploy/docker-compose.yml provides. */
 export const DEV_DATABASE_URL = "postgres://pier:pier@127.0.0.1:54329/pier";
@@ -338,6 +341,34 @@ export async function setRunStatus(db: DbPool, runId: string, status: RunStatus)
 /** Puts a Doc in the given status, such as `archived` for tests of archived-Doc handling. */
 export async function setDocStatus(db: DbPool, docId: string, status: DocStatus): Promise<void> {
   await db.update(schema.docs).set({ status }).where(eq(schema.docs.id, docId));
+}
+
+/** Records pull requests as merged with the Task `T-<number>`, as its daemons would have reported when it was done. */
+export async function setTaskMergedPrs(db: DbPool, taskNumber: number, prs: TaskMergedPrDto[]): Promise<void> {
+  await db.update(schema.tasks).set({ mergedPrs: prs }).where(eq(schema.tasks.taskNumber, taskNumber));
+}
+
+/**
+ * Says in the workroom of `T-<number>` what Pier read of a pull request, as `prWatch.ts` does: `key` as it writes
+ * it, such as `review:code:<head>:completed`.
+ */
+export async function sayPrResult(db: DbPool, taskNumber: number, pr: string, key: string, head: string, content: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [task] = await tx
+      .select({ workroom: schema.tasks.workroomConversationId, assignee: schema.tasks.assigneeId })
+      .from(schema.tasks)
+      .where(eq(schema.tasks.taskNumber, taskNumber));
+    if (task?.assignee == null) throw new Error(`T-${taskNumber} has nobody to say it to`);
+    await appendMessage(tx, {
+      conversationId: task.workroom,
+      senderId: task.assignee,
+      kind: "event",
+      content,
+      metadata: { ...BY_SERVER, [PR_RESULT_KEY]: { pr, key, head, asked_at: new Date().toISOString() } },
+      countsUnread: false,
+      breaksFreshness: false,
+    });
+  });
 }
 
 // --- Looking at what the server stored, for tests outside this package ---

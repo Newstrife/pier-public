@@ -1,6 +1,6 @@
 import type { ActivityRowView } from "../activityFeed.ts";
 import { Markdown } from "../messages/Markdown.tsx";
-import { isPlainLeftClick, navigateHash } from "../routes.ts";
+import { hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { ChannelIcon, formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
 import { widePaneLayout } from "./PaneContext.ts";
 import { useSession } from "./session.ts";
@@ -11,20 +11,24 @@ interface RequestRowProps {
   readonly compact: boolean;
   readonly backHref: string;
   onRegisterRow(target: string, element: HTMLAnchorElement | null): void;
-  onOpenTask(taskRef: string, opener: HTMLElement | null): void;
+  onOpenTask(href: string, opener: HTMLElement | null): void;
 }
 
 /** Keep sources and one-tap answers outside the link that opens the Task. */
 export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOpenTask }: RequestRowProps) {
   const { taskDrafts } = useSession();
   const { request, target } = row;
-  const doc = row.kind === "doc";
+  // A Doc's comments for the reader; a mention in its Discussion opens like any conversation.
+  const doc = row.kind === "doc" && row.discussion !== true;
+  const conversation = row.kind === "chat" || row.kind === "thread" || row.discussion === true;
   const quick = compact ? undefined : request?.quick;
   const note = compact ? undefined : request?.note;
   const pr = note ? undefined : request?.pr;
-  const action = doc ? "Comments" : request?.action ?? "Open";
+  const action = doc ? "Comments" : request?.action ?? (conversation ? "Reply" : "Open");
   const prompt = doc ? row.title : (request ? request.prompt : row.previewBody) ?? row.title;
-  const detail = doc ? "Comment for you" : row.title === prompt ? row.locator : row.title;
+  // A conversation without a topic is named by its target alone, which the row already shows.
+  const untitled = row.title === target || `#${row.title}` === target;
+  const detail = doc ? "Comment for you" : row.title === prompt || untitled ? row.locator : row.title;
   const status = row.chips.filter((chip) => chip.tone === "sea").map((chip) => chip.label).join(" · ");
   const info = [row.fullTitle, row.locator, status].filter(Boolean).join(" · ");
 
@@ -44,10 +48,12 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
           aria-current={row.selected ? "true" : undefined}
           onClick={(event) => {
             if (!isPlainLeftClick(event)) return;
+            // A mention or a direct message opens its conversation at the link's own address.
+            if (conversation) return;
             if (doc && widePaneLayout()) return;
             event.preventDefault();
             if (doc) navigateHash(row.href, "push", { activityComments: target, fromActivity: backHref });
-            else onOpenTask(target, event.currentTarget);
+            else onOpenTask(hashForTarget(target), event.currentTarget);
           }}
           className={`flex min-w-0 flex-1 gap-2 pl-2.5 outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-signal-500 focus-visible:after:ring-inset @[34rem]:gap-3 @[34rem]:pl-4 ${
             compact ? "min-h-[45px] items-center py-1" : note ? "items-center pt-3" : "min-h-16 items-baseline py-3"
@@ -61,7 +67,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
               <span className="group-first:text-signal-700 dark:group-first:text-signal-300">
                 <span className="sr-only">Waiting for </span>{request.age}
               </span>
-            ) : <Icon name={doc ? "docs" : "task"} />}
+            ) : <Icon name={row.kind === "doc" ? "docs" : row.kind === "thread" ? "thread" : row.kind === "chat" ? "at" : "task"} />}
           </span>
           <span className={`min-w-0 max-w-3xl flex-1 ${compact ? "" : "@4xl:max-w-[min(48rem,50cqw-3.5rem)]"}`}>
             {!note && (
@@ -125,7 +131,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
             className={QUIET_BUTTON}
             onClick={(event) => {
               taskDrafts.chooseDecision(target, "answer", quick.task.waiting_event_id);
-              onOpenTask(target, event.currentTarget);
+              onOpenTask(hashForTarget(target), event.currentTarget);
             }}
           >
             Other…

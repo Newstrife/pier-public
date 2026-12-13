@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
+import { pushTargetPath } from "../pushTarget.ts";
 import type { Place } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 
@@ -36,12 +37,12 @@ export function LazyPlaceView({
     place.kind === "doc"
       ? `doc:${place.ref}`
       : place.kind === "push"
-        ? `push:${place.actorId}/${place.ref}`
+        ? `push:${place.actorId}/${pushTargetPath(place.target)}`
         : place.kind;
   return (
     <LazySlot resetKey={resetKey} label="this page">
       {place.kind === "push" ? (
-        <LazyNotificationTarget key={`${place.actorId}/${place.ref}`} actorId={place.actorId} taskRef={place.ref} />
+        <LazyNotificationTarget key={`${place.actorId}/${pushTargetPath(place.target)}`} actorId={place.actorId} target={place.target} />
       ) : place.kind === "board" ? (
         <LazyBoard taskRef={place.taskRef} />
       ) : place.kind === "docs" ? (
@@ -67,7 +68,7 @@ export function LazyPlaceView({
       ) : place.kind === "manage_usage" ? (
         <LazyManageUsage filters={place.filters} />
       ) : (
-        <LazyDocPage key={place.ref} docRef={place.ref} section={place.section} />
+        <LazyDocPage key={place.ref} docRef={place.ref} section={place.section} heading={place.heading} />
       )}
     </LazySlot>
   );

@@ -11,6 +11,17 @@
  * Only what the reader may read counts (`visibleTo`), and for the owner in the web page also the direct
  * conversations of two others, which the page lets them read (`observable`, T-235). What one sees of a Task follows
  * its workroom, as everywhere. One reaching oneself, and what the server said on someone's behalf, count for nobody.
+ *
+ * A span (`?since=&until=`) is at most 31 days. The summary counts each direction between two, and for each gives the
+ * oldest ask still open and the count and median time of explicit replies (answers or decisions by the one asked);
+ * both cover the asks made in the span, even when the line has more than 200 items. Changing or clearing a wait
+ * without replying ends its elapsed time but adds no reply sample. `GET /api/collab/items?since=&until=&from=&to=`
+ * lists each time, newest first (at most 200 of `total`), with the message's target as the reader opens it, over the
+ * `since` and `until` the summary returned, so the list matches the line it was opened from.
+ *
+ * The web page `#/collab` (reached from the Board's header; `?period=today|30d`, 7 days by default, today from
+ * midnight in the page's display time zone) puts the busiest pair in the center, puts outstanding asks and strong
+ * connections first on the map, and lists all directions. No table, column or index is added for it.
  */
 
 import { and, asc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
@@ -26,6 +37,8 @@ import {
   type CollabItemsResponse,
   type CollabKind,
   type CollabResponse,
+  type TaskFlowChange,
+  type TaskWaitingOn,
 } from "@pier/shared/protocol";
 
 import { isOwnerWebSession } from "../auth/permissions.ts";
@@ -53,8 +66,19 @@ export interface Reach<Where> {
   readonly open: boolean;
   readonly task?: string | undefined;
   readonly replied?: boolean;
+  /** For an ask: what it waited for, and how the wait ended (undefined while it waits). */
+  readonly waitingOn?: TaskWaitingOn;
+  readonly ended?: AskEnd;
   readonly where: Where;
 }
+
+/**
+ * How an ask stopped waiting: by an answer or a decision, whoever gave it, or by any other change of what the Task
+ * waits for (`moved_on`: a change of status, a new wait, an event that could not be read).
+ */
+export type AskEnd =
+  | { readonly kind: "answered" | "approved" | "declined"; readonly by: string | null }
+  | { readonly kind: "moved_on"; readonly by: string | null };
 
 /** A chat message, its sender and those it mentions as handles. `dmWith`: the two of the direct conversation it is in. */
 export interface ChatMessage<Where> {
@@ -92,8 +116,10 @@ export interface WorkroomEvent<Where> {
 /**
  * The ones a workroom's events reach, `events` in the order they were written. An ask waits until the next event
  * that changes what the Task waits for (a change of status, a new wait, or one that cannot be read), whoever wrote it.
+ * `selfAsks`: an ask of oneself counts too, as when the owner makes a Task wait for their own approval; counts of who
+ * reached whom leave it out.
  */
-export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], until: Date): Reach<Where>[] {
+export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], until: Date, options: { readonly selfAsks?: boolean } = {}): Reach<Where>[] {
   const read = events.map((event) => readEvent(event.content, event.metadata));
   const endsWait = read.map((each) => each.effects.some((effect) => effect.kind !== "assignee" && effect.kind !== "merged"));
   const out: Reach<Where>[] = [];
@@ -112,10 +138,12 @@ export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], unt
             : change.kind === "asked"
               ? { to: change.whom, kind: "ask" as const }
               : undefined;
-      if (reached === undefined || reached.to === null || reached.to === by) continue;
+      if (reached === undefined || reached.to === null) continue;
+      if (reached.to === by && !(reached.kind === "ask" && options.selfAsks === true)) continue;
       let waitedMs: number | null = null;
       let open = false;
       let replied = false;
+      let ended: AskEnd | undefined;
       if (reached.kind === "ask") {
         // Both cursors move forward, even in a Task with many rounds of questions.
         next = Math.max(index + 1, next);
@@ -124,14 +152,24 @@ export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], unt
         replied = end?.by === reached.to &&
           read[next]?.changes.some(({ kind }) => kind === "answered" || kind === "decided") === true;
         open = end === undefined;
+        if (end !== undefined) ended = endOf(read[next]?.changes ?? [], end.by);
         waitedMs = Math.max(0, (end?.at ?? until).getTime() - event.at.getTime());
       }
       if (reachedNow.get(reached.to)?.kind === "ask") continue;
-      reachedNow.set(reached.to, { from: by, to: reached.to, kind: reached.kind, at: event.at, waitedMs, open, replied, task: event.task, where: event.where });
+      const asked = change.kind === "asked" ? { waitingOn: change.waiting_on, ...(ended === undefined ? {} : { ended }) } : {};
+      reachedNow.set(reached.to, { from: by, to: reached.to, kind: reached.kind, at: event.at, waitedMs, open, replied, task: event.task, ...asked, where: event.where });
     }
     out.push(...reachedNow.values());
   }
   return out;
+}
+
+function endOf(changes: readonly TaskFlowChange[], by: string | null): AskEnd {
+  for (const change of changes) {
+    if (change.kind === "answered") return { kind: "answered", by };
+    if (change.kind === "decided") return { kind: change.decision, by };
+  }
+  return { kind: "moved_on", by };
 }
 
 const totalOf = (edge: CollabEdgeDto): number => edge.mention + edge.dm + edge.task + edge.ask;

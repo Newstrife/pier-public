@@ -20,12 +20,94 @@ function withSettingsLock<T>(work: () => Promise<T>): Promise<T> {
   return navigator.locks ? navigator.locks.request(LOCK, work) : work();
 }
 
-export async function forgetPushBinding(): Promise<void> {
+/**
+ * Who had notifications on in this installation when its sign-in ended, and with which preview: no credential,
+ * just enough for the next sign-in of the same person to offer turning them back on in one step.
+ */
+export interface PushResume {
+  readonly actorId: string;
+  readonly preview: boolean;
+}
+
+const RESUME_KEY = "pier.push.resume";
+
+export function loadPushResume(): PushResume | undefined {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(RESUME_KEY) ?? "null");
+    if (typeof value !== "object" || value === null) return undefined;
+    const { actorId, preview } = value as Record<string, unknown>;
+    return typeof actorId === "string" && typeof preview === "boolean" ? { actorId, preview } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function clearPushResume(): void {
+  try {
+    localStorage.removeItem(RESUME_KEY);
+  } catch { /* Storage unavailable. */ }
+}
+
+function savePushResume(resume: PushResume): void {
+  try {
+    localStorage.setItem(RESUME_KEY, JSON.stringify(resume));
+  } catch { /* Storage unavailable or full. */ }
+}
+
+async function fingerprintOf(key: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The binding of this installation's notifications, when they are on: what signing in again can keep. */
+async function pushToKeep(): Promise<PushBinding | undefined> {
+  const installation = localStorage.getItem(INSTALL_KEY);
+  if (!installation || typeof indexedDB === "undefined") return undefined;
+  const binding = await readBinding().catch(() => undefined);
+  return binding?.installation === installation ? binding : undefined;
+}
+
+/** Drops this installation's binding; who had notifications on is kept to offer them back (`PushResume`). */
+async function forgetBinding(): Promise<void> {
   const oldInstallation = localStorage.getItem(INSTALL_KEY);
+  const binding = oldInstallation && typeof indexedDB !== "undefined" ? await readBinding() : undefined;
+  // The record goes first: a page closed halfway (a reload while signing out) still offers them back.
+  if (binding?.installation === oldInstallation && oldInstallation) savePushResume({ actorId: binding.actorId, preview: binding.preview });
   localStorage.removeItem(INSTALL_KEY);
-  if (!oldInstallation || typeof indexedDB === "undefined") return;
-  await withSettingsLock(async () => {
-    if ((await readBinding())?.installation === oldInstallation) await writeBinding(null);
+  if (binding?.installation === oldInstallation && oldInstallation) await writeBinding(null);
+}
+
+/** Ends this installation's notifications on this page. */
+export function forgetPushBinding(): Promise<void> {
+  return withSettingsLock(forgetBinding);
+}
+
+export interface PushTransition {
+  /** This installation's binding while its notifications are on: the sign-in asks the server to keep it. */
+  readonly kept: PushBinding | undefined;
+  /** The server moved the subscription to the sign-in with this key: the worker keeps showing its pushes. */
+  keep(key: string): Promise<void>;
+  /** The sign-in did not keep them. */
+  forget(): Promise<void>;
+}
+
+/**
+ * Runs a sign-in holding the notification settings lock, so that no tab reconciles this installation's
+ * notifications (`configurePush`) between the new key and the binding's new fingerprint and drops the binding.
+ */
+export function withPushTransition<T>(work: (push: PushTransition) => Promise<T>): Promise<T> {
+  return withSettingsLock(async () => {
+    const kept = await pushToKeep();
+    return work({
+      kept,
+      keep: async (key) => {
+        const [sessionFingerprint, current] = [await fingerprintOf(key), await readBinding()];
+        if (kept !== undefined && current?.installation === kept.installation && localStorage.getItem(INSTALL_KEY) === kept.installation) {
+          await writeBinding({ ...current, sessionFingerprint });
+        }
+      },
+      forget: forgetBinding,
+    });
   });
 }
 
@@ -50,10 +132,11 @@ export function configurePush(api: Api, actorId: string, key: string, choice?: b
     if (choice === undefined && !localStorage.getItem(INSTALL_KEY)) return undefined;
     const previous = await readBinding();
     if (!previous && choice === undefined) return undefined;
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-    const sessionFingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    const sessionFingerprint = await fingerprintOf(key);
     checkSignIn(key);
     if (previous && (previous.actorId !== actorId || previous.sessionFingerprint !== sessionFingerprint)) {
+      // Another tab's sign-in that could not keep them: offer them back as `forgetPushBinding` would.
+      if (previous.actorId === actorId) savePushResume({ actorId, preview: previous.preview });
       await writeBinding(null);
       if (choice === undefined) return undefined;
     }
@@ -83,6 +166,7 @@ export function configurePush(api: Api, actorId: string, key: string, choice?: b
     checkSignIn(key);
     if (localStorage.getItem(INSTALL_KEY) !== installation) throw new Error("This installation has changed.");
     await writeBinding(binding);
+    if (choice !== undefined) clearPushResume();
     return binding;
   });
 }
@@ -92,6 +176,7 @@ export function disablePush(api: Api, key: string): Promise<void> {
     checkSignIn(key);
     await api.removePushSubscription(installationId());
     await writeBinding(null);
+    clearPushResume();
     const registration = await navigator.serviceWorker.getRegistration("/");
     await (await registration?.pushManager.getSubscription())?.unsubscribe();
   });

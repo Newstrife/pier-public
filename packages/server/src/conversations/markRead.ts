@@ -7,7 +7,7 @@ import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { conversations, docs, messages, readStates } from "../db/schema.ts";
 import { ConversationNotFoundError, ForbiddenError } from "../errors.ts";
-import { isInboxMessageUnreadSql } from "../inbox/getInbox.ts";
+import { isInboxMessageUnreadSql } from "../inbox/needsMe.ts";
 import { notWrittenBy } from "../messages/byServer.ts";
 import { markReadThrough, markReadThroughMany, type ReceiptChanges } from "../messages/receipts.ts";
 import { findConversation, isRootOfConversation, parseTarget, root, visibleTo } from "./access.ts";

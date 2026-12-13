@@ -33,7 +33,7 @@ describeWeb("Workspace detail panels", () => {
         await panel.waitFor();
         expect(await panel.getAttribute("aria-label")).toBe(`Task ${one}`);
         expect(await mainWidth()).toBe(width);
-        expect(Math.round((await panel.boundingBox())!.width)).toBe(518);
+        expect(Math.round((await panel.boundingBox())!.width)).toBe(Math.round(width * 0.46));
         await page.keyboard.press("ArrowDown");
         await expect.poll(() => panel.getAttribute("aria-label")).toBe(`Task ${two}`);
         await page.goBack();

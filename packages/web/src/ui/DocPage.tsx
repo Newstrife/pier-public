@@ -35,6 +35,7 @@ import {
   formatDocPrintColophon,
   hasPendingDocComments,
   hasUnsavedDocDraft,
+  holdsComment,
   isCommentSubmitChord,
   resolutionsFor,
   shouldShowMastheadTitle,
@@ -55,7 +56,9 @@ import {
   type DocOutline,
   type OpenAnchoredComment,
 } from "../docs/toc.ts";
+import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { selectedQuote } from "../docs/docSelection.ts";
+import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { originList } from "../docs/visits.ts";
 import { Markdown, type DocReadingOptions } from "../messages/Markdown.tsx";
 import { detailHash, paneRoute } from "../paneRoute.ts";
@@ -140,7 +143,16 @@ interface ActiveEditingSession {
 }
 
 /** A Doc: its text or the editor, its Table of Contents, and its comments beside it. Mount it with the reference as its key. */
-export function DocPage({ docRef, section }: { readonly docRef: string; readonly section?: string | undefined }) {
+export function DocPage({
+  docRef,
+  section,
+  heading: sectionHeading,
+}: {
+  readonly docRef: string;
+  readonly section?: string | undefined;
+  /** The heading the link named with `section` (`D-46 §7「4. 提议」`): it wins over the number (T-556). */
+  readonly heading?: string | undefined;
+}) {
   const { api, docDrafts } = useSession();
   const { isDocPinned, togglePin, effectiveDocs } = useDocPins();
   const folders = useMemo(() => knownDocFolders(effectiveDocs), [effectiveDocs]);
@@ -162,7 +174,8 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
     navigateHash(hash, "replace", state?.pierPane === location.hash ? { ...state, pierPane: hash } : state);
   }, [inside]);
   const fromActivity = history.state?.activityComments === docRef;
-  const backTo = fromActivity ? (history.state.fromActivity === INBOX_HASH ? INBOX_HASH : ACTIVITY_HASH) : originList(api, docRef);
+  const listedFrom = inside ? undefined : currentPushedFrom();
+  const backTo = fromActivity ? (history.state.fromActivity === INBOX_HASH ? INBOX_HASH : ACTIVITY_HASH) : listedFrom ?? originList(api, docRef);
   const savedCollapsed = useSyncExternalStore(subscribeDocCommentsCollapsed, getDocCommentsCollapsed);
   const phone = !useDesktopSidebarLayout();
   const [moving, setMoving] = useState(false);
@@ -276,7 +289,10 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   const pendingFocusPreviewRef = useRef(false);
   const pendingFocusCommentsRef = useRef(false);
   const pendingFocusNewCommentRef = useRef(false);
-  const pendingCommentScrollRef = useRef<number | undefined>(undefined);
+  // A tapped notification about a comment (NotificationTarget.tsx) opens the comments at it.
+  const landingState: unknown = fromActivity ? history.state?.comment : undefined;
+  const landingComment = typeof landingState === "number" && Number.isSafeInteger(landingState) ? landingState : undefined;
+  const pendingCommentScrollRef = useRef<number | undefined>(landingComment);
   const readerRef = useRef<HTMLDivElement>(null);
   const scrollWrapRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
@@ -351,6 +367,9 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   const content = doc.data?.content ?? "";
   const all = comments.data?.comments ?? NO_COMMENTS;
   const outline = useMemo(() => extractDocOutline(content), [content]);
+  const landing = useMemo(() => landDocSection(outline.headings, content, section, sectionHeading), [outline.headings, content, section, sectionHeading]);
+  const [landingNoteHidden, setLandingNoteHidden] = useState<string | undefined>(undefined);
+  const landingNote = doc.data === undefined ? undefined : sectionLandingNote(landing);
   const openAnchoredComments = useMemo<readonly OpenAnchoredComment[]>(
     () =>
       all.flatMap((comment) =>
@@ -426,7 +445,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       scrollTargetIntoReadingView(element, "start");
       if (options.updateUrl === true) {
         const ref = (doc.data?.doc.ref ?? docRef).toUpperCase();
-        appliedRouteSectionRef.current = `${ref}:${target.slug}`;
+        appliedRouteSectionRef.current = `${ref}:${target.slug}:`;
         changeSection(hashForDoc(ref, target.slug));
       }
       if (options.highlight === true) {
@@ -439,13 +458,13 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   // Scroll to `?section=` on initial Doc load, reload, or incoming thread navigation without re-yanking on background refetches.
   useLayoutEffect(() => {
     if (doc.data === undefined || editing !== undefined || previewOpen) return;
-    const key = `${doc.data.doc.ref}:${section ?? ""}`;
+    const key = `${doc.data.doc.ref}:${section ?? ""}:${sectionHeading ?? ""}`;
     if (appliedRouteSectionRef.current === key) return;
     if (section === undefined) {
       appliedRouteSectionRef.current = key;
       return;
     }
-    const target = findHeadingForSectionParam(outline.headings, section, content);
+    const target = landing === undefined || landing.kind === "lost" ? undefined : landing.heading;
     if (target === undefined) {
       appliedRouteSectionRef.current = key;
       return;
@@ -468,7 +487,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       return () => cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [doc.data, editing, previewOpen, scrollTargetIntoReadingView, section, outline.headings, content]);
+  }, [doc.data, editing, previewOpen, scrollTargetIntoReadingView, section, sectionHeading, landing]);
 
   // Let section links work before comments arrive. A fresh response can open a review after the jump.
   useLayoutEffect(() => {
@@ -536,7 +555,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
       const ref = (doc.data?.doc.ref ?? docRef).toUpperCase();
       const hash = hashForDoc(ref, heading.slug);
       const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
-      appliedRouteSectionRef.current = `${ref}:${heading.slug}`;
+      appliedRouteSectionRef.current = `${ref}:${heading.slug}:`;
       changeSection(hash);
       const markCopied = (): void => {
         setCopiedSlug(heading.slug);
@@ -762,7 +781,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {(!inside || fromActivity) && <BackLink
             href={backTo ?? DOCS_HASH}
-            label={fromActivity ? "Back to Activity" : "Back to all Docs"}
+            label={fromActivity ? "Back to Activity" : listedFrom !== undefined ? backLabelFor(listedFrom) : "Back to all Docs"}
             always
             onClick={(event) => {
               if (backTo === undefined || !isPlainLeftClick(event)) return;
@@ -810,6 +829,15 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
           onClose={() => setMoving(false)}
           onMove={(folder) => api.updateDoc(info.ref, { folder }).then(refresh)}
         />
+      )}
+      {landingNote !== undefined && landingNoteHidden !== landingNote && editing === undefined && !previewOpen && (
+        // Outside the scrolling text, so it stays in view where the link landed (T-556).
+        <p role="status" data-doc-section-note="" className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100">
+          <span className="min-w-0 flex-1">{landingNote}</span>
+          <button type="button" className="shrink-0 text-xs underline" onClick={() => setLandingNoteHidden(landingNote)}>
+            Dismiss
+          </button>
+        </p>
       )}
       {previewOpen && editing === undefined ? (
         <DocPublicPreview doc={info} sourceContent={content} onClose={closePublicPreview} />
@@ -952,6 +980,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
             onClearQuote={() => setAttachedQuote(undefined)}
             editing={editing !== undefined}
             highlightedCommentNumber={highlight?.commentNumber}
+            landingComment={landingComment}
             onJumpToQuote={onJumpToQuote}
             onJumpToSection={(slug) => jumpToHeadingSlug(slug, { updateUrl: true, highlight: true })}
           />
@@ -1356,6 +1385,8 @@ interface CommentsProps {
   readonly outline: DocOutline;
   readonly comments: readonly DocCommentDto[];
   readonly actorsByHandle: ReadonlyMap<string, ActorDto>;
+  /** The comment a tapped notification is about: its thread shows even when resolved since. */
+  readonly landingComment?: number | undefined;
   readonly fallbackOpenCount: number;
   readonly loading: boolean;
   readonly loadError: Error | null;
@@ -1393,6 +1424,7 @@ function Comments({
   onClearQuote,
   editing,
   highlightedCommentNumber,
+  landingComment,
   onJumpToQuote,
   onJumpToSection,
 }: CommentsProps) {
@@ -1403,12 +1435,14 @@ function Comments({
   const [busy, setBusy] = useState(false);
   const mentions = useMentions(docRef, commentBoxRef, body, setBody, busy);
   const [error, setError] = useState<string | undefined>();
-  const [showResolved, setShowResolved] = useState(false);
+  const [resolvedChoice, setShowResolved] = useState<boolean>();
   const refresh = (): Promise<void> => queries.invalidateQueries({ queryKey: ["docs"] });
 
   const threads = threadsOf(comments);
   const open = threads.filter((thread) => thread.root.state === "published" && thread.root.resolved === null);
   const resolved = threads.filter((thread) => thread.root.resolved !== null);
+  // Shown in the same render as the comments, so the page can scroll to it (pendingCommentScrollRef).
+  const showResolved = resolvedChoice ?? (landingComment !== undefined && resolved.some((thread) => holdsComment(thread, landingComment)));
   const draftThreads = threads.filter((thread) => thread.root.state === "draft");
   const drafts = draftsOf(comments).length;
 
@@ -1509,7 +1543,7 @@ function Comments({
           open.length === 0 && drafts === 0 && <p className="text-sm text-ink-500">No open comments.</p>
         )}
         {resolved.length > 0 && (
-          <button type="button" className={QUIET_BUTTON} onClick={() => setShowResolved((shown) => !shown)}>
+          <button type="button" className={QUIET_BUTTON} onClick={() => setShowResolved(!showResolved)}>
             {showResolved ? "Hide" : "Show"} {resolved.length} resolved
           </button>
         )}
@@ -1747,6 +1781,8 @@ function ThreadView({
         return (
           <div
             key={comment.number}
+            // The thread's card carries its first comment's number; a reply carries its own, so a link to it lands there.
+            id={comment.reply_to === null ? undefined : `doc-comment-${comment.number}`}
             className={comment.reply_to === null ? "" : "mt-2.5 border-t border-ink-100 pt-2 dark:border-ink-800"}
           >
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-500 dark:text-ink-400">

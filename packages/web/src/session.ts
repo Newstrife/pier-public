@@ -139,6 +139,17 @@ export function saveSessionActor(actor: MeResponse["actor"], storage: TokenStora
 }
 
 /**
+ * Whether what was saved under sign-in `sessionKey` may still be written: the same sign-in, or the same person
+ * signed in again on this device (the key changed and its hint names `actorId`). Signing out, or another person
+ * signing in, ends it.
+ */
+export function stillSignedIn(sessionKey: string, actorId: string | undefined, storage: TokenStorage = localStorage): boolean {
+  const current = loadSessionKey(storage);
+  if (current === sessionKey) return true;
+  return current !== undefined && actorId !== undefined && loadSessionActor(storage)?.id === actorId;
+}
+
+/**
  * Returns the cached actor hint only when `pier.sessionKey` is still present
  * and matches the session key under which the hint was stored.
  */

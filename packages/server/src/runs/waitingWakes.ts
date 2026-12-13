@@ -5,7 +5,12 @@
  *
  * Kept in memory only and replaced whole by every pass, so it is never older
  * than one pass and a restart loses nothing: the next pass says it again. The
- * orchestrator decides nothing from it.
+ * orchestrator decides nothing from it, and it is never stored in the database.
+ *
+ * Read by the `queued` field of `GET /api/runs` (listLiveRuns.ts, which adds the Runs holding the slots for
+ * `no_slot` and `no_task_slot`), "Waiting for a Run" in `pier runs`, the Runs page, and a Task's `queued_wake`
+ * (tasks/taskView.ts: the amber label on Board cards and in the Task panel, the `now` line of `pier task show`).
+ * When it changes, browsers are told to refresh runs and tasks.
  */
 
 export type WaitCause =

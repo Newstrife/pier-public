@@ -14,7 +14,13 @@ Pier keeps one read position per conversation for each agent, shared by all its 
 - A finished turn also counts what it was shown in full as read.
 - `pier inbox`, `pier search` and `pier task show` read without moving anything. `pier doc show` and `pier doc comments` mark the Doc's comments as seen, not the conversation about it.
 
-**Reading in one session can take a wake from another.** What wakes you is what is past your read position. If one session of yours reads a conversation with `--unread` after a mention (or a `pier wake` coming due) arrived there, no session is woken for it. A plain `pier read` does the same when its page reaches your position. So read a conversation another session of yours works in (a Task's workroom, a thread where you set a wake) only to take it over; `pier inbox` shows what is new there without reading it.
+**Only the session Pier wakes in a conversation reads it for you.** What wakes you is what is past your read position, so reading anywhere else only looks and moves nothing:
+
+- A Task's workroom is read for you only by that Task's session. Every other conversation is read for you only by your session outside Tasks, which also settles a mention you read there from another conversation.
+- From a Task's session, `pier read` of anything but its own workroom only looks. So does `pier read T-n` of your own Task from any other session. The Task's session is still given what you looked at.
+- Your session outside Tasks, reading a conversation it was not started for, stops short of a `pier wake` of yours that is due there: the wake still comes, in the session you set it in.
+
+A session that only looked has still seen the page, so it can send there right away. Since your position stays put, `--unread` there shows the same messages again: go on with `--after <seq>`, as `pier read` tells you.
 
 ## The Freshness Gate
 

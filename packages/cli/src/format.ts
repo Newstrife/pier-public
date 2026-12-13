@@ -44,8 +44,6 @@ import {
   type DocContentResponse,
   type OverwritesOthersDetails,
   type SubmitDocResponse,
-  type DocDto,
-  type DocsResponse,
   type EditDocResponse,
   type RefusedDocEdit,
   type InboxResponse,
@@ -118,7 +116,23 @@ export function formatWakes({ wakes }: WakesResponse, now: Date): string {
     .join("\n");
 }
 
-export function formatMessages(response: ReadMessagesResponse): string {
+/**
+ * How to go on reading after a page. `--unread` goes on from the read position: right when the page moved it to
+ * its end, or when the page did not go on from somewhere (the newest messages, or those before one). A page that
+ * went on from the read position or from `--after` and did not move it over the page leaves `--unread` starting
+ * before the page again: as when a session of the agent's looks at a conversation another session of its is woken
+ * in, which moves nothing. Then the next page is the one after this.
+ */
+function readOn(target: string, lastShownSeq: number, lastReadSeq: number, lastSeq: number, wentOn: boolean): string {
+  if (lastReadSeq >= lastShownSeq || !wentOn) {
+    return lastReadSeq < lastSeq ? `\n\nRead up to ${lastReadSeq} of ${lastSeq}. \`pier read '${target}' --unread\` continues from there.` : "";
+  }
+  const stays = `\n\nYour read position stays at ${lastReadSeq} of ${lastSeq}, before this page (\`pier manual reading-and-sending\`).`;
+  return lastShownSeq < lastSeq ? `${stays} \`pier read '${target}' --after ${lastShownSeq}\` continues after this page.` : stays;
+}
+
+/** `wentOn`: the page was asked for with `--unread` or `--after`, so it goes on from there. */
+export function formatMessages(response: ReadMessagesResponse, wentOn = false): string {
   const { conversation, messages, last_seq: lastSeq, last_read_seq: lastReadSeq } = response;
   const first = messages.at(0);
   const last = messages.at(-1);
@@ -130,10 +144,7 @@ export function formatMessages(response: ReadMessagesResponse): string {
   }
 
   const range = first === last ? `${noun} ${first.conv_seq}` : `${thread === undefined ? "messages" : "replies"} ${first.conv_seq} to ${last.conv_seq}`;
-  const unreadLeft =
-    lastReadSeq < lastSeq
-      ? `\n\nRead up to ${lastReadSeq} of ${lastSeq}. \`pier read '${conversation.target}' --unread\` continues from there.`
-      : "";
+  const unreadLeft = readOn(conversation.target, last.conv_seq, lastReadSeq, lastSeq, wentOn);
   const shown = messages.map((message) => formatMessage(message, thread) + threadLine(conversation, message));
   return `${conversation.target}: ${range} of ${lastSeq}\n\n${shown.join("\n\n")}${unreadLeft}`;
 }
@@ -188,7 +199,8 @@ function threadLine(conversation: ReadMessagesResponse["conversation"], message:
   return `\n  └ ${replies} ${replies === 1 ? "reply" : "replies"} in thread: pier read '${conversation.target}:${message.conv_seq}'`;
 }
 
-function table(rows: readonly (readonly string[])[]): string {
+/** Rows as columns, each as wide as its widest cell, two spaces apart. */
+export function table(rows: readonly (readonly string[])[]): string {
   const widths = rows.reduce<number[]>(
     (widest, row) => row.map((cell, column) => Math.max(widest[column] ?? 0, cell.length)),
     [],
@@ -600,33 +612,6 @@ function workspaceState({ task_ref: ref, workspace, created, setup, started_from
         }. The worktree is there all the same.`,
     ...(setup.exit_code === 0 ? [] : output),
   ].join("\n");
-}
-
-const docRow = (doc: DocDto): string[] => [doc.ref, `v${doc.version}`, doc.status, doc.home === null ? "" : doc.home.target, doc.title];
-
-/**
- * `pier doc list`: a table of the Docs, newest first. Once any of them is in a folder, they are grouped under
- * their folders, in the folders' order, and those in none come last under "(no folder)".
- */
-export function formatDocs(response: DocsResponse, listed: { readonly archived?: boolean; readonly folder?: string | undefined } = {}): string {
-  if (response.docs.length === 0) {
-    const what = listed.archived === true ? "No archived Docs" : "No Docs";
-    return listed.folder === undefined ? `${what}.` : `${what} in ${listed.folder}.`;
-  }
-  if (response.docs.every((doc) => doc.folder == null)) return table(response.docs.map(docRow));
-
-  const folders = [...new Set(response.docs.map((doc) => doc.folder ?? null))].toSorted((a, b) =>
-    a === null ? 1 : b === null ? -1 : a < b ? -1 : a > b ? 1 : 0,
-  );
-  // One table, so that the columns line up across the groups; each group's heading is put in before its rows.
-  const rows = folders.flatMap((folder) => response.docs.filter((doc) => (doc.folder ?? null) === folder).map((doc) => ({ folder, cells: ["", ...docRow(doc)] })));
-  const lines = table(rows.map((entry) => entry.cells)).split("\n");
-  return rows
-    .flatMap((entry, index) => [
-      ...(index === 0 || rows[index - 1]?.folder !== entry.folder ? [entry.folder === null ? "(no folder)" : `${entry.folder}/`] : []),
-      lines[index] ?? "",
-    ])
-    .join("\n");
 }
 
 /** A Doc's text, each line in a gutter; with `blame`, each block's gutter names who last changed it. */

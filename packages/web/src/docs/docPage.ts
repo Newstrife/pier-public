@@ -19,6 +19,11 @@ export interface Thread {
   readonly replies: readonly DocCommentDto[];
 }
 
+/** True when `number` is the thread's first comment or one of its replies. */
+export function holdsComment(thread: Thread, number: number): boolean {
+  return thread.root.number === number || thread.replies.some((reply) => reply.number === number);
+}
+
 /** Comments as the server lists them, each thread's first comment followed by its replies, grouped. */
 export function threadsOf(comments: readonly DocCommentDto[]): Thread[] {
   const threads: { root: DocCommentDto; replies: DocCommentDto[] }[] = [];

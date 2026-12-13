@@ -1,3 +1,26 @@
+/**
+ * Web Push subscriptions and the instance's keys (docs/DESIGN.md §4.7 items 2 and 7). A subscription belongs to one
+ * browser sign-in and one installation (`push_subscriptions`). Only people, and only sessions signed in through the
+ * web app, can turn it on or off (routes.ts refuses any request carrying `Authorization`). Signing out deletes the
+ * `web_sessions` row, and its subscriptions go with it by cascade.
+ *
+ * Signing in again on the same device while its sign-in still lasts keeps that installation's notifications: the
+ * page sends its old sign-in (both halves) and its installation with the new sign-in, and auth/webSessions.ts moves
+ * only that installation's live subscription to the new sign-in when the old one is the same person's and has not
+ * ended (`push_kept` in the answer); the old sign-in stays until it ends. From 7 days before a sign-in ends
+ * (`session_expires_at` in `GET /api/me`, web sign-ins only) the page offers to sign in again for this. After a
+ * sign-in ended or was signed out, the page keeps who had notifications on in that installation and their preview
+ * choice (no credential) and, once the same person signs in again, offers to turn them back on in one step; turning
+ * them off, "Not now", or another person signing in drops that record (packages/web/src/pwa/signInNotices.ts).
+ *
+ * At most `MAX_INSTALLATIONS_PER_SESSION` (4) installations per sign-in and `MAX_INSTALLATIONS_PER_ACTOR` (16) per
+ * person. The endpoint must be an HTTPS address of the Apple, Google, Mozilla or Microsoft push service
+ * (`supportedEndpoint`); nothing else is accepted, because the server sends requests to that address.
+ *
+ * The VAPID key pair is in `push_identity`, a single-row table shared by all server processes on the same database.
+ * The private key is stored in the database, so database backups contain it.
+ */
+
 import { ECDH } from "node:crypto";
 import { and, count, eq, gt, or, isNull, sql } from "drizzle-orm";
 import { generateVAPIDKeys } from "web-push";

@@ -12,7 +12,9 @@
  * - The title is the first heading when it is a level-1 heading and the only one, as the web page's table of
  *   contents takes it (`packages/web/src/docs/toc.ts`). It gets no number.
  * - The opening is the text before the first numbered heading, without the title's line. A Doc's line of
- *   status, conclusion and next step goes there.
+ *   status, conclusion and next step (D-24, T-557) goes there: its first line, read as plain text, when it starts
+ *   with the label `状态` or `Status` as a word of its own; cut to 200 characters. It is not stored: no field and
+ *   no front matter. When there is none, the Docs page and `pier doc list` show nothing.
  * - A section runs from its heading to the next heading of the same or a higher level, its subsections included.
  *   Numbers run 1, 2, 3… over every heading but the title, so headings with the same text differ by number.
  */
@@ -148,4 +150,40 @@ export function findSection(structure: DocStructure, name: string): FoundSection
   const same = structure.sections.filter((section) => normalized(section.text) === wanted);
   const candidates = same.length > 0 ? same : structure.sections.filter((section) => normalized(section.text).includes(wanted));
   return candidates.length === 1 ? { found: candidates[0]! } : { found: null, candidates };
+}
+
+/** At most this many characters of a Doc's status line are given, the last being `…` when it was cut. */
+export const DOC_STATUS_LINE_MAX = 200;
+
+/**
+ * The label that opens a status line, as a word of its own: `状态：…`, `Status / …`, `状态 评审完成`, but not
+ * `状态机` or `StatusPage`.
+ */
+const STATUS_LABEL = /^(?:状态|status)(?![\p{L}\p{N}_])/iu;
+
+/** A line of Markdown as plain text: no block quote or list marks, emphasis, code marks, or link targets. */
+function plainLine(line: string): string {
+  return line
+    .replace(/^\s*(?:>\s*)+/, "")
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*|__|~~|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * A Doc's line of status, conclusion and next step (D-24), as the Docs list shows it under the title (T-557):
+ * the first line of its opening that is not blank, as plain text, when it starts with the label `状态` or
+ * `Status`; null when the opening is empty or starts otherwise. Cut to `DOC_STATUS_LINE_MAX` characters.
+ */
+export function docStatusLine(content: string): string | null {
+  const first = docStructure(content)
+    .opening.split("\n")
+    .find((line) => line.trim() !== "");
+  if (first === undefined) return null;
+  const text = plainLine(first);
+  if (!STATUS_LABEL.test(text)) return null;
+  const characters = Array.from(text);
+  return characters.length <= DOC_STATUS_LINE_MAX ? text : `${characters.slice(0, DOC_STATUS_LINE_MAX - 1).join("").trimEnd()}…`;
 }

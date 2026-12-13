@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { TaskDayEntryDto, TaskDayResponse, TaskDto, TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import type { DayRecordsResponse, TaskDayEntryDto, TaskDayResponse, TaskDto, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -180,6 +180,71 @@ describeWeb("Today", () => {
       await page.goBack();
       await agents.waitFor();
       expect(await page.evaluate("location.hash")).toBe("#/today");
+    } finally {
+      await context.close();
+    }
+  }, 90_000);
+
+  it("lists the Docs the day changed and the owner's decisions, by project, and reads them again for the day before", async ({ web }) => {
+    const context = await web.browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId: "Asia/Shanghai", serviceWorkers: "block" });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    const asked: string[] = [];
+    try {
+      await page.route("**/api/day?**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        const since = query.get("since") ?? "";
+        asked.push(since);
+        const at = new Date(Date.parse(since) + 9 * 60 * 60 * 1000).toISOString();
+        const first = asked.length === 1;
+        const response: DayRecordsResponse = {
+          since,
+          until: query.get("until") ?? "",
+          truncated: false,
+          docs: first ? [
+            { ref: "D-78", title: "What Pier can learn", status: "settled", home: "#notes", at,
+              versions: { from: 0, to: 8, count: 8, authors: [{ handle: "tibo", count: 5 }, { handle: "max", count: 3 }] },
+              statuses: [{ status: "settled", by: "ada", at }] },
+            { ref: "D-2", title: "Guide", status: "working", home: "#pier", at,
+              versions: { from: 49, to: 50, count: 1, authors: [{ handle: "pick", count: 1 }] }, statuses: [] },
+          ] : [],
+          decisions: first ? [
+            { kind: "answered", ref: "T-554:7", task: { ref: "T-554", title: "Pick the proposals", home: "#notes" }, by: "ada", at,
+              request: "Which ones?", text: "All five" },
+            { kind: "approved", ref: "T-90:12", task: { ref: "T-90", title: "Merge the fix", home: "#pier" }, by: "ada", at,
+              request: "May I merge PR #81?", text: null },
+          ] : [],
+        };
+        return route.fulfill({ json: response });
+      });
+      await web.signIn(page);
+      await page.goto(`${web.server.url}/#/today`);
+
+      const docs = page.getByRole("region", { name: /^Docs/ });
+      await docs.getByText("What Pier can learn").waitFor();
+      await docs.getByText("New · v1 → v8").waitFor();
+      await docs.getByText("8 edits · tibo 5, max 3").waitFor();
+      await docs.getByText("Settled", { exact: true }).waitFor();
+      expect(await docs.getByRole("link", { name: /D-78/ }).getAttribute("href")).toBe("#/d/D-78");
+      const decisions = page.getByRole("region", { name: /^Decisions/ });
+      await decisions.getByText("→ All five").waitFor();
+      await decisions.getByText("Which ones?").waitFor();
+      await decisions.getByText("Approved").waitFor();
+      expect(await decisions.getByRole("link", { name: /T-554:7/ }).getAttribute("href")).toMatch(/T-554\?m=7$/);
+
+      // A project only the records name can be chosen, and keeps them to it.
+      await page.getByRole("combobox", { name: "Filter by project" }).click();
+      await page.getByRole("option", { name: "#notes" }).click();
+      await expect.poll(() => decisions.getByRole("link").count()).toBe(1);
+      expect(await docs.getByRole("link").allTextContents()).toEqual([expect.stringContaining("D-78")]);
+      await page.getByRole("combobox", { name: "Filter by project" }).click();
+      await page.getByRole("option", { name: "All projects" }).click();
+
+      await page.getByRole("link", { name: "The day before" }).click();
+      await expect.poll(() => asked.length).toBe(2);
+      expect(Date.parse(asked[1] ?? "")).toBe(Date.parse(asked[0] ?? "") - DAY_MS);
+      await docs.getByText("No Doc changed this day.").waitFor();
+      await decisions.getByText("Nothing was decided this day.").waitFor();
     } finally {
       await context.close();
     }

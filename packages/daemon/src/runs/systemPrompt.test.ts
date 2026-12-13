@@ -24,6 +24,13 @@ describe("Pier's system prompt", () => {
     );
   });
 
+  it("places the agent's memory in its own directory, not wherever the session works (T-583)", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain("MEMORY.md, the file in your own directory (`$PIER_AGENT_DIR`)");
+    expect(prompt).toContain("Paths in your memory such as `notes/x.md` are in that directory, also when a Task's session works in a repository.");
+    expect(prompt).not.toContain("working directory");
+  });
+
   it("asks for the one thing wanted, who then acts and how to answer, in the first line of a reason", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });
     expect(prompt).toContain("The first line of the reason is what they read first: put there the one thing you ask of them, who then acts, and how to answer");

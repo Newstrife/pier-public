@@ -20,11 +20,15 @@ export const BOARD_LANE_WIDTH = "w-[min(24rem,calc(100vw-3.5rem))] sm:w-64 lg:w-
 export function boardColumnClasses(layout: BoardColumnLayout, id: BoardColumnId, stacked: boolean) {
   if (layout === "rail") return { section: "w-12 shrink-0 snap-start", heading: "flex-col rounded-lg bg-ink-100 py-2.5 text-xs dark:bg-ink-800", list: "hidden" };
   const width = layout === "single" ? "w-full max-w-xl" : `${BOARD_LANE_WIDTH} ${id === "waiting" ? "lg:grow-[1.28]" : "lg:grow"}`;
+  // The list clips its cards to its rounded corners; round the first and last card to the list's inner radius (its
+  // radius less the 1px border), so a selected or focused card's ring follows the corner instead of being cut by it.
+  const top = "[&>li:first-child>div]:rounded-t-[calc(var(--radius-lg)-1px)]";
+  const bottom = "[&>li:last-child>div]:rounded-b-[calc(var(--radius-lg)-1px)]";
   return {
     section: stacked ? "min-h-[min(40%,8rem)] w-full shrink" : `shrink-0 snap-start ${width}`,
     heading: "h-[34px] px-1 pb-1 text-sm",
     list: id === "requests"
-      ? "rounded-lg border-signal-300 bg-signal-50/30 dark:border-signal-800 dark:bg-signal-950/30"
-      : `border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900 ${id === "unattended" ? "rounded-b-lg" : "rounded-lg"}`,
+      ? `rounded-lg border-signal-300 bg-signal-50/30 dark:border-signal-800 dark:bg-signal-950/30 ${top} ${bottom}`
+      : `border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900 ${id === "unattended" ? `rounded-b-lg ${bottom}` : `rounded-lg ${top} ${bottom}`}`,
   };
 }

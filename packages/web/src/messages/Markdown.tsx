@@ -11,6 +11,7 @@ import type { DocHeading, DocReadingScope } from "../docs/toc.ts";
 import { internalHashFromHref } from "../routes.ts";
 import { AttachmentImage, AttachmentLink, isAttachmentPath, MarkdownAttachmentContext } from "../ui/Attachments.tsx";
 import { MemberFingerPopover } from "../ui/MemberFingerCard.tsx";
+import { RefPreviewLink } from "../ui/RefPreviewCard.tsx";
 import { PlaceLink } from "../ui/TaskLink.tsx";
 import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
@@ -21,6 +22,7 @@ import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
 import { everyoneMentionTitle, pierRefs, pierRefTag, type EveryoneMention, type MentionedActor } from "./pierRefs.ts";
 import { groupMessageAttachments } from "./messageAttachments.ts";
+import { refPreviewTarget } from "./refPreview.ts";
 import { highlightTldr } from "./tldrFold.ts";
 
 /** Inline badge for a `T-n`, `D-n`, `#channel:seq`, `#channel`, or `dm:<a>+<b>:<seq>` reference in prose and compact rows. */
@@ -397,10 +399,15 @@ function MarkdownLink({
         );
       }
     } else {
-      return (
+      const target = refPreviewTarget(refTag, viewerHandle);
+      return target === undefined ? (
         <PlaceLink href={(internalHash ?? href)!} data-pier-ref={refTag.ref} className={INLINE_REF_TAG}>
           {children}
         </PlaceLink>
+      ) : (
+        <RefPreviewLink href={(internalHash ?? href)!} pierRef={refTag.ref} target={target} className={INLINE_REF_TAG}>
+          {children}
+        </RefPreviewLink>
       );
     }
   }

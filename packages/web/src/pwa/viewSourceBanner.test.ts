@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { formatViewSourceBanner, injectViewSourceBanner, sanitizeBuildCommit } from "./viewSourceBanner.ts";
+import {
+  formatViewSourceBanner,
+  injectBuildCommitMeta,
+  injectViewSourceBanner,
+  readPageBuildCommit,
+  sanitizeBuildCommit,
+} from "./viewSourceBanner.ts";
 
 describe("View-Source ASCII lighthouse banner", () => {
   it("sanitizes commit SHAs and labels so HTML comments can never break", () => {
@@ -34,5 +40,29 @@ describe("View-Source ASCII lighthouse banner", () => {
 
     // Idempotent when called a second time.
     expect(injectViewSourceBanner(injected, "60374289e8")).toBe(injected);
+  });
+});
+
+const docWithMeta = (content: string | null) => ({
+  querySelector: () => (content === null ? null : { getAttribute: () => content }),
+});
+
+describe("build commit meta (T-579)", () => {
+  const SHA = "60374289e8abcdef0123456789abcdef01234567";
+  const HTML = "<!doctype html>\n<html>\n  <head>\n    <title>Pier</title>\n  </head>\n  <body></body>\n</html>";
+
+  it("adds the commit once, and nothing for a label that is not a commit", () => {
+    const withMeta = injectBuildCommitMeta(HTML, SHA.toUpperCase());
+    expect(withMeta).toContain(`<meta name="pier-build-commit" content="${SHA}" />`);
+    expect(injectBuildCommitMeta(withMeta, SHA)).toBe(withMeta);
+    expect(injectBuildCommitMeta(HTML, "e2e-stamp-1")).toBe(HTML);
+    expect(injectBuildCommitMeta(HTML, undefined)).toBe(HTML);
+  });
+
+  it("reads the commit back, ignoring a missing or malformed one", () => {
+    expect(readPageBuildCommit(docWithMeta(SHA))).toBe(SHA);
+    expect(readPageBuildCommit(docWithMeta("not a commit"))).toBeUndefined();
+    expect(readPageBuildCommit(docWithMeta(null))).toBeUndefined();
+    expect(readPageBuildCommit(undefined)).toBeUndefined();
   });
 });

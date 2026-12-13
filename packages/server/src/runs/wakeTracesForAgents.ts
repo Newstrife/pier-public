@@ -1,7 +1,7 @@
 /**
  * What an agent is shown of the wake records (T-408). The owner sees each record as it was written; an agent sees
- * only records of conversations it may see, and of each only what neither crosses into a conversation it may not
- * see nor carries anyone's words:
+ * only records of conversations it may see (none of a record with no conversation), and of each only what neither
+ * crosses into a conversation it may not see nor carries anyone's words:
  *
  * - the Run a record names, with its numbers, only when the agent may see that Run's conversation: a record of a
  *   public channel may name the Run in a direct conversation that kept the agent busy;

@@ -8,9 +8,11 @@ import type { Actor } from "../auth/tokens.ts";
 import { findConversation, isThreadParent, parseTarget, threadParentOf, type Target } from "../conversations/access.ts";
 import { advanceReadCursor, lastReadSeq } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
-import { messages } from "../db/schema.ts";
+import { messages, readStates, tasks } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { refsWithRead } from "../refs/withRead.ts";
+import { holdRunLive } from "../runs/liveRun.ts";
+import { SELF_WAKE } from "../runs/wake.ts";
 import { selectMessages, toMessageDto, type MessageRow } from "./queries.ts";
 import { markReadMessages, withReceipts, type ReceiptChanges } from "./receipts.ts";
 
@@ -22,6 +24,13 @@ import { markReadMessages, withReceipts, type ReceiptChanges } from "./receipts.
  * page continues from it. Jumping to the newest messages of a long backlog shows
  * them without marking the skipped ones read, and the Freshness Gate, which
  * falls back to this cursor, keeps treating them as unseen.
+ *
+ * An agent's cursor is shared by all its sessions, and what is past it is what wakes the agent. So a session reads
+ * for the agent only where Pier would wake that session (`sessionReadsUpTo`); elsewhere it only looks, as with
+ * peeking, and the session Pier wakes there is still given what it looked at (T-572, after T-68:18). A look still
+ * keeps where references were shown, and the daemon's per-Run seen cursor still lets that Run past the Freshness
+ * Gate. The Run is held live in the transaction (`holdRunLive`), and whose workroom it is is read after the page, so
+ * an assignment shown on the page counts. A request with no Run, a person's or an agent's own token, reads in full.
  */
 export async function readMessages(
   tx: DbTx,
@@ -65,16 +74,19 @@ export async function readMessages(
   const first = page.at(0);
   const last = page.at(-1);
   const continuesFromCursor = first !== undefined && last !== undefined && first.convSeq <= cursor + 1;
-  const reads = query.peek !== "true" && !looksOn;
+  // Asked for after the page, so that a Task given to the agent on it is one this sees as the agent's.
+  const upTo = query.peek === "true" || looksOn ? 0 : await sessionReadsUpTo(tx, reader, conversation.id, page);
+  const through = Math.min(last?.convSeq ?? 0, upTo);
 
   const readThrough =
-    reads && continuesFromCursor && last.convSeq > cursor ? await advanceReadCursor(tx, reader.id, conversation, last.convSeq) : cursor;
+    continuesFromCursor && through > cursor ? await advanceReadCursor(tx, reader.id, conversation, through) : cursor;
   // What was meant for the reader and is on the page has been read, even where the cursor cannot move over it.
-  if (reads) {
+  const read = page.filter((row) => row.convSeq <= upTo);
+  if (read.length > 0) {
     await markReadMessages(
       tx,
       reader.id,
-      page.map((row) => row.id),
+      read.map((row) => row.id),
       changes,
     );
   }
@@ -97,6 +109,38 @@ export async function readMessages(
     last_read_seq: looksOn ? Math.max(conversation.lastSeq, last?.convSeq ?? 0) : readThrough,
     ...(refs === undefined ? {} : { refs }),
   };
+}
+
+/**
+ * How far into the page a read counts as the reader's: past it, the reader only looks, and nothing is moved or
+ * marked read. All of it for a person, and for an agent outside a Run.
+ *
+ * Inside a Run, a read counts only where Pier wakes that Run (orchestrator.ts, `servedBy`): the workroom of a Task
+ * the agent has belongs to that Task's Run, everything else to the Run that serves no Task. Read from anywhere else,
+ * a message would be taken from the session that is to be given it, and nobody would be woken for it (T-68).
+ * And the Run that serves no Task, reading a conversation other than the one it was started for, stops short of a
+ * `pier wake` of the agent's that no turn was given yet: Pier wakes the agent for it in the session it was set in.
+ */
+async function sessionReadsUpTo(tx: DbTx, reader: Actor, conversationId: string, page: readonly MessageRow[]): Promise<number> {
+  if (reader.run === undefined) return Number.POSITIVE_INFINITY;
+  // Moving the cursor, marking receipts and keeping where references were shown are writes for the Run: only while it lives.
+  const run = await holdRunLive(tx, reader.run.id);
+  const [ownTask] = await tx
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(and(eq(tasks.workroomConversationId, conversationId), eq(tasks.assigneeId, reader.id)));
+  if ((ownTask?.id ?? null) !== run.taskId) return 0;
+  if (run.taskId !== null || run.targetConversationId === conversationId) return Number.POSITIVE_INFINITY;
+
+  const [state] = await tx
+    .select({ delivered: readStates.lastDeliveredSeq })
+    .from(readStates)
+    .where(and(eq(readStates.actorId, reader.id), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversationId)));
+  const delivered = state?.delivered ?? 0;
+  const wake = page.find(
+    (row) => row.kind === "event" && row.senderId === reader.id && row.metadata.self_wake === SELF_WAKE.self_wake && row.convSeq > delivered,
+  );
+  return wake === undefined ? Number.POSITIVE_INFINITY : wake.convSeq - 1;
 }
 
 /**

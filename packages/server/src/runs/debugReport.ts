@@ -7,6 +7,14 @@
  * picked by name; text written by anyone (messages, titles, notes, the reason a Run failed in words, a trace's
  * detail) is never read. A conversation, Run or wake is named only when everyone may see its conversation, so
  * that the report stays harmless wherever the agent posts it.
+ *
+ * `POST /api/debug/report`, made only from inside a Run: `pier debug report [--about T-n | <target>:<seq>] [-o <file>]`.
+ * It only builds JSON and posts nothing: the agent hands it on with `pier attach` to the Task or channel concerned and
+ * says what went wrong in the same `pier send`. No table or column exists for it. The records are the agent's recent
+ * Runs, wakes and wake traces; with `--about`, that message's receipts, read positions and traces, or the Task's state
+ * and approvals. Fields picked are ids, sequence numbers, times, states and codes from the closed `DEBUG_REPORT_CODES`
+ * (anything else is `other`). "Everyone may see" means a public channel, or a Task or Doc with no Home; anything else
+ * is written `private`. A message or Task the agent cannot see gets exactly the answer of one that does not exist.
  */
 
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";

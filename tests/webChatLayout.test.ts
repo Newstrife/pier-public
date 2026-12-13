@@ -9,8 +9,8 @@ async function checkWideChat(pane: Locator) {
   const row = stream.locator("li[data-conv-seq]").last();
   const paragraph = row.locator(".message-prose .markdown > p").first();
   await paragraph.waitFor();
-  const left = (await stream.boundingBox())!.x;
-  const width = await stream.evaluate((el) => el.clientWidth);
+  // A maximized thread can occupy a fractional number of CSS pixels.
+  const { x: left, width } = (await stream.boundingBox())!;
   expect(width).toBeGreaterThan(1024);
   expect((await row.boundingBox())!.width).toBe(width);
   expect((await row.locator("[data-finger-avatar-trigger]").boundingBox())!.x).toBe(left + 16);

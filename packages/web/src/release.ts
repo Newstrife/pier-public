@@ -5,6 +5,7 @@
 
 import type { ChangelogResponse, DiscoveryResponse } from "@pier/shared/protocol";
 
+import { readPageBuildCommit } from "./pwa/viewSourceBanner.ts";
 import { formatBuiltTimestamp } from "./time.ts";
 
 export { formatBuiltTimestamp };
@@ -114,11 +115,24 @@ export interface ReleaseTracker {
   observe(latest: ReleaseBuildInfo | undefined): ReleaseObservation;
 }
 
+const COMMIT = /^[0-9a-f]{7,40}$/i;
+
+/** True when two commits, full or abbreviated, name the same build. */
+export function sameCommit(a: string, b: string): boolean {
+  const x = a.trim().toLowerCase();
+  const y = b.trim().toLowerCase();
+  return x.startsWith(y) || y.startsWith(x);
+}
+
 /**
  * Tracks the server release that was running when this browser document first booted,
  * purely in memory (no DB cursor and no localStorage).
+ *
+ * With `pageCommit`, the commit this page was built from, a server reporting another commit makes the page
+ * stale from the first answer on (T-579): the service worker may serve the previous build's cached page after a
+ * deploy, and that page's first answer already comes from the new server.
  */
-export function createReleaseTracker(): ReleaseTracker {
+export function createReleaseTracker(pageCommit?: string): ReleaseTracker {
   let recorded = false;
   let baseline: ReleaseBuildInfo | undefined;
 
@@ -132,11 +146,14 @@ export function createReleaseTracker(): ReleaseTracker {
         commit: latest.commit,
         built_at: latest.built_at,
       };
+      const serverCommit = snapshot.commit?.trim();
+      const builtFrom = pageCommit !== undefined && serverCommit !== undefined && COMMIT.test(serverCommit) ? pageCommit : undefined;
       if (!recorded) {
         recorded = true;
         baseline = snapshot;
-        return { baseline, stale: false };
+        return { baseline, stale: builtFrom !== undefined && !sameCommit(builtFrom, serverCommit!) };
       }
+      if (builtFrom !== undefined) return { baseline, stale: !sameCommit(builtFrom, serverCommit!) };
       const initialFp = releaseFingerprint(baseline);
       const latestFp = releaseFingerprint(snapshot);
       // Two unversioned local dev restarts share `undefined` and do not nag to reload;
@@ -148,7 +165,9 @@ export function createReleaseTracker(): ReleaseTracker {
 }
 
 /** Singleton tracker scoped to the current browser document load. */
-export const pageReleaseTracker: ReleaseTracker = createReleaseTracker();
+export const pageReleaseTracker: ReleaseTracker = createReleaseTracker(
+  readPageBuildCommit(typeof document === "undefined" ? undefined : document),
+);
 
 /** Groups consecutive changelog notes belonging to the same pull request, preserving server order. */
 export function groupChangelogEntries(

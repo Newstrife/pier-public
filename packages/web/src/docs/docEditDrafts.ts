@@ -8,7 +8,7 @@
  */
 
 import type { DisposeDraftStoreOptions, DraftStorage, DraftStoreOptions } from "../messages/drafts.ts";
-import { SESSION_KEY } from "../session.ts";
+import { SESSION_KEY, stillSignedIn } from "../session.ts";
 
 export interface DocEditDraft {
   readonly baseVersion: number;
@@ -126,11 +126,7 @@ export function createDocEditDraftStore(options: DraftStoreOptions = {}): DocEdi
 
   const sessionStillMatches = (): boolean => {
     if (sessionKey === undefined || storage === undefined) return true;
-    try {
-      return storage.getItem(SESSION_KEY) === sessionKey;
-    } catch {
-      return false;
-    }
+    return stillSignedIn(sessionKey, actorId, storage);
   };
 
   const detachAfterExternalSignOut = (): void => {

@@ -6,7 +6,7 @@
  * was being written nor loses its idempotency key.
  */
 
-import { SESSION_KEY } from "../session.ts";
+import { stillSignedIn } from "../session.ts";
 import { canSubmitDraft, draftContent, hasLocalFiles, oversize, savedFiles, type DraftFile, type ReadyFile, type Upload } from "./draftFiles.ts";
 import { nextAttempt, randomKey, type SendAttempt } from "./sendAttempt.ts";
 
@@ -256,11 +256,7 @@ export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
 
   const sessionStillMatches = (): boolean => {
     if (sessionKey === undefined || storage === undefined) return true;
-    try {
-      return storage.getItem(SESSION_KEY) === sessionKey;
-    } catch {
-      return false;
-    }
+    return stillSignedIn(sessionKey, actorId, storage);
   };
 
   const cancelUploads = () => {

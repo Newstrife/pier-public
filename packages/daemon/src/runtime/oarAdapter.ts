@@ -34,6 +34,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary.ts";
+import { inputParts } from "../runs/contextParts.ts";
 import { deniedTools } from "./deniedTools.ts";
 import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
 import {
@@ -331,19 +332,19 @@ export function clip(text: string): string {
   return over <= 0 ? text : `${text.slice(0, RUN_LOG_LIMITS.textLength)}\n… (${over} more characters)`;
 }
 
-type ToolCall = { readonly tool: string; input?: string | undefined };
+export type ToolCall = { readonly tool: string; readonly server?: string | null | undefined; input?: string | undefined };
 
 /**
  * The transcript's account of an event, or nothing for one it does not keep. A tool call is written once,
  * when it ends, with what it was given and gave back; `calls` holds those still running.
  */
-function logEntry(event: Event, calls: Map<string, ToolCall>): RunLogEntry | undefined {
+export function logEntry(event: Event, calls: Map<string, ToolCall>): RunLogEntry | undefined {
   const at = new Date(event.receivedAt).toISOString();
   const by = event.agentPath.length === 0 ? {} : { sub_agent: event.agentPath.join("/") };
   const callKey = (callId: string): string => `${event.agentPath.join("/")}\u0000${callId}`;
   switch (event.kind) {
     case "turn_started":
-      return { at, ...by, kind: "input", text: clip(event.input) };
+      return { at, ...by, kind: "input", text: clip(event.input), parts: inputParts(event.input) };
     case "control_rejected":
       return event.action === "prompt" ? { at, ...by, kind: "turn_ended", outcome: "refused", reason: clip(event.reason) } : undefined;
     case "text_delta":
@@ -351,7 +352,7 @@ function logEntry(event: Event, calls: Map<string, ToolCall>): RunLogEntry | und
     case "reasoning":
       return event.content.kind === "text" && event.content.text.trim() !== "" ? { at, ...by, kind: "reasoning", text: clip(event.content.text) } : undefined;
     case "tool_call_started":
-      calls.set(callKey(event.callId), { tool: event.toolName ?? event.tool, input: event.input });
+      calls.set(callKey(event.callId), { tool: event.toolName ?? event.tool, server: event.server ?? null, input: event.input });
       return undefined;
     case "tool_call_input": {
       const call = calls.get(callKey(event.callId));
@@ -367,6 +368,7 @@ function logEntry(event: Event, calls: Map<string, ToolCall>): RunLogEntry | und
         ...by,
         kind: "tool",
         tool: call?.tool ?? "unknown",
+        server: call?.server ?? null,
         ...(call?.input === undefined || call.input === "" ? {} : { input: clip(call.input) }),
         ...(output === undefined || output === "" ? {} : { output: clip(output) }),
         ...(event.result === undefined ? {} : { ok: event.result === "ok" }),
@@ -716,6 +718,8 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.effort === undefined ? {} : { effort: options.effort }),
           ...(options.resume === undefined ? {} : { resume: options.resume }),
+          // Given only to runtimes that take them (PROJECT_CWD_RUNTIMES): one that refuses them would not start.
+          ...(options.additionalDirectories === undefined || "additionalDirectories" in refusedOptions ? {} : { additionalDirectories: [...options.additionalDirectories] }),
         })
         .catch((error: unknown) => {
           if (error instanceof Error && error.name === "SessionNotFoundError") {
@@ -866,7 +870,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
       // A prompt is written down when the runtime records it (`turn_started`); input handed into a running turn,
       // or queued behind it, has no event of its own.
       const logSteered = (input: string, result: InputResult): InputResult => {
-        if (result.accepted && result.landed !== "new_turn") onLog?.({ at: new Date().toISOString(), kind: "input", text: clip(input) });
+        if (result.accepted && result.landed !== "new_turn") onLog?.({ at: new Date().toISOString(), kind: "input", text: clip(input), parts: inputParts(input) });
         return result;
       };
 

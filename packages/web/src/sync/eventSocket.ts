@@ -12,7 +12,8 @@ import {
   type WebServerFrame,
 } from "@pier/shared/protocol";
 
-import { loadSessionKey } from "../session.ts";
+import { signedInAgainSince } from "../api/signInLock.ts";
+import { loadSessionActor, loadSessionKey } from "../session.ts";
 
 /** `live` once the server accepted the token; `offline` while waiting to try again. */
 export type Liveness = "connecting" | "live" | "offline";
@@ -50,7 +51,10 @@ export interface EventSocketOptions {
   onResumed?(): void;
   onEvent(event: ChangeEvent): void;
   onLiveness(liveness: Liveness): void;
-  /** The server refused the token. The socket does not try again. */
+  /**
+   * The server refused the token. The socket does not try again, unless it signed in with the page's key and the
+   * same person signed in again meanwhile: then it tries once under the new key.
+   */
   onUnauthenticated(): void;
   readonly open?: (url: string, listener: SocketListener) => SocketLike;
   /** A connection that says nothing for this long is taken for dead. The server sends a heartbeat every 15 seconds. */
@@ -183,10 +187,14 @@ export function connectEvents(options: EventSocketOptions): EventSocket {
     options.onLiveness("connecting");
     if (closed) return;
     const say = (frame: WebClientFrame): void => current.send(JSON.stringify(frame));
+    // Read as the upgrade request goes out with the cookie of that moment, not once it opened: a renewal in between
+    // would pair the new key with the old cookie. The old sign-in still holds until it ends, so the old key works.
+    const sentKey = options.token === undefined ? loadSessionKey() : undefined;
+    const sentBy = sentKey === undefined ? undefined : loadSessionActor()?.id;
     const current: SocketLike = open(options.url, {
       opened() {
         if (closed || socket !== current) return;
-        const sessionKey = options.token === undefined ? loadSessionKey() : undefined;
+        const sessionKey = sentKey;
         try {
           say(
             options.token !== undefined
@@ -235,7 +243,15 @@ export function connectEvents(options: EventSocketOptions): EventSocket {
         if (closed || socket !== current) return;
         if (code === WEB_CLOSE_UNAUTHENTICATED) {
           drop();
-          options.onUnauthenticated();
+          if (sentKey === undefined) {
+            options.onUnauthenticated();
+            return;
+          }
+          void signedInAgainSince(sentKey, sentBy).then((again) => {
+            if (closed || socket !== undefined || retryTimer !== undefined) return;
+            if (again) connect();
+            else options.onUnauthenticated();
+          });
           return;
         }
         if (probeTimer !== undefined) {

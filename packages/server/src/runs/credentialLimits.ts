@@ -7,6 +7,25 @@
  * Pier's own that doubles each time the limit is reached anew. A turn on the account that is given messages and
  * ends well shows that it can be used again, and ends the wait for all of them.
  *
+ * In detail: a turn that fails as `quota` (a usage limit, until it resets) or `rate_limited` (brief throttling) adds
+ * nothing to `consecutive_failures`, sets no `wake_backoff_until`, and is kept to be done again (`runs.retry_through`).
+ * The table `credential_limits` holds `limited_until` per `credential_key`. A reset time the runtime reported (OAR's
+ * `resetsAt`, passed on as `run:turn_end.resets_at`) is waited for when it parses and lies ahead; otherwise Pier waits
+ * 1 minute, doubled each time the same account is limited again, up to 60 minutes (`strikes`). While the account
+ * waits, no Run is issued for an agent on it, idle Runs get no deliveries, and turns at work are sent no more messages
+ * or notices (the daemon would start a new turn with them in a session gone idle); turns already running end as they
+ * do. The row is deleted when a turn on the account that really advanced a delivery ends normally; the daemon reporting
+ * the same turn end twice does not count. A Codex limit reset the machine's owner spends (runtimeUsage.ts), answered
+ * by the runtime with `reset`, deletes only the `quota` wait that stood when the attempt was first sent: a conditional
+ * delete on `since`, `limited_until` and `strikes`, whose retries reuse the first values. A wait reached anew or
+ * extended since, and a short `rate_limited` wait, are kept; `already_redeemed` deletes nothing.
+ *
+ * The conversation where the limit was reached gets an `event`: of hits in a row only the first leaves one, and a
+ * later one only when the runtime reported a reset time (it says how long this wait is). `pier runs`, the `limits`
+ * of `GET /api/runs` and an agent's `usage_limit` list the accounts that wait, keeping the reset time the runtime
+ * reported apart from the time Pier expects to try again, and phrase both as "new turns may start after this", since
+ * slots may still be full.
+ *
  * The account is what a Run's `credential_key` names. In Phase 1 Pier can tell accounts apart only by machine and
  * runtime: the agents of one runtime on a machine share its owner's login (§4.5, item 6).
  */

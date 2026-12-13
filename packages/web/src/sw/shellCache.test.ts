@@ -7,6 +7,11 @@ import {
   installShellCache,
   isKnownPageEntryPath,
   respondToShellFetch,
+  createNavigationSourceLog,
+  NAVIGATION_SOURCE_TTL_MS,
+  NETWORK_SHELL_PARAM,
+  NETWORK_SHELL_VALUE,
+  type ShellNavigationSource,
   shellCacheName,
   type ShellCache,
   type ShellCacheStorage,
@@ -101,7 +106,7 @@ describe("Service Worker static shell routing and cache lifecycle", () => {
         mode: "navigate",
         precachedPaths: PRECACHED,
       }),
-    ).toEqual({ kind: "navigate", pathname: "/" });
+    ).toEqual({ kind: "navigate", pathname: "/", cacheFirst: true });
 
     expect(
       classifyShellRequest({
@@ -111,7 +116,17 @@ describe("Service Worker static shell routing and cache lifecycle", () => {
         mode: "navigate",
         precachedPaths: PRECACHED,
       }),
-    ).toEqual({ kind: "navigate", pathname: "/debug" });
+    ).toEqual({ kind: "navigate", pathname: "/debug", cacheFirst: false });
+
+    expect(
+      classifyShellRequest({
+        method: "GET",
+        requestUrl: `${ORIGIN}/?${NETWORK_SHELL_PARAM}=${NETWORK_SHELL_VALUE}#/c/dev`,
+        selfOrigin: ORIGIN,
+        mode: "navigate",
+        precachedPaths: PRECACHED,
+      }),
+    ).toEqual({ kind: "navigate", pathname: "/", cacheFirst: false });
   });
 
   it("precaches shell assets with reload semantics for unhashed files and retains one prior shell cache on activate", async () => {
@@ -190,7 +205,7 @@ describe("Service Worker static shell routing and cache lifecycle", () => {
 
     // 1. Online navigation returns fresh v3 HTML immediately without mutating v2's atomic cached HTML.
     const onlineNav = await respondToShellFetch({
-      decision: { kind: "navigate", pathname: "/" },
+      decision: { kind: "navigate", pathname: "/", cacheFirst: false },
       request: new Request(`${ORIGIN}/`),
       caches,
       fetchFn: async () => new Response("<html>v3</html>", { status: 200 }),
@@ -223,7 +238,7 @@ describe("Service Worker static shell routing and cache lifecycle", () => {
 
     // 4. Offline or 503 gateway navigation falls back to precached v2 index.html without a white screen.
     const offlineNav = await respondToShellFetch({
-      decision: { kind: "navigate", pathname: "/" },
+      decision: { kind: "navigate", pathname: "/", cacheFirst: false },
       request: new Request(`${ORIGIN}/`),
       caches,
       fetchFn: async () => {
@@ -234,12 +249,115 @@ describe("Service Worker static shell routing and cache lifecycle", () => {
     expect(await offlineNav.text()).toBe("<html>v2</html>");
 
     const gatewayDownNav = await respondToShellFetch({
-      decision: { kind: "navigate", pathname: "/debug" },
+      decision: { kind: "navigate", pathname: "/debug", cacheFirst: false },
       request: new Request(`${ORIGIN}/debug`),
       caches,
       fetchFn: async () => new Response("Bad Gateway", { status: 502 }),
       version: "v2",
     });
     expect(await gatewayDownNav.text()).toBe("<html>v2</html>");
+  });
+
+  it("says where a navigation's HTML came from", async () => {
+    const caches = createMemoryCaches();
+    await (await caches.open(shellCacheName("v2"))).put(CANONICAL_SHELL_HTML, new Response("<html>v2</html>"));
+    const navigate = async (fetchFn: typeof fetch, navigationTimeoutMs?: number) => {
+      const sources: ShellNavigationSource[] = [];
+      await respondToShellFetch({
+        decision: { kind: "navigate", pathname: "/", cacheFirst: false },
+        request: new Request(`${ORIGIN}/`),
+        caches,
+        fetchFn,
+        version: "v2",
+        navigationTimeoutMs,
+        onNavigationSource: (source) => sources.push(source),
+      }).catch(() => undefined);
+      return sources;
+    };
+    expect(await navigate(async () => new Response("<html>v3</html>"))).toEqual(["network"]);
+    expect(await navigate(async () => new Response("down", { status: 503 }))).toEqual(["cache_after_gateway"]);
+    expect(await navigate(async () => { throw new Error("offline"); })).toEqual(["cache_after_error"]);
+    expect(await navigate(() => new Promise<Response>(() => undefined), 5)).toEqual(["cache_after_timeout"]);
+    const empty = createMemoryCaches();
+    const sources: ShellNavigationSource[] = [];
+    await respondToShellFetch({
+      decision: { kind: "navigate", pathname: "/", cacheFirst: false },
+      request: new Request(`${ORIGIN}/`),
+      caches: empty,
+      fetchFn: async () => { throw new Error("offline"); },
+      version: "v2",
+      onNavigationSource: (source) => sources.push(source),
+    }).catch(() => undefined);
+    expect(sources).toEqual(["network_error"]);
+  });
+
+  it("serves this worker's cached shell first for the app, only warming the connection, and goes to the network on a miss", async () => {
+    const caches = createMemoryCaches();
+    await (await caches.open(shellCacheName("v1"))).put(CANONICAL_SHELL_HTML, new Response("<html>v1</html>"));
+    await (await caches.open(shellCacheName("v2"))).put(CANONICAL_SHELL_HTML, new Response("<html>v2</html>"));
+    const warmed: string[] = [];
+    let releaseNetwork: ((response: Response) => void) | undefined;
+    const slowNetwork: typeof fetch = (input) => {
+      warmed.push(input instanceof Request ? input.url : String(input));
+      return new Promise<Response>((resolve) => {
+        releaseNetwork = resolve;
+      });
+    };
+    const sources: ShellNavigationSource[] = [];
+    const hit = await respondToShellFetch({
+      decision: { kind: "navigate", pathname: "/", cacheFirst: true },
+      request: new Request(`${ORIGIN}/`),
+      caches,
+      fetchFn: slowNetwork,
+      version: "v2",
+      onNavigationSource: (source) => sources.push(source),
+    });
+    // Answered from the cache while the network request is still open.
+    expect(await hit.text()).toBe("<html>v2</html>");
+    expect(sources).toEqual(["cache"]);
+    expect(warmed).toEqual([`${ORIGIN}/`]);
+    releaseNetwork?.(new Response("<html>v3</html>"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The fresh HTML does not replace this worker's shell.
+    expect(await (await (await caches.open(shellCacheName("v2"))).match(CANONICAL_SHELL_HTML))?.text()).toBe("<html>v2</html>");
+
+    // Only this worker's own shell counts: a v3 worker without its HTML yet goes to the network, not to v2's.
+    const missSources: ShellNavigationSource[] = [];
+    const miss = await respondToShellFetch({
+      decision: { kind: "navigate", pathname: "/", cacheFirst: true },
+      request: new Request(`${ORIGIN}/`),
+      caches,
+      fetchFn: async () => new Response("<html>v3</html>"),
+      version: "v3",
+      onNavigationSource: (source) => missSources.push(source),
+    });
+    expect(await miss.text()).toBe("<html>v3</html>");
+    expect(missSources).toEqual(["network"]);
+
+    // A cache that cannot be read falls back to the network-first path.
+    const broken = {
+      open: async () => {
+        throw new Error("storage gone");
+      },
+      keys: async () => [],
+      delete: async () => false,
+    };
+    const fromNetwork = await respondToShellFetch({
+      decision: { kind: "navigate", pathname: "/", cacheFirst: true },
+      request: new Request(`${ORIGIN}/`),
+      caches: broken,
+      fetchFn: async () => new Response("<html>net</html>"),
+      version: "v2",
+    });
+    expect(await fromNetwork.text()).toBe("<html>net</html>");
+  });
+
+  it("remembers navigation sources by page, falling back to the latest recent one", () => {
+    const log = createNavigationSourceLog();
+    log.record("page-a", "network", 1_000);
+    log.record("", "cache_after_timeout", 2_000);
+    expect(log.lookup("page-a", 2_500)).toBe("network");
+    expect(log.lookup("page-b", 2_500)).toBe("cache_after_timeout");
+    expect(log.lookup("page-b", 2_000 + NAVIGATION_SOURCE_TTL_MS + 1)).toBeUndefined();
   });
 });

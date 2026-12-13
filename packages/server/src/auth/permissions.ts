@@ -1,4 +1,68 @@
-/** Workspace roles and the operations they authorize. See docs/DESIGN.md §4.5. */
+/**
+ * Workspace roles and the operations they authorize (docs/DESIGN.md §4.5, the table of workspace roles). "Owner" is
+ * the human workspace owner, the one person Pier serves; an admin agent is an agent an owner made an admin; member
+ * is the default role. Every machine is the owner's: `runners.owner_actor_id` still records it, but no check reads
+ * it. Only bootstrap creates a person, and `setAgentRole` updates only agents. `conversation_members.role` marks the
+ * owner as channel admin when a channel is made and only orders and displays members; workspace authorization reads
+ * `actors.role`. `ownerRoleRows` picks the default owner when a machine is made; `humanOwnerRows` puts the owner in a
+ * new channel, finds whom a Task waits for by default, and signs published announcements.
+ *
+ * Who may do what, and where it is checked:
+ * - Manage agents and machines: owners. List agents' settings and channels, create agents, change roles, model or
+ *   effort, move agents, view and approve pairing, rename machines, change slots, pause and resume (admin.ts:
+ *   `listManagedAgents`, `createAgent`, `insertAgent`, `setAgentRole`, `setAgentModel`, `moveAgent`, `createRunner`,
+ *   `updateRunner`; auth/runnerPairing.ts; the owner entry points of runs/runnerPause.ts). A machine is renamed by id,
+ *   by the name rules of pairing, to a name no other machine has, under the lock machine creation takes; whatever
+ *   stores a machine stores its id, so the old name is free at once, and an approved move finds the target by id.
+ * - List machines (`listRunners`): owners and admin agents, which name a machine when asking for approval.
+ * - Make and carry out a management request on a Task (`updateTask`, `prepareAction`, `decideTask`, `carryOut`):
+ *   admin agents ask; the owner decides when it sees the Task; it runs as the approver, checks again that the asker
+ *   is still an admin agent, and checks the event and values approved (tasks/waitingAction.ts).
+ * - Decide an ordinary Task approval (`decideTask`): the human owner, who must see the Task.
+ * - Create and rename channels (`createChannel`, `renameChannel`, looked up with `visibleTo`): owners and admin agents
+ *   create; renaming needs the caller to see the channel, owners included.
+ * - Archive and unarchive channels (`archiveChannel`, `unarchiveChannel`: `requireOwner` and `visibleTo`): human
+ *   owners only, who see the channel (a private one still needs membership), by UUID only. A private channel the
+ *   caller does not see gets the answer one that does not exist gets.
+ * - Add and remove members, bind or unbind a guide (`addToChannel`, `removeFromChannel`, `setChannelGuide`, sharing
+ *   `managedVisibility`): owners in any channel, admin agents in channels they see. Only owners remove an owner.
+ *   Admin agents must see the guide Doc too, and binding makes sure every member of the channel can read it.
+ * - Change watching (`setWatching`): everyone their own. Watching a channel needs the target to be an agent that
+ *   joined it. Owners for any agent in channels or Threads that agent sees (`@handle:<seq>` names the owner's own DM
+ *   thread); admin agents for another agent in channels both see; a Thread only by the agent itself or an owner.
+ * - A channel's member list (`channelMembers`): members, owners, and admin agents that see the channel. Mention
+ *   candidates (`listActors`) resolve the target as the caller, then show member marks only to members and owners;
+ *   so an admin agent not in a public channel sees its members but no marks there, and whether that should agree is
+ *   undecided.
+ * - Bring someone in with a mention (`mentionsJoin`, for sending and the hints of `listActors`): the owner, in public
+ *   and private channels alike (a private one only if the owner sees it). An agent's mention only delivers. A Thread
+ *   counts as its channel.
+ * - Read Run logs (`isOwnerOrAdminAgent` in `runLogs`): the owner and admin agents, on every machine (T-408). No other
+ *   agent, not even for its own Runs: a transcript may hold another conversation's words or a secret a tool printed.
+ * - Stop Runs, ask side questions, list or stop background processes (`isOwner` in `backgroundRegistry`,
+ *   `stopRunAsked`, `sideQuestions`): the owner, on every machine; never an agent. A side question's answer goes only
+ *   to the person who asked.
+ * - Read a machine's runtime usage and ask for a fresh read (`isOwnerOrAdminAgent` in `runtimeUsage.read`): owners and
+ *   admin agents, on every machine, as they list machines; an admin agent plans by it (`pier runners --usage`). Fresh
+ *   reads are limited alike for both: one per machine and runtime within 30 s, one machine read at a time.
+ * - Read workspace-wide usage (`requireOwnerOrAgent` in `getWorkspaceUsage`, `pier usage`, T-408): the owner and every
+ *   agent; totals by day, model, agent, runtime and machine, with no conversation in them. No other person.
+ * - Spend a limit reset (`isOwner` in `runtimeUsage.redeem`): the owner; only the owner's read offers it
+ *   (`can_redeem`).
+ * - Browse an agent's memory or reach it through Git (`canAccessMemory`, in `memoryBrowser.repositoryOf` and
+ *   `memoryRepositories.accessTo`): the agent itself and the owner; Git also takes the runner token of its machine.
+ * - Read wake traces (`traceOfMessage`, `listTraces` in runs/wakeTraces.ts, `webHub.tracesChanged`): the owner,
+ *   for what it sees; agents as far as they may see (§4.5 item 2, T-408); no other person. Trace-change notices in the
+ *   web app go only to owners.
+ * - Doc public previews (`getDocPublicationState`, `discardDocPublicationDraft`, `revokeDocPublicLink`,
+ *   `publishDocPreview`): the source Doc must be visible first. Owners get the active link, discard drafts and revoke
+ *   links; publishing or updating also needs the owner in a signed-in, same-origin web session.
+ *
+ * Business entry points check the caller themselves. Where HTTP refused before validating parameters, the route
+ * calls the same guard before parsing, so refusals and their messages keep their order. The `pier-server` admin
+ * commands on the server's machine have database access and say so explicitly (admin.ts); creating channels and adding
+ * members there changes only channel and member data and leaves no actor events.
+ */
 import { and, eq } from "drizzle-orm";
 
 import { actors } from "../db/schema.ts";

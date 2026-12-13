@@ -1,0 +1,177 @@
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+
+import type { Actor } from "../auth/tokens.ts";
+import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
+import type { DbPool, DbTx } from "../db/client.ts";
+import { actors, conversationMembers, conversations, docs, messages, readStates, tasks } from "../db/schema.ts";
+import { DOC_REVIEW_DIRECT_FOR_KEY, isDocVersionOrStatusEventSql } from "../docs/comments.ts";
+import { BY_SERVER, notWrittenBy } from "../messages/byServer.ts";
+
+/**
+ * What counts as unread in the inbox, and which of it needs the reader (docs/DESIGN.md §4.7). One place, because the
+ * inbox (`getInbox.ts`) and Web Push (`push/`) must not each decide for themselves.
+ *
+ * The fragments here expect `conversations`, `root` (`isRootOfConversation`), the reader's `readStates` row for the
+ * conversation (`target_kind = 'conv'`, left-joined), `docs` and `docRead` (`target_kind = 'doc'`, left-joined) in scope.
+ */
+export const docRead = alias(readStates, "doc_read");
+// Aliases a raw `sql` subquery names in its FROM itself: `${alias}` there renders only the alias's name.
+const closedTask = alias(tasks, "closed_task");
+const closedTaskFrom = sql`${tasks} AS ${sql.identifier("closed_task")}`;
+const needingSender = alias(actors, "needing_sender");
+const needingSenderFrom = sql`${actors} AS ${sql.identifier("needing_sender")}`;
+export const convLastReadSql = sql`coalesce(${readStates.lastReadSeq}, 0)`;
+export const docPageSeenSeqSql = sql`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${docRead.lastReadSeq}, 0))`;
+
+/**
+ * True for a message in `conversations` that is news to the actor as far as following goes: in a thread the actor
+ * does not follow, only one that mentions it, such as a person's `@all` (messages/mentionAll.ts); anywhere else,
+ * any. With `messages`, `conversations` and the actor's `readStates` row (left-joined) in scope.
+ */
+export const isNewsWhereFollowedSql = (actorId: string): SQL =>
+  sql`(${conversations.kind} <> 'thread' OR coalesce(${readStates.following}, false) OR ${actorId} = ANY(${messages.mentions}))`;
+
+/**
+ * Unread predicate shared across `getInbox`, `getActivityPage`, `hasUnreadOfKind`, and `markAllRead('doc')`
+ * when `conversations`, `readStates` (`target_kind = 'conv'`), `docs`, and `docRead` (`target_kind = 'doc'`) are in scope:
+ * - For people on `doc` conversations, actual `DocPage` version/status events (`isDocVersionOrStatusEventSql`) and
+ *   published reviews (`metadata ? 'doc_review'`) clear once seen on `DocPage` (`docRead`) or in Discussion
+ *   (`readStates`), while plain Discussion chat and Discussion-only events (such as Run failure or runtime limit
+ *   notices) clear only via the conversation cursor (`readStates`). Agents keep using `readStates` (`'conv'`) here so
+ *   `UNREAD_COMMENTS` comment fetches never hide unread Doc messages from `pier inbox`.
+ * - Pure readers who pinned a Doc without following it (`NOT following AND pinned_at IS NOT NULL`) see only updates
+ *   created after `pinned_at`; existing followers keep all unreads after their cursor.
+ * - In a thread the actor does not follow, only what mentions it (`isNewsWhereFollowedSql`).
+ */
+export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL {
+  const docPageMatchSql =
+    actor.kind === "human"
+      ? sql`(${isDocVersionOrStatusEventSql(docs.id)} OR ${messages.metadata} ? 'doc_review')`
+      : sql`false`;
+  return sql`${messages.conversationId} = ${conversations.id}
+    AND (CASE
+      WHEN ${conversations.kind} = 'doc' AND ${docPageMatchSql}
+        THEN ${messages.convSeq} > ${docPageSeenSeqSql}
+      ELSE ${messages.convSeq} > ${convLastReadSql}
+    END)
+    AND (${conversations.kind} <> 'doc' OR coalesce(${readStates.following}, false) OR (${readStates.pinnedAt} IS NOT NULL AND ${messages.createdAt} > ${readStates.pinnedAt}))
+    AND ${isNewsWhereFollowedSql(actor.id)}
+    AND ${messages.countsUnread}
+    AND ${notWrittenBy(actor.id)}`;
+}
+
+/** The conversations the actor's inbox lists what is new in: open, seen by it, and joined, followed or pinned. */
+export function inboxConversationSql(actorId: string): SQL {
+  const isMember = sql`EXISTS (
+    SELECT 1 FROM ${conversationMembers}
+     WHERE ${conversationMembers.conversationId} = ${conversations.id} AND ${conversationMembers.actorId} = ${actorId}
+  )`;
+  return and(
+    isNull(conversations.archivedAt),
+    or(sql`${conversations.kind} <> 'thread'`, isNull(root.archivedAt)),
+    or(
+      isMember,
+      and(inArray(conversations.kind, ["thread", "task"]), eq(readStates.following, true)),
+      // A thread it has a cursor in without following: only a mention of it there is news (isNewsWhereFollowedSql).
+      and(eq(conversations.kind, "thread"), isNotNull(readStates.actorId)),
+      and(
+        eq(conversations.kind, "doc"),
+        or(eq(readStates.following, true), and(isNotNull(readStates.pinnedAt), ne(docs.status, "archived"))),
+      ),
+    ),
+    visibleTo(actorId),
+  )!;
+}
+
+/** True when `conversations` is the workroom of a Task that is done or canceled. */
+const isClosedTaskWorkroomSql = sql`EXISTS (
+  SELECT 1 FROM ${closedTaskFrom}
+   WHERE ${closedTask.workroomConversationId} = ${conversations.id} AND ${closedTask.status} IN ('done', 'canceled')
+)`;
+
+/**
+ * True for an unread message that needs the actor, which the inbox shows under "Waiting on you" and Web Push sends:
+ * - in a direct conversation, any chat message, and in a thread under one, a message mentioning it, or a chat message
+ *   where it follows;
+ * - in a Doc's conversation it follows, a published review for it (`direct_for`: a direct reply to its comment, or
+ *   its `@handle` in a comment; a comment on text it wrote is not), or a Discussion message mentioning it;
+ * - in a Task's workroom it follows, a message mentioning it, while the Task is open: once it is done or canceled
+ *   the work is over, and such a mention stays only unread (T-585);
+ * - in a channel or a thread under one, a message mentioning it.
+ * Task projections and other events in a direct conversation are unread but need nobody. A Task waiting on the actor's
+ * answer or approval needs it too; that is the Task's state, not a message (`getInbox`'s `isTaskWaitingOnMe`).
+ * Use it in a conversation `inboxConversationSql` admits, with `messages` in scope as for `isInboxMessageUnreadSql`.
+ */
+export function needsMeMessageSql(actor: Pick<Actor, "id" | "kind">): SQL {
+  const mentioned = sql`${actor.id} = ANY(${messages.mentions})`;
+  const following = sql`coalesce(${readStates.following}, false)`;
+  const directForMe = JSON.stringify({ [DOC_REVIEW_DIRECT_FOR_KEY]: [actor.id] });
+  return sql`(${isInboxMessageUnreadSql(actor)} AND CASE
+      WHEN ${conversations.kind} = 'dm' THEN ${messages.kind} = 'chat'
+      WHEN ${conversations.kind} = 'thread' AND ${root.kind} = 'dm' THEN ${mentioned} OR (${messages.kind} = 'chat' AND ${following})
+      WHEN ${conversations.kind} = 'doc' THEN ${following} AND CASE
+        WHEN ${messages.metadata} ? 'doc_review' THEN ${messages.metadata} @> ${directForMe}::jsonb
+        ELSE ${mentioned} END
+      WHEN ${conversations.kind} = 'task' THEN ${following} AND ${mentioned} AND NOT ${isClosedTaskWorkroomSql}
+      ELSE ${mentioned}
+    END)`;
+}
+
+/** How many characters of the needing message `needingMessageSql` returns, before the inbox shortens it to a line. */
+const NEEDING_MESSAGE_CHARS = 400;
+
+/** The row `needingMessageSql` gives, as Postgres sends a `json_build_object`. */
+export interface NeedingMessageRow {
+  readonly seq: number;
+  readonly sender_handle: string;
+  readonly kind: string;
+  readonly content: string;
+  readonly at: string;
+  readonly by_server: boolean;
+}
+
+/**
+ * The newest unread message that needs the actor in `conversations` (`needsMeMessageSql`) as one JSON object, or null:
+ * the inbox marks the conversation `needs_me` by it and shows it, as Web Push tells of the same one
+ * (`newestNeedingMessage`). Same scope as `needsMeMessageSql`.
+ */
+export function needingMessageSql(actor: Pick<Actor, "id" | "kind">): SQL<NeedingMessageRow | null> {
+  return sql<NeedingMessageRow | null>`(SELECT json_build_object(
+      'seq', ${messages.convSeq},
+      'sender_handle', ${needingSender.handle},
+      'kind', ${messages.kind},
+      'content', left(${messages.content}, ${NEEDING_MESSAGE_CHARS}),
+      'at', to_char(${messages.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'by_server', coalesce(${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb, false)
+    )
+    FROM ${messages} JOIN ${needingSenderFrom} ON ${needingSender.id} = ${messages.senderId}
+    WHERE ${needsMeMessageSql(actor)}
+    ORDER BY ${messages.convSeq} DESC LIMIT 1)`;
+}
+
+/** The newest message of the conversation that needs the actor now, if any (Web Push, at enqueueing and sending). */
+export async function newestNeedingMessage(
+  db: DbPool | DbTx,
+  actor: Pick<Actor, "id" | "kind">,
+  conversationId: string,
+): Promise<{ readonly id: string; readonly convSeq: number } | undefined> {
+  const [row] = await db
+    .select({ id: messages.id, convSeq: messages.convSeq })
+    .from(messages)
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .innerJoin(root, isRootOfConversation)
+    .leftJoin(
+      readStates,
+      and(eq(readStates.actorId, actor.id), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversations.id)),
+    )
+    .leftJoin(docs, and(eq(conversations.kind, "doc"), eq(docs.conversationId, conversations.id)))
+    .leftJoin(
+      docRead,
+      and(eq(conversations.kind, "doc"), eq(docRead.actorId, actor.id), eq(docRead.targetKind, "doc"), eq(docRead.targetId, docs.id)),
+    )
+    .where(and(eq(conversations.id, conversationId), inboxConversationSql(actor.id), needsMeMessageSql(actor)))
+    .orderBy(sql`${messages.convSeq} DESC`)
+    .limit(1);
+  return row;
+}

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
 
 import {
   DOC_REF_PATTERN,
@@ -13,11 +13,10 @@ import {
 import type { SignOutReason } from "../App.tsx";
 import { ApiError, createApi, type Api } from "../api/client.ts";
 import {
-  clearPersistedDocEditDrafts,
   createDocEditDraftStore,
   type DocEditDraftStore,
 } from "../docs/docEditDrafts.ts";
-import { clearPersistedDrafts, createDraftStore, draftStorageKey, type DraftStore } from "../messages/drafts.ts";
+import { createDraftStore, draftStorageKey, type DraftStore } from "../messages/drafts.ts";
 import { saveKeptChat } from "../messages/keptChat.ts";
 import { titleAttentionCount } from "../messages/inboxSummary.ts";
 import { PierRefsContext } from "../messages/Markdown.tsx";
@@ -32,13 +31,12 @@ import {
 import {
   createConnectivityController,
   installForegroundResume,
-  isTransientServerError,
   type ConnectivityController,
 } from "../pwa/connectivity.ts";
 import { createHarbourChimeTracker, harbourChimePlayer, MENTION_PEEK_LIMIT } from "../pwa/harbourChime.ts";
 import { renamedHash, renamedTarget } from "../channels/renamed.ts";
 import { debugHashFromLocation, hashForTarget, isImplicitRootHash, navigateHash, streamOf } from "../routes.ts";
-import { loadSessionKey, saveSessionActor, SESSION_KEY } from "../session.ts";
+import { loadSessionKey, saveSessionActor } from "../session.ts";
 import {
   createChannelPinController,
   createSidebarCollapsedStore,
@@ -50,7 +48,6 @@ import {
 import { withPinnedAt } from "../sidebarOrder.ts";
 import { useLiveSync } from "../sync/useLiveSync.ts";
 import {
-  clearPersistedTaskFormDrafts,
   createBoardViewStore,
   createTaskFormDraftStore,
   taskFormDraftStorageKey,
@@ -68,6 +65,8 @@ import { KitProvider, reportFailure } from "./kit.tsx";
 import { LazyPlaceView } from "./LazyRoutes.tsx";
 import { MobileBottomNav } from "./MobileBottomNav.tsx";
 import { useDeviceNotifications } from "./PushSettings.tsx";
+import { LazySignInNotices } from "./LazyPanels.tsx";
+import { followSignInElsewhere, type SignedInPage } from "./signInElsewhere.ts";
 import { ReleaseDialog, StaleReleaseBanner } from "./ReleaseInfo.tsx";
 import {
   messageOf,
@@ -90,6 +89,7 @@ import { Sidebar } from "./Sidebar.tsx";
 export interface WorkspaceProps {
   readonly initialActor: MeResponse["actor"];
   readonly sessionKey?: string | undefined;
+  readonly sessionExpiresAt?: string | undefined;
   onActorChanged(actor: MeResponse["actor"]): void;
   onSignOut(reason: SignOutReason): void;
 }
@@ -98,15 +98,15 @@ export interface WorkspaceProps {
 const retryUnlessRefused = (failures: number, error: unknown): boolean =>
   failures < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
 
-const newQueryClient = (initialActor: MeResponse["actor"]): QueryClient => {
+const newQueryClient = (actor: MeResponse["actor"], ends: string | undefined): QueryClient => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: retryUnlessRefused, staleTime: 5_000 } } });
-  client.setQueryData<MeResponse>(["me"], { actor: initialActor });
+  client.setQueryData<MeResponse>(["me"], { actor, session_expires_at: ends });
   return client;
 };
 
 /** Everything a signed-in user sees. */
-export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut }: WorkspaceProps) {
-  const [queries] = useState(() => newQueryClient(initialActor));
+export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorChanged, onSignOut }: WorkspaceProps) {
+  const [queries] = useState(() => newQueryClient(initialActor, sessionExpiresAt));
   const [drafts] = useState(() => createDraftStore({ actorId: initialActor.id, sessionKey }));
   const [taskDrafts] = useState(() => createTaskFormDraftStore({ actorId: initialActor.id, sessionKey }));
   const [docDrafts] = useState(() => createDocEditDraftStore({ actorId: initialActor.id, sessionKey }));
@@ -116,6 +116,9 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
   const connectivityRef = useRef<ConnectivityController | undefined>(undefined);
   const liveRefreshRef = useRef<(() => void) | undefined>(undefined);
   const leftRef = useRef(false);
+  // The sign-in this page runs under: a new key when the same person signs in again, here or in another tab.
+  const signedInKey = useRef(sessionKey);
+  const [, renewed] = useReducer((n: number) => n + 1, 0);
   const [channelPins] = useState(() =>
     createChannelPinController({
       getServerPinnedAt: (id, target) => {
@@ -232,26 +235,44 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
     }),
   );
 
+  const [detachStores] = useState(() => (clearPersisted: boolean): void => {
+    for (const store of [drafts, taskDrafts, docDrafts]) store.dispose({ clearPersisted });
+    boardView.dispose();
+    channelPins.dispose();
+  });
+  const [switched] = useState(() => (who: MeResponse["actor"]): void => {
+    saveKeptChat(initialActor.id);
+    detachStores(true);
+    saveSessionActor(who);
+    onActorChanged(who);
+  });
   const leave = useCallback(
     (reason: SignOutReason) => {
       if (leftRef.current) return;
       leftRef.current = true;
       connectivityRef.current?.dispose();
       saveKeptChat(initialActor.id);
-      drafts.dispose({ clearPersisted: true });
-      taskDrafts.dispose({ clearPersisted: true });
-      docDrafts.dispose({ clearPersisted: true });
-      boardView.dispose();
-      channelPins.dispose();
+      detachStores(true);
       restoreStaticFavicon(document);
       onSignOut(reason);
     },
-    [drafts, taskDrafts, docDrafts, boardView, channelPins, onSignOut, initialActor.id],
+    [detachStores, onSignOut, initialActor.id],
   );
   const refused = useCallback(() => leave("refused"), [leave]);
+  // The same person: the page stays, drafts and their uploads with it. Another person's token: as `onActorChanged`.
+  const signedInAgain = useCallback((who: MeResponse["actor"]) => {
+    if (who.id !== initialActor.id) {
+      connectivityRef.current?.dispose();
+      switched(who);
+      return;
+    }
+    signedInKey.current = loadSessionKey();
+    renewed();
+    void queries.invalidateQueries({ queryKey: ["me"] });
+  }, [initialActor.id, queries, switched]);
   const asked = useCallback(() => leave("asked"), [leave]);
   // No token: the browser sends the sign-in cookie.
-  const api = useMemo(() => createApi(undefined, { onUnauthenticated: refused }), [refused]);
+  const api = useMemo(() => createApi(undefined, { onUnauthenticated: refused, actorId: initialActor.id }), [refused, initialActor.id]);
   apiRef.current = api;
 
   const [connectivity] = useState(() =>
@@ -261,23 +282,14 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
       fetchMe: async () => (await api.me()).actor,
       onVerified: (who) => {
         saveSessionActor(who);
-        queries.setQueryData<MeResponse>(["me"], { actor: who });
+        queries.setQueryData<MeResponse>(["me"], (old) => ({ ...old, actor: who }));
         if (liveRefreshRef.current !== undefined) {
           liveRefreshRef.current();
         } else {
           void refreshEverything(api, queries).catch(() => undefined);
         }
       },
-      onActorChanged: (who) => {
-        saveKeptChat(initialActor.id);
-        drafts.dispose({ clearPersisted: true });
-        taskDrafts.dispose({ clearPersisted: true });
-        docDrafts.dispose({ clearPersisted: true });
-        boardView.dispose();
-        channelPins.dispose();
-        saveSessionActor(who);
-        onActorChanged(who);
-      },
+      onActorChanged: switched,
       onUnauthenticated: refused,
     }),
   );
@@ -286,48 +298,20 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
   useEffect(() => {
     const onOnline = (): void => connectivity.setBrowserOnline(true);
     const onOffline = (): void => connectivity.setBrowserOnline(false);
+    const page: SignedInPage = {
+      actor: initialActor,
+      get key() {
+        return signedInKey.current;
+      },
+      api,
+      refused,
+      remount: onActorChanged,
+      stop: () => connectivity.dispose(),
+      signedInAgain: () => signedInAgain(initialActor),
+      detach: () => detachStores(false),
+    };
     const onStorage = (event: StorageEvent): void => {
-      if (event.key === null || event.key === SESSION_KEY) {
-        const currentKey = loadSessionKey();
-        if (currentKey === undefined) {
-          connectivity.dispose();
-          refused();
-          return;
-        }
-        if (sessionKey !== undefined && currentKey !== sessionKey) {
-          // Detach the old session's stores without deleting persisted drafts until `/api/me` reveals whether the actor changed.
-          drafts.dispose({ clearPersisted: false });
-          taskDrafts.dispose({ clearPersisted: false });
-          docDrafts.dispose({ clearPersisted: false });
-          boardView.dispose();
-          channelPins.dispose();
-          connectivity.dispose();
-          void api
-            .me()
-            .then(({ actor }) => {
-              if (actor.id !== initialActor.id) {
-                saveKeptChat(initialActor.id);
-                clearPersistedDrafts(initialActor.id);
-                clearPersistedTaskFormDrafts(initialActor.id);
-                clearPersistedDocEditDrafts(initialActor.id);
-              }
-              saveSessionActor(actor);
-              onActorChanged(actor);
-            })
-            .catch((error: unknown) => {
-              if (isTransientServerError(error)) {
-                // Remount under the new session key even while offline so fresh stores bind to `currentKey` and verify on reconnect.
-                onActorChanged(initialActor);
-                return;
-              }
-              clearPersistedDrafts(initialActor.id);
-              clearPersistedTaskFormDrafts(initialActor.id);
-              clearPersistedDocEditDrafts(initialActor.id);
-              refused();
-            });
-        }
-        return;
-      }
+      if (followSignInElsewhere(event, page)) return;
       if (event.key === draftStorageKey(initialActor.id)) {
         drafts.reloadFromStorage();
       } else if (event.key === taskFormDraftStorageKey(initialActor.id)) {
@@ -352,7 +336,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("storage", onStorage);
     };
-  }, [api, boardView, channelPins, connectivity, docDrafts, drafts, initialActor, onActorChanged, refused, sessionKey, sidebarCollapsed, taskDrafts]);
+  }, [api, boardView, channelPins, connectivity, docDrafts, drafts, initialActor, onActorChanged, refused, signedInAgain, sidebarCollapsed, taskDrafts]);
 
   const handleSignOut = useCallback(() => {
     connectivity.dispose();
@@ -379,6 +363,7 @@ export function Workspace({ initialActor, sessionKey, onActorChanged, onSignOut 
         onActorChanged={onActorChanged}
         onRefused={handleRefused}
         onSignOut={handleSignOut}
+        onSignedInAgain={signedInAgain}
       />
     </QueryClientProvider>
   );
@@ -398,6 +383,7 @@ interface SignedInProps {
   onActorChanged(actor: MeResponse["actor"]): void;
   onRefused(): void;
   onSignOut(): void;
+  onSignedInAgain(actor: MeResponse["actor"]): void;
 }
 
 function SignedIn({
@@ -414,6 +400,7 @@ function SignedIn({
   onActorChanged,
   onRefused,
   onSignOut,
+  onSignedInAgain,
 }: SignedInProps) {
   const me = useQuery({
     queryKey: ["me"],
@@ -460,8 +447,9 @@ function SignedIn({
             offline,
             reportNetworkFailure,
             signOut: onSignOut,
+            signedInAgain: onSignedInAgain,
           },
-    [actor, api, boardView, canSend, channelPins, docDrafts, drafts, initialActor.id, offline, onSignOut, reportNetworkFailure, sidebarCollapsed, taskDrafts],
+    [actor, api, boardView, canSend, channelPins, docDrafts, drafts, initialActor.id, offline, onSignOut, onSignedInAgain, reportNetworkFailure, sidebarCollapsed, taskDrafts],
   );
 
   if (session === undefined) {
@@ -704,6 +692,7 @@ function Shell({
       <div className="flex h-full flex-col md:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1">
           <Sidebar
+            onJump={() => commands.setPaletteOpen(true)}
             place={place}
             resolvingMobileLanding={resolvingMobileLanding}
             liveness={offline ? "offline" : liveness}
@@ -740,6 +729,7 @@ function Shell({
                 }}
               />
             )}
+            <LazySignInNotices notifications={deviceNotifications} />
             <WorkspacePanes hash={rawHash}>
               {place === undefined ? (
                 <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
@@ -751,7 +741,7 @@ function Shell({
                   target={place.target}
                   openDetails={place.details}
                   focusMessage={place.message}
-                  taskView={place.flow === true ? "flow" : "conversation"}
+                  taskView={place.view ?? "conversation"}
                 />
               ) : (
                 <LazyPlaceView place={place} notifications={deviceNotifications} />

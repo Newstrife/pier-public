@@ -32,15 +32,16 @@ describeWeb("Channel release announcements", () => {
     await database.db.transaction(async (tx) => {
       for (let i = 0; i < 30; i++) await insertTask(tx, ownerId, { status: "done" });
     });
-    const announce = (commit: string) => announceRelease(database.db, {
-      build: { commit, built_at: new Date().toISOString() },
+    const announce = (commit: string, version?: string) => announceRelease(database.db, {
+      build: { commit, built_at: new Date().toISOString(), ...(version === undefined ? {} : { version }) },
       repo,
       previous_commit: null,
       added_pr_count: 13,
       checkpoints: {},
       pull_requests: Array.from({ length: 13 }, (_, i) => ({ number: i + 1, commit: merge, notes: [] })),
     });
-    await announce("b".repeat(40));
+    // A tagged build has the longest label a row must fit (T-616).
+    await announce("b".repeat(40), "v1.4.0-rc.1");
     await announce("c".repeat(40));
     await api("GET", path);
 
@@ -64,9 +65,14 @@ describeWeb("Channel release announcements", () => {
       await releases.last().waitFor();
       expect(await releases.count()).toBe(3);
       expect(await page.locator('ol > li:text-is("New") + li[data-release]').allInnerTexts()).toEqual([expect.stringContaining("ddddddd")]);
+      // One lookup for every release in the list; each row shows its first Task's title and how many more it brought.
+      await expect.poll(() => [...new Set(lookups)]).toEqual([`T-${task.number},T-${another.number}`]);
       for (const row of await releases.all()) {
-        expect((await row.boundingBox())!.height).toBeLessThanOrEqual(28);
-        expect(await row.innerText()).toContain("13 PRs");
+        // A tagged build may take a second line on a phone rather than push the row past the screen.
+        const tagged = (await row.innerText()).includes("v1.4.0-rc.1 (bbbbbbb)");
+        expect((await row.boundingBox())!.height).toBeLessThanOrEqual(tagged ? 40 : 28);
+        await row.getByText(title, { exact: true }).waitFor();
+        expect(await row.innerText()).toContain("+1");
         expect(await row.innerText()).not.toContain("PRs #1");
       }
 
@@ -75,7 +81,6 @@ describeWeb("Channel release announcements", () => {
       const scroller = (await page.locator("[data-message-scroller]").boundingBox())!;
       const collapsed = (await latest.boundingBox())!;
       expect(collapsed.y + collapsed.height).toBeGreaterThan(scroller.y + scroller.height - 16);
-      expect(lookups).toEqual([]);
       await page.touchscreen.tap(collapsed.x + collapsed.width / 2, collapsed.y + collapsed.height / 2);
       const ref = `T-${task.number}`;
       const link = latest.getByRole("link", { name: ref });
@@ -83,7 +88,9 @@ describeWeb("Channel release announcements", () => {
       await link.getByText(title, { exact: true }).waitFor();
       expect(await link.getAttribute("title")).toBe(title);
       expect(await link.innerText()).toContain("PRs #1, #2");
-      expect(lookups).toEqual([`${ref},T-${another.number}`]);
+      // Opening a release asks for nothing new.
+      expect([...new Set(lookups)]).toEqual([`${ref},T-${another.number}`]);
+      expect(await latest.getByText(title, { exact: true }).count()).toBe(1);
       expect(await latest.innerText()).not.toContain("#3");
       const otherLink = latest.getByRole("link", { name: "Keep the conversation open" });
       expect(await otherLink.getAttribute("href")).toBe(`#/t/T-${another.number}`);
@@ -94,6 +101,7 @@ describeWeb("Channel release announcements", () => {
       expect((await toggle.boundingBox())!.height).toBeLessThanOrEqual(32);
       expect((await link.getByText(title).boundingBox())!.height).toBeLessThanOrEqual(40);
       expect(await page.evaluate("document.querySelector('[data-message-scroller]').scrollWidth")).toBe(320);
+      expect((await releases.first().boundingBox())!.width).toBeLessThanOrEqual(320);
       await toggle.tap();
       expect(await link.count()).toBe(0);
       expect(await toggle.getAttribute("aria-expanded")).toBe("false");

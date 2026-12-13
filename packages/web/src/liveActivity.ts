@@ -83,14 +83,19 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
       const beside = task.ref.toUpperCase() === selected?.toUpperCase();
       if (group !== "requests" && !loaded && !card.inbox?.unread && !beside) continue;
       if (card.working && !working.has(id) && task.active_run) working.set(id, `@${task.active_run.agent_handle} is working`);
-      const row = describe(loaded ?? {
+      const entry: InboxEntry = loaded ?? {
         conversation: { id, kind: "task", name: null, target: task.ref },
         task, home: task.home?.target, private: task.home?.kind === "private",
         last_activity_at: task.updated_at, last_chat_at: null,
         unread: card.inbox?.unread ?? 0, unread_capped: card.inbox?.unread_capped ?? false, mentioned: card.inbox?.mentioned ?? false,
-      });
+        needs_me: card.inbox?.needs_me, needs_me_message: card.inbox?.needs_me_message,
+      };
       const request = group === "requests" ? describeRequest(task, work.me, now) : undefined;
-      rows.set(id, { ...row, group: group === "requests" ? group : undefined, request, chips: taskChips(card, row, now, zone) });
+      // A question outranks a mention in the same Task: the row is the question's, and opens the Task (T-585).
+      const row = describe(request === undefined ? entry : { ...entry, needs_me_message: undefined });
+      // A Task not waiting on the reader still waits on them while a mention of them in it is unread.
+      const waiting = group === "requests" || row.group === "requests";
+      rows.set(id, { ...row, group: waiting ? "requests" : undefined, request, chips: taskChips(card, row, now, zone) });
     }
   }
 
@@ -105,7 +110,8 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
     const wake = queued.get(id);
     rows.set(id, wake ? { ...row, chips: [...row.chips, queuedChip(wake)] } : row);
   }
-  return [...rows.values()];
+  return [...rows.values()].map((row) =>
+    row.needing === undefined ? row : { ...row, needing: { ...row.needing, age: waitAge({ waiting_since: row.needing.at }, now) } });
 }
 
 /** How many wait on the reader within the selected type. */

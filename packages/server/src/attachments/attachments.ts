@@ -9,6 +9,10 @@
  * business: downloads always come through here, after the permission check.
  * Downloads always come as a download, never as a page (DESIGN §4.3): what
  * someone uploads cannot run as this site.
+ *
+ * An attachment belongs to the conversation it was uploaded to and is visible to whoever sees that
+ * conversation. One uploaded to a thread that has no reply yet, and so does not exist until its first
+ * reply, belongs to the conversation the thread is under, which the same people see.
  */
 
 import { createHash, randomUUID } from "node:crypto";

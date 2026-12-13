@@ -1,3 +1,18 @@
+/**
+ * Changing a Task: its status, assignee, labels, waiting state and result (docs/DESIGN.md §4.2 item 2).
+ *
+ * `tasks.assignee_id` is kept when the Task enters `waiting` and when a Run ends. `uq_active_task_run` allows at
+ * most one active Run per Task. When a caller other than that Run reassigns the Task, unassigns it, or moves it to
+ * `waiting`, `backlog`, `done` or `canceled`, the Run is fenced (`fenced`) in the same transaction that updates the
+ * Task, so nothing it writes afterwards is accepted (the proxy gets `409 LEASE_FENCED` and stops it). Moved to `todo`
+ * or `in_progress`, the Task stays its Run's.
+ *
+ * Reopening (`pier task reopen`, `reopening`) moves a closed Task back to `todo` and writes what is asked now in its
+ * workroom in the same transaction, waking the assignee unless the request comes from its own Run.
+ *
+ * Becoming `done` needs the Task's pull requests merged when it has worktrees (taskPrs.ts); every way of making a
+ * Task done comes through here.
+ */
 import { and, eq, inArray, sql } from "drizzle-orm";
 
 import {

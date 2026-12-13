@@ -1,6 +1,12 @@
 /**
  * What a Run's processes are given: a directory of their own and an environment
  * in which `pier` reaches the daemon's proxy and nothing reaches the real credentials.
+ *
+ * The host's environment (`HOME`, `PATH`, `SSH_AUTH_SOCK`, the machine's signed-in subscriptions) passes through
+ * unchanged, except that every inherited `PIER_*` variable is dropped. The daemon adds only `PIER_RUN_ID`,
+ * `PIER_PROXY_URL`, `PIER_RUN_TOKEN`, `PIER_STATE_DIR` (`<pierHome>/runs/<run_id>/`), `PIER_AGENT_DIR`, the Run's
+ * `pier` first on `PATH`, and `NO_PROXY` with `127.0.0.1,localhost,::1` added. The Run's token is scoped: it can
+ * still reach a person through `pier task block --on approval|answer`.
  */
 
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -52,6 +58,8 @@ export interface RunEnvironmentOptions {
   readonly runId: string;
   /** Directory from `prepareRunDirectory`. */
   readonly directory: string;
+  /** The agent's own directory, with its MEMORY.md: `PIER_AGENT_DIR`, wherever the session works. */
+  readonly agentDir: string;
   readonly proxyUrl: string;
   /** Token from `RunProxy.registerRun`. */
   readonly runToken: string;
@@ -61,11 +69,12 @@ const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"];
 
 /**
  * The environment for a Run's processes: the daemon's own, so the host's
- * toolchain and logins work as they do for its owner, with three changes.
+ * toolchain and logins work as they do for its owner, with four changes.
  *
  * - Every inherited `PIER_*` variable is dropped. The daemon's runner token and
  *   its owner's API token must not reach an agent.
  * - The Run's `pier` comes first on PATH, with the variables it needs.
+ * - `PIER_AGENT_DIR` names the agent's own directory, which a Task's session may not work in.
  * - Loopback addresses bypass any HTTP proxy configured on the machine, which
  *   would otherwise swallow requests to the daemon.
  */
@@ -88,6 +97,7 @@ export function runEnvironment(base: NodeJS.ProcessEnv, options: RunEnvironmentO
     PIER_PROXY_URL: options.proxyUrl,
     PIER_RUN_TOKEN: options.runToken,
     PIER_STATE_DIR: options.directory,
+    PIER_AGENT_DIR: options.agentDir,
     NO_PROXY: noProxy,
     no_proxy: noProxy,
   };

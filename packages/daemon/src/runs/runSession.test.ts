@@ -28,7 +28,7 @@ import { changes } from "../testing.ts";
 import { IDLE_RECHECK_MS, RunSession, type Delivery, type RunSessionEvent, type RunSessionOptions } from "./runSession.ts";
 
 const MEMORY = "# Memory\n\n- The owner prefers short answers.\n";
-const MEMORY_BLOCK = /^<memory-index file="MEMORY\.md" [^>]*complete="true"[^>]*>\n# Memory\n\n- The owner prefers short answers\.\n<\/memory-index>\n\n/;
+const MEMORY_BLOCK = /^<memory-index file="[^"]*\/MEMORY\.md" [^>]*complete="true"[^>]*>\n# Memory\n\n- The owner prefers short answers\.\n<\/memory-index>\n\n/;
 
 let directory: string;
 let memoryFile: string;
@@ -165,6 +165,31 @@ describe("the first input of a session", () => {
     expect(runtime.turns[0]?.input).toMatch(MEMORY_BLOCK);
     expect(runtime.turns[0]?.input.endsWith("</memory-index>\n\n@scout what is the plan?")).toBe(true);
     expect(runtime.turns[1]?.input).toBe("and after that?");
+  });
+
+  it("says the Run's start note once, under the memory, and names each session it opens before giving it input", async () => {
+    const runtime = heldTurns();
+    const named: string[] = [];
+    const note = "<pier-workspace>\nThis session works in /tmp/wt.\n</pier-workspace>";
+    const { session, until } = runSession(runtime.driver, {
+      startNote: note,
+      onSessionNamed: async (sessionId) => {
+        expect(runtime.turns).toHaveLength(0);
+        named.push(sessionId);
+      },
+    });
+
+    await session.deliver({ text: "@scout fix it", urgent: true });
+    runtime.finishTurn();
+    await until("turn_ended");
+    await session.deliver({ text: "and after that?", urgent: true });
+    runtime.finishTurn();
+    await until("turn_ended", 2);
+
+    expect(runtime.turns[0]?.input).toMatch(MEMORY_BLOCK);
+    expect(runtime.turns[0]?.input.endsWith(`</memory-index>\n\n${note}\n\n@scout fix it`)).toBe(true);
+    expect(runtime.turns[1]?.input).toBe("and after that?");
+    expect(named).toEqual([session.sessionId]);
   });
 
   it("has no memory index when the session continues an earlier Run's conversation", async () => {

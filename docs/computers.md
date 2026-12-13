@@ -64,7 +64,7 @@ tail -f ~/.pier/daemon.log
 
 Look for `Connected`, then press Ctrl-C to leave the log. The service starts at login and restarts on exit. Keep the checkout in place. Launchd uses this shell’s PATH, server URL and runner token. Name any extra variables the runtime needs after `install`. The service file contains their values and the token. Run the installer again if you move Node or the runtime. To remove the service, wait for turns to finish and run `deploy/launchd/pier-daemon.sh uninstall`.
 
-**On the first Linux computer**, stop the foreground daemon once its agents are idle. Keep `PIER_URL` and `PIER_RUNNER_TOKEN` exported. [Build the runner package](self-hosting.md#build-the-runner-package), then run `npm install --global ./build/runner-package/pier.tgz` and `pier daemon install` in that shell. This uses the existing `local` computer. See [the service commands](#installing-the-cli-from-pier) for logs and how to keep the service running after logout.
+**On the first Linux computer**, stop the foreground daemon once its agents are idle. Keep `PIER_URL` and `PIER_RUNNER_TOKEN` exported. [Build the runner package](#build-the-runner-package), then run `npm install --global ./build/runner-package/pier.tgz` and `pier daemon install` in that shell. This uses the existing `local` computer. See [the service commands](#installing-the-cli-from-pier) for logs and how to keep the service running after logout.
 
 **To add another computer** when the server offers no package, clone the same release there. Check that the runtime works on that computer, then run the following with your server's address.
 
@@ -80,7 +80,7 @@ Open the printed link as the owner. Check the code against the terminal, give th
 
 ### Moving a computer from a checkout to the service
 
-These steps assume you paired the computer with `login` and have `~/.pier/runner.json`. The web installer uses that file to recognize the computer. If you used only the token from `bootstrap`, keep that identity by [building the package](self-hosting.md#build-the-runner-package) and running `pnpm --filter @pier/daemon start upgrade --from ./build/runner-package/pier.tgz` from a second terminal in the checkout with both the original token and URL exported. Follow the prompts to stop the foreground daemon when it is idle.
+These steps assume you paired the computer with `login` and have `~/.pier/runner.json`. The web installer uses that file to recognize the computer. If you used only the token from `bootstrap`, keep that identity by [building the package](#build-the-runner-package) and running `pnpm --filter @pier/daemon start upgrade --from ./build/runner-package/pier.tgz` from a second terminal in the checkout with both the original token and URL exported. Follow the prompts to stop the foreground daemon when it is idle.
 
 For a paired checkout, open a second terminal on that computer, outside any agent’s Run.
 
@@ -90,9 +90,22 @@ For a paired checkout, open a second terminal on that computer, outside any agen
 
 To go back to the checkout: pause the computer under **Manage → Computers**, wait until none of its agents is in a turn, run `pier daemon uninstall`, start `pnpm --filter @pier/daemon start` again, and resume the computer. To try an unmerged daemon change on a computer that runs the service, build the package from that branch (`pnpm --filter @pier/cli build && pnpm --filter @rubycatco/pier build`, then `npm pack` in `packages/runner`) and run `pier daemon upgrade --from <the .tgz>`.
 
-## The npm package
+## Build the runner package
 
-Once built, the npm package `@rubycatco/pier` (`packages/runner`) brings the `pier` command and the daemon in one install: `pier` alone works as in [Development](development.md#the-pier-command) with `PIER_URL` and `PIER_TOKEN`, and `pier daemon …` runs this machine's agents. `install` keeps each version in `~/.pier/runner/versions/` and points `~/.pier/runner/current` at the one the launchd agent starts; a Run keeps calling the `pier` of the version that started it. For development, run `pnpm install` from a clean checkout, [build and verify the package](self-hosting.md#build-the-runner-package), then install it from the repository root. Use `login` only when pairing a new computer.
+The npm package `@rubycatco/pier` (`packages/runner`) brings the `pier` command and the daemon in one install: `pier` alone works as in [Development](development.md#the-pier-command) with `PIER_URL` and `PIER_TOKEN`, and `pier daemon …` runs this machine's agents. `install` keeps each version in `~/.pier/runner/versions/` and points `~/.pier/runner/current` at the one the service starts; a Run keeps calling the `pier` of the version that started it.
+
+Build it from a clean checkout of the release you want to run, at the repository root, with Git, Node.js 24+, npm and pnpm 12 available. This builds and tests the exact package other computers will download:
+
+```bash
+git rev-parse HEAD
+pnpm install --frozen-lockfile
+pnpm --filter @pier/cli build
+pnpm --filter @rubycatco/pier build
+node packages/runner/scripts/stage.ts
+node packages/runner/scripts/verify.ts --tarball build/runner-package/pier.tgz
+```
+
+Keep `build/runner-package/pier.tgz` and its `manifest.json` together. The manifest records the Git commit and SHA-256. The `with-runner` stage in the [Dockerfile](../Dockerfile) puts both in the image, so the server offers the package under **Add a computer**; the default image omits them. To install it on this computer directly (use `login` only when pairing a new computer):
 
 ```bash
 npm install --global ./build/runner-package/pier.tgz

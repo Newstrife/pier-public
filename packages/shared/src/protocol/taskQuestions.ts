@@ -9,10 +9,14 @@ import type { TaskWaitingQuestion } from "./tasks.ts";
 /** A quoted choice or answer: escaped, so that two choices never read as one, nor one as two. */
 const quote = (text: string): string => JSON.stringify(text);
 
+/** Prefix every line so even a blank line or a complete example card stays inside the detail. */
+export const QUESTION_DETAIL_PREFIX = "   | ";
+
 /** The questions as lines of text, numbered from 1, each with its options and whether one or any may be chosen. */
 export function waitingQuestionLines(questions: readonly TaskWaitingQuestion[]): string[] {
   return questions.flatMap((question, index) => [
     `${index + 1}. ${question.text} (${question.multi === true ? "choose any" : "choose one"})`,
+    ...(question.detail?.split("\n").map((line) => QUESTION_DETAIL_PREFIX + line) ?? []),
     ...question.options.map((option) => `   - ${quote(option.text)}${option.detail === undefined ? "" : `: ${option.detail}`}`),
   ]);
 }

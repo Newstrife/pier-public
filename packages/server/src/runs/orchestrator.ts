@@ -5,7 +5,13 @@
  * it with the Runs that are live: it starts a Run, hands a live one its next
  * messages, ends an idle one that another conversation needs, and ends Runs
  * whose lease ran out. A message being sent or a Task changing only makes the
- * next pass come sooner.
+ * next pass come sooner. A Run is started only for an agent with unread messages it should answer (wake.ts:
+ * `read_states`, `messages.mentions`, Task assignment), no active Run for them, no `wake_backoff_until` ahead, an
+ * account not waiting for a usage limit (credentialLimits.ts), and a free slot.
+ *
+ * While a Run works, a message elsewhere is sent to it as an `[Pier inbox notice]` only when it would wake the agent,
+ * would have woken it but for the hop limit, or is news in a thread, Task workroom or Doc it follows; a top-level
+ * channel message that does not call for the agent stays in its inbox. Its own Task's workroom goes to that Task's Run.
  *
  * An agent has one Run for everything that is not a Task, and one more for each
  * Task it has that needs it: what is said and done in the Task's workroom goes
@@ -37,6 +43,7 @@ import {
   type ServerFrame,
   type WorkspaceSettledFrame,
   taskRef,
+  TASK_REPO_LABEL,
 } from "@pier/shared/protocol";
 
 import { operations, timeTick } from "../slowOperations.ts";
@@ -634,6 +641,7 @@ export function createOrchestrator({
       ...(agent.effort === null ? {} : { effort: agent.effort }),
       ...(resume === undefined ? {} : { resume }),
       ...(task === undefined ? {} : { task_ref: taskRef(task.taskNumber) }),
+      ...(task?.labels[TASK_REPO_LABEL] === undefined ? {} : { repo: task.labels[TASK_REPO_LABEL] }),
     });
     sendDelivery(runnerId, run.id, delivery);
     await traces.record([
@@ -1494,7 +1502,14 @@ export function createOrchestrator({
 /** What a Run for the Task depends on: whose it is and how far it is. Locked as `updateTask` locks it, when asked to. */
 async function taskAsItStands(executor: DbPool | DbTx, taskId: string, { lock = false } = {}) {
   const query = executor
-    .select({ id: tasks.id, taskNumber: tasks.taskNumber, status: tasks.status, assigneeId: tasks.assigneeId, updatedAt: tasks.updatedAt })
+    .select({
+      id: tasks.id,
+      taskNumber: tasks.taskNumber,
+      status: tasks.status,
+      assigneeId: tasks.assigneeId,
+      updatedAt: tasks.updatedAt,
+      labels: tasks.labels,
+    })
     .from(tasks)
     .where(eq(tasks.id, taskId));
   const [task] = await (lock ? query.for("no key update") : query);

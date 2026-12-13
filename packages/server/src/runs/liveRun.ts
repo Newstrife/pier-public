@@ -20,9 +20,9 @@ export function isLive(status: RunStatus): status is ActiveRunStatus {
 export async function holdRunLive(
   tx: DbTx,
   runId: string,
-): Promise<{ readonly wakeDepth: number; readonly targetConversationId: string }> {
+): Promise<{ readonly wakeDepth: number; readonly targetConversationId: string; readonly taskId: string | null }> {
   const [run] = await tx
-    .select({ status: runs.status, wakeDepth: runs.wakeDepth, targetConversationId: runs.targetConversationId })
+    .select({ status: runs.status, wakeDepth: runs.wakeDepth, targetConversationId: runs.targetConversationId, taskId: runs.taskId })
     .from(runs)
     .where(eq(runs.id, runId))
     .for("share");

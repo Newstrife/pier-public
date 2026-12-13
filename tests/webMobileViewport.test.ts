@@ -1299,7 +1299,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       const maxRectWidth = (await page.evaluate(
         `document.querySelector('section[aria-label*="Thread under message ${seq55}"]').getBoundingClientRect().width`,
       )) as number;
-      expect(maxRectWidth).toBeGreaterThan(900);
+      const workspaceWidth = (await page.locator("main").boundingBox())!.width;
+      expect(maxRectWidth).toBeCloseTo(workspaceWidth * 0.9, 1);
       await page.getByRole("button", { name: "Restore thread width" }).click();
       await page.getByRole("button", { name: "Close the thread" }).click();
       await expect.poll(async () => threadPane.count()).toBe(0);
@@ -2733,7 +2734,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         home: channel,
         content: "Zero Doc comments here.",
       });
-      await callApi(
+      const discussionMention = await callApi<{ message: { conv_seq: number } }>(
         "POST",
         `/api/conversations/${encodeURIComponent(discussionOnlyDoc.doc.ref)}/messages`,
         { content: `@${workspace.owner.handle} Discussion chat only, not a Doc comment.` },
@@ -2743,6 +2744,10 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.waitForSelector(`article[aria-label="Text of ${discussionOnlyDoc.doc.ref}"]`);
       expect(await commentsToggle.getAttribute("title")).toBe("Show comments");
       expect((await commentsToggle.textContent())?.trim()).toBe("Comments");
+      // The mention still needs the owner until its Discussion is read (T-578); read it so the counts below are the comments'.
+      await callApi("POST", `/api/conversations/${encodeURIComponent(discussionOnlyDoc.doc.ref)}/read`, {
+        up_to_seq: discussionMention.message.conv_seq,
+      });
 
       // Delayed `seen` response race: hold one non-peek `/comments` response after the server processes it,
       // collapse immediately, have colleague mention + resolve (`new` badge, `needs_me === 1`), then release the old response:

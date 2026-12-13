@@ -5,7 +5,7 @@ import { actorKindSchema, actorRoleSchema, conversationKindSchema, docStatusSche
 import {
   MAX_AVATAR_SEED_LENGTH,
   MAX_SEEN_MESSAGE_IDS, RECEIPT_STATES, SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER, SESSION_COOKIE, SESSION_KEY_HEADER,
-  type DiscoveryResponse, type ChangelogResponse, type ConversationDto, type InboxDocSummary, type InboxGroupSummary, type InboxLastMessage, type InboxResponse, type InboxTaskSummary, type InboxThreadsSummary, type MarkReadResponse, type MeResponse, type MessageDto,
+  type DiscoveryResponse, type ChangelogResponse, type ConversationDto, type InboxDocSummary, type InboxGroupSummary, type InboxLastMessage, type InboxNeedsMeMessage, type InboxResponse, type InboxTaskSummary, type InboxThreadsSummary, type MarkReadResponse, type MeResponse, type MessageDto,
   type ReceiptDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
 } from "@pier/shared/protocol";
 
@@ -68,6 +68,11 @@ const inboxLastMessage = z.object({
   by_server: z.literal(true).optional(),
 }) satisfies z.ZodType<InboxLastMessage>;
 
+const inboxNeedsMeMessage = inboxLastMessage.extend({
+  seq: sequence,
+  created_at: z.iso.datetime(),
+}) satisfies z.ZodType<InboxNeedsMeMessage>;
+
 const inboxTaskSummary = z.object({
   title: z.string(),
   status: taskStatusSchema,
@@ -105,6 +110,7 @@ const models = {
       role: actorRoleSchema,
       avatar_seed: z.string().min(1).max(MAX_AVATAR_SEED_LENGTH).nullable().optional(),
     }),
+    session_expires_at: z.iso.datetime().optional().describe("When the web page's sign-in ends; absent for a request with a token."),
   }) satisfies z.ZodType<MeResponse>,
   Inbox: z.object({
     entries: z.array(z.object({
@@ -112,6 +118,8 @@ const models = {
       unread: sequence.max(99),
       unread_capped: z.boolean(),
       mentioned: z.boolean(),
+      needs_me: z.boolean().optional(),
+      needs_me_message: inboxNeedsMeMessage.optional(),
       last_chat_at: z.iso.datetime().nullable(),
       topic: z.string().optional(),
       last_activity_at: z.iso.datetime().optional(),

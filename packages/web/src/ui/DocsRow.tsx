@@ -90,6 +90,15 @@ export function DocIndexRow({
             <UnreadBadge unread={row.unread} />
           </span>
         </div>
+        {/* The Doc's line of status, conclusion and next step (D-24, T-557); left out when it has none. */}
+        {doc.status_line != null && (
+          <p
+            data-doc-row-status-line
+            className="mt-1 line-clamp-2 text-[13px] leading-snug break-words text-ink-600 sm:line-clamp-1 sm:pl-15.5 dark:text-ink-300"
+          >
+            {doc.status_line}
+          </p>
+        )}
         {/* Each detail leads with its dot; the line is pulled left by one dot and its gap and clipped, so a
             line that wraps starts with a detail, not a dot (T-405). */}
         <div className="mt-1 text-xs text-ink-500 sm:pl-15.5 dark:text-ink-400">

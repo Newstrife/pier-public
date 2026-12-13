@@ -624,7 +624,7 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "conversation", target: "@pick" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "search", q: "fly", sort: "relevance" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "activity" })).toBe("activity");
-    expect(mobileNavActiveTab({ kind: "push", actorId: "a", ref: "T-1" })).toBe("activity");
+    expect(mobileNavActiveTab({ kind: "push", actorId: "a", target: { kind: "task", ref: "T-1" } })).toBe("activity");
     expect(mobileNavActiveTab({ kind: "board" })).toBe("board");
     expect(mobileNavActiveTab({ kind: "today", day: "2026-12-11" })).toBe("board");
     expect(mobileNavActiveTab({ kind: "docs" })).toBe("docs");

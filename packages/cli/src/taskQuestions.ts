@@ -1,8 +1,8 @@
 /**
  * What `pier task block` offers with an answer, read from its flags in the order given (T-473): ready answers
  * (`--option`) for the one question its reason asks, or several questions (`--question`), each with the options
- * that follow it. `--multi` lets any number of the last question's options be chosen; `--detail` is a line under
- * the option just before it.
+ * that follow it. `--multi` lets any number of the last question's options be chosen. A `--detail` describes
+ * the question or option just before it.
  */
 
 import type { TaskWaitingOption, TaskWaitingQuestion } from "@pier/shared/protocol";
@@ -23,6 +23,7 @@ export interface WaitingOffer {
 
 interface Building {
   text: string;
+  detail?: string;
   multi: boolean;
   options: TaskWaitingOption[];
 }
@@ -44,15 +45,21 @@ export function waitingOfferOf(tokens: readonly OfferToken[]): WaitingOffer {
       if (question === undefined) throw new UsageError("--multi goes after the --question whose options may all be chosen.");
       question.multi = true;
     } else if (name === "detail") {
-      const list = questions.at(-1)?.options ?? options;
+      const question = questions.at(-1);
+      const list = question?.options ?? options;
       const last = list.at(-1);
-      if (previous !== "option" || last === undefined) throw new UsageError('--detail goes right after the --option it explains: --option "Deploy now" --detail "v50 deploys right after".');
-      list[list.length - 1] = { ...last, detail: token.value ?? "" };
+      if (previous === "option" && last !== undefined) {
+        list[list.length - 1] = { ...last, detail: token.value ?? "" };
+      } else if (question && (previous === "question" || previous === "multi") && !last && question.detail === undefined) {
+        question.detail = token.value ?? "";
+      } else {
+        throw new UsageError("Put one --detail right after the --question or --option it explains.");
+      }
     }
     previous = name;
   }
   return {
     options,
-    questions: questions.map((question) => ({ text: question.text, ...(question.multi ? { multi: true as const } : {}), options: question.options })),
+    questions: questions.map(({ multi, ...question }) => ({ ...question, ...(multi ? { multi: true as const } : {}) })),
   };
 }

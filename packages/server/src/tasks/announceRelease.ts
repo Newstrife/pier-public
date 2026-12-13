@@ -11,6 +11,23 @@
  * after that is never reported as going live, and a retry after a failure completes what was begun about the same
  * Tasks. Each message is written in a transaction of its own, after looking under its conversation's lock for one
  * this build wrote already: two servers starting at once, or a retry, write each one once.
+ *
+ * It runs once in the background after the build starts. `release/manifest.json` names the repository (`repo`), and
+ * its last `added_pr_count` pull requests are this build's; the repository is compared case-insensitively, and all
+ * three must match because a fork may have a pull request with the same number and SHA (release.ts). A build is
+ * `build.commit` plus `build.built_at`. `release_announcements` holds one row per build, even when it found no Tasks.
+ * The workroom event reads `is live at v… (sha), with PR #n of this Task.` and is not counted as unread. Each Home
+ * (channel, private channel or DM) gets one summary that gives the total number of pull requests in the release and
+ * lists only the Tasks whose Home it is, with their pull requests; it counts as unread and does not trip the
+ * Freshness Gate. A Task without a Home, or whose Home is archived, is recorded only in its workroom; pull requests
+ * on no Task only count toward the total. A failed attempt is retried after 30 seconds and after 5 minutes
+ * (`ANNOUNCE_RETRY_DELAYS_MS`), then at the next start.
+ *
+ * The messages are stored under the first human owner with `by_server` in their metadata and shown as "Pier server"
+ * (messages/byServer.ts); unread is "not written by me", so the owner sees them as unread too. The web page does not
+ * fold them together with other events, and they can start the "new messages" divider. A rollback posts no
+ * retraction, and recorded events stay. There are no generated release notes and no reporting endpoints for other
+ * projects.
  */
 
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";

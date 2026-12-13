@@ -45,7 +45,6 @@ import {
   formatDocConflicts,
   formatDocEdit,
   formatDocOutline,
-  formatDocs,
   formatDocSection,
   formatDocSubmission,
   formatOverwrites,
@@ -53,6 +52,7 @@ import {
   formatSectionNotFound,
   withNotWoken,
 } from "./format.ts";
+import { formatDocs } from "./docList.ts";
 
 export const DOC_HELP = `Usage: pier doc <command> [options]
 

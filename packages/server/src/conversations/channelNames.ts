@@ -3,6 +3,31 @@
  * channel is open, `#old` and `#old:12` still name it, so what was written with the old name keeps working, and no
  * other channel may take an old name meanwhile: `#old:12` would quietly name another channel's message otherwise.
  * Archiving a channel gives all its names back.
+ *
+ * Who renames: owners (`PATCH /api/channels/:name`, `pier channels rename`, Rename in the web channel details), the
+ * same permission as creating channels, managing members and binding a guide; admin agents too, for channels they
+ * can see (§4.5 item 6). The old name is appended to `conversations.former_names`. While the channel is not archived,
+ * an old name resolves to the same conversation id everywhere: reading, sending, `pier watch`, `pier wake`, Task and
+ * Doc Homes, the member and guide endpoints, and placing new agents in `#general` by default. The returned `target`
+ * is always the new name (the receipt of `pier send` still echoes the target the caller wrote). A name any unarchived
+ * channel has or had cannot be taken by another channel through creation or rename; the error names the current name
+ * only to those who can see that channel, and everyone else is only told the name is taken. A channel may rename back
+ * to one of its own old names. Old names of a private channel resolve only for its members; others get the same
+ * answer as for a channel that does not exist. The public-publication preflight treats a private channel's old names
+ * as its names.
+ *
+ * Locks: name checks and writes happen under the transaction-level advisory lock `channel-names`, which channel
+ * creation also takes; a rename then takes the conversation lock before updating the channel row and appending the
+ * event, in the same order as an ordinary message, so the two cannot wait on each other.
+ *
+ * The same transaction appends an `event` "`renamed #a to #b`" (sent by the renamer; `metadata` holds `renamed_from`
+ * and `renamed_to`). It counts as unread, does not trip the Freshness Gate, mentions nobody, and wakes no agent, not
+ * even one watching the channel. Since old names keep resolving, old names in agent memory, Docs and guides and the
+ * seen-cursors of running Runs stay valid; an agent sees the event among its unread the next time something else
+ * wakes it. The web page receives `channel:renamed` (web/webHub.ts), sent only to those who can see the channel; it
+ * refetches the channel list, replaces the old name in the address, and moves drafts stored under the old name
+ * (including the idempotency key of a send in progress) to the new one. When both names have a draft, neither is
+ * overwritten and the old one stays under the old address.
  */
 
 import { and, eq, ne, sql } from "drizzle-orm";

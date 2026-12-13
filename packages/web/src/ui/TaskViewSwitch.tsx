@@ -1,8 +1,8 @@
 import { Segmented } from "./Segmented.tsx";
 
-export type TaskView = "conversation" | "flow";
+export type TaskView = "conversation" | "flow" | "links";
 
-/** Conversation or Flow: what a Task's page shows under its overview. */
+/** Conversation, Flow or Links: what a Task's page shows under its overview. */
 export function TaskViewSwitch({
   view,
   onChange,
@@ -15,8 +15,8 @@ export function TaskViewSwitch({
   return (
     <Segmented
       label={`What to show of ${taskRef}`}
-      options={["conversation", "flow"]}
-      labels={{ conversation: "Conversation", flow: "Flow" }}
+      options={["conversation", "flow", "links"]}
+      labels={{ conversation: "Conversation", flow: "Flow", links: "Links" }}
       value={view}
       onChange={onChange}
     />

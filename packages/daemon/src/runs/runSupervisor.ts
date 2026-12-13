@@ -7,6 +7,17 @@
  * daemon itself died and the next one finds the Run in `active-runs.json`.
  * All four take the same path: end the runtime session, which kills the
  * runtime's process group, then kill whatever still carries the Run's id.
+ *
+ * Ordinary Runs run through OAR (runtime/oarAdapter.ts), whose pipe watchdog lives in a separate process group and
+ * reaps children when the daemon is killed with `kill -9`. OAR does not expose PIDs, so the daemon injects the
+ * non-secret `PIER_RUN_ID=<run_id>` (runDirectory.ts) and writes active Run ids to `active-runs.json`
+ * (activeRuns.ts). On stop, fence or restart it disposes of the runtime session and then kills escaped grandchild
+ * processes by `PIER_RUN_ID` (processSweep.ts: Linux `/proc/<pid>/environ`, macOS `ps eww`).
+ *
+ * The idle limit (T-494) defaults to `IDLE_LIMIT_MS`, 60 minutes, or `PIER_IDLE_STOP_MINUTES` (command.ts); the
+ * daemon reports it as `default_idle_stop_minutes` on `runner:ready`, and a `run:start` may carry the machine's
+ * override (server runs/runnerConfig.ts). A Run keeps the limit it started with. Before the limit ends a Run, its
+ * session checks that nothing is unfinished (runSession.ts).
  */
 
 import { rm } from "node:fs/promises";
@@ -36,7 +47,15 @@ import { releasesForRun, sessionReleases } from "../release/sessionReleases.ts";
 import { gitMemory, type AgentMemory } from "../memory/agentMemory.ts";
 import { json, startRunProxy, type LocalRequest, type ProxyAnswer } from "../proxy/runProxy.ts";
 import { loadRuntimeDriver } from "../runtime/oarAdapter.ts";
-import { discardTaskWorktree, ensureTaskWorktree, settleTaskWorktree, WorkspaceError, type SettledWorktree } from "../workspaces/taskWorktree.ts";
+import { taskStartPlace, type MadeWorkspace, type StartPlace } from "../workspaces/taskStartPlace.ts";
+import {
+  discardTaskWorktree,
+  ensureTaskWorktree,
+  settleTaskWorktree,
+  WorkspaceError,
+  type EnsuredWorktree,
+  type SettledWorktree,
+} from "../workspaces/taskWorktree.ts";
 
 import type { ModelUsage, RunUsage, RuntimeDriver, RuntimeKind } from "../runtime/runtimeSession.ts";
 import { loadActiveRuns } from "./activeRuns.ts";
@@ -45,6 +64,7 @@ import { answerDebugReport } from "./debugReport.ts";
 import { killRunProcesses } from "./processSweep.ts";
 import { prepareRunDirectory, runEnvironmentChanges, sideQuestionEnvironmentChanges } from "./runDirectory.ts";
 import { RunSession, type Delivery, type DeliveryResult, type RunSessionEvent } from "./runSession.ts";
+import { sessionPlaces, type SessionPlace } from "./sessionPlaces.ts";
 import { pierSystemPrompt } from "./systemPrompt.ts";
 import { openTranscript, pruneTranscripts, type Transcript } from "./transcripts.ts";
 
@@ -127,14 +147,19 @@ export interface RunSpec {
   readonly runtime: RuntimeKind;
   /** The agent's handle, without the `@`. */
   readonly handle: string;
-  /** The agent's own directory, where it works by default and keeps its memory. */
-  readonly cwd: string;
+  /**
+   * The agent's own directory, where it keeps its memory and works by default. A Task's session may start in a
+   * worktree instead (`taskStartPlace.ts`); the memory stays here.
+   */
+  readonly agentDir: string;
   readonly model?: string;
   readonly effort?: string;
   /** The runtime session of an earlier Run to continue. */
   readonly resume?: string;
   /** The Task the Run works on, such as `T-42`. */
   readonly taskRef?: string;
+  /** The Task's `repo` label: the repository a new session of the Task starts in, when this machine lists it. */
+  readonly repo?: string;
 }
 
 export interface RunSupervisor {
@@ -204,6 +229,15 @@ interface SupervisedRun {
 
 const refusal = (code: ApiErrorCode, message: string): ApiErrorResponse => ({ error: { code, message } });
 
+/** The error an answer carries, if its body is one. */
+function errorOf(answer: ProxyAnswer): ApiErrorResponse["error"] | undefined {
+  try {
+    return (JSON.parse(answer.body) as Partial<ApiErrorResponse> | null)?.error;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What `POST /local/version` answers: what this daemon is. */
 const buildVersion = ({ version, sha }: DaemonRelease): BuildVersion => ({ version, ...(sha === undefined ? {} : { sha }) });
 
@@ -227,6 +261,8 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
   const memories = new Map<string, AgentMemory>();
   /** One for every session on this machine: a session's id is its own, whichever agent it is of. */
   const guides = sessionGuides(join(pierHome, "guides"));
+  /** Which Task worktree each session began in: it goes on there. */
+  const places = sessionPlaces(join(pierHome, "session-places"));
   const releases = options.versions === undefined ? undefined : sessionReleases(join(pierHome, "releases"), options.versions);
   const memoryOf = (handle: string, directory: string): AgentMemory => {
     const memory = memories.get(directory) ?? openMemory({ handle, directory });
@@ -300,32 +336,69 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     if (!asked.ok) return json(400, refusal("INVALID_REQUEST", asked.message));
 
     return inTaskOrder(taskRef, async () => {
-      let ensured;
-      try {
-        ensured = await ensureTaskWorktree({
-          pierHome,
-          taskRef,
-          path: asked.value.path,
-          // The daemon's own environment without its credentials, marked so that whatever
-          // the script leaves running ends with the Run.
-          setupEnv: {
-            ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PIER_"))),
-            PIER_RUN_ID: runId,
-          },
-        });
-      } catch (error) {
-        if (error instanceof WorkspaceError) return json(409, refusal("WORKSPACE_UNAVAILABLE", error.message));
-        throw error;
-      }
-      const recorded = await asRun("PUT", `/api/tasks/${taskRef}/workspaces`, ensured.workspace);
-      if (recorded.status !== 200) {
-        // The server settles the worktrees it knows of, and would never settle this one. Made just now, it holds
-        // nothing but what setup made; its branch stays, and the Task's next Run makes it again from there.
-        if (ensured.created) await discardTaskWorktree(ensured.workspace);
-        return recorded;
-      }
-      const response: TaskWorkspaceResponse = { task_ref: taskRef, ...ensured };
+      const made = await makeWorkspace(runId, taskRef, asked.value.path, asRun);
+      if ("refused" in made) return made.refused;
+      const response: TaskWorkspaceResponse = { task_ref: taskRef, ...made.ensured };
       return json(200, response);
+    });
+  };
+
+  /**
+   * Makes (or finds) the Task's worktree of the repository at `path` and has the server record it, as the Run.
+   * Called in the Task's order; whoever calls it is already in it.
+   */
+  const makeWorkspace = async (
+    runId: string,
+    taskRef: string,
+    path: string,
+    asRun: LocalRequest["asRun"],
+  ): Promise<{ readonly ensured: EnsuredWorktree } | { readonly refused: ProxyAnswer }> => {
+    let ensured;
+    try {
+      ensured = await ensureTaskWorktree({
+        pierHome,
+        taskRef,
+        path,
+        // The daemon's own environment without its credentials, marked so that whatever
+        // the script leaves running ends with the Run.
+        setupEnv: {
+          ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PIER_"))),
+          PIER_RUN_ID: runId,
+        },
+      });
+    } catch (error) {
+      if (error instanceof WorkspaceError) return { refused: json(409, refusal("WORKSPACE_UNAVAILABLE", error.message)) };
+      throw error;
+    }
+    const recorded = await asRun("PUT", `/api/tasks/${taskRef}/workspaces`, ensured.workspace);
+    if (recorded.status !== 200) {
+      // The server settles the worktrees it knows of, and would never settle this one. Made just now, it holds
+      // nothing but what setup made; its branch stays, and the Task's next Run makes it again from there.
+      if (ensured.created) await discardTaskWorktree(ensured.workspace);
+      return { refused: recorded };
+    }
+    return { ensured };
+  };
+
+  /** Where a Run's session starts: a Task's may start in a worktree, every other in the agent's own directory. */
+  const startPlaceOf = async (spec: RunSpec): Promise<StartPlace> => {
+    if (spec.taskRef === undefined) return { cwd: spec.agentDir, place: undefined, resume: spec.resume, note: "" };
+    const { runId, taskRef } = spec;
+    return taskStartPlace({
+      pierHome,
+      taskRef,
+      runtime: spec.runtime,
+      agentDir: spec.agentDir,
+      repo: spec.repo,
+      resume: spec.resume,
+      places,
+      make: async (path): Promise<MadeWorkspace> => {
+        const made = await makeWorkspace(runId, taskRef, path, (method, apiPath, body) => proxy.asRun(runId, method, apiPath, body));
+        if ("ensured" in made) return { kind: "made", ensured: made.ensured };
+        const error = errorOf(made.refused);
+        if (error?.code === "LEASE_FENCED") return { kind: "fenced" };
+        return { kind: "failed", reason: error?.message ?? `the server answered ${made.refused.status}` };
+      },
     });
   };
 
@@ -398,30 +471,52 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       await activeRuns.remove(runId);
       throw error;
     });
+    const runToken = proxy.registerRun(runId);
+    let start: StartPlace;
+    try {
+      start = await startPlaceOf(spec);
+    } catch (error) {
+      // Fenced, or the machine failed: nothing of the Run may go on. What a setup script left running goes with it.
+      proxy.forgetRun(runId);
+      await killRunProcesses(runId, sweep);
+      await rm(directory, { recursive: true, force: true });
+      await activeRuns.remove(runId);
+      throw error;
+    }
     const transcript = await openTranscript(pierHome, runId);
     let supervised: SupervisedRun | undefined;
     const session = new RunSession({
       driver,
       onLog: (entry) => transcript.append(entry),
       onActivityChanged: () => options.onActivityChanged?.(runId),
-      cwd: spec.cwd,
+      cwd: start.cwd,
+      // The agent's own directory beside the repository: its memory is written there.
+      ...(start.cwd === spec.agentDir ? {} : { additionalDirectories: [spec.agentDir] }),
+      ...(start.note === "" ? {} : { startNote: start.note }),
+      ...(start.place === undefined
+        ? {}
+        : {
+            onSessionNamed: (sessionId: string) => places.set(sessionId, start.place as SessionPlace),
+          }),
       ...(spec.taskRef === undefined ? {} : { worktreesRoot: join(pierHome, "worktrees", spec.taskRef), taskRef: spec.taskRef }),
       visibleTarget: () => supervised?.visibleTarget,
       env: runEnvironmentChanges(process.env, {
         runId,
         directory,
+        agentDir: spec.agentDir,
         proxyUrl: proxy.url,
-        runToken: proxy.registerRun(runId),
+        runToken,
       }),
       systemPrompt: pierSystemPrompt({ handle: spec.handle }),
-      memory: memoryOf(spec.handle, spec.cwd),
+      // Always the agent's own directory, wherever the session works: the memory is the agent's, not the repository's.
+      memory: memoryOf(spec.handle, spec.agentDir),
       guides,
       ...(releases === undefined ? {} : { releases: releasesForRun(releases, runId) }),
       // A Task's session keeps to its Task; the agent's other sessions tidy its memory when they rest.
       ...(spec.taskRef === undefined ? { tidyMemoryAfterRestMs: options.memoryTidyRestMs ?? MEMORY_TIDY_REST_MS } : {}),
       ...(spec.model === undefined ? {} : { model: spec.model }),
       ...(spec.effort === undefined ? {} : { effort: spec.effort }),
-      ...(spec.resume === undefined ? {} : { resume: spec.resume }),
+      ...(start.resume === undefined ? {} : { resume: start.resume }),
       ...(idleLimitMs === 0 ? {} : { idleLimitMs }),
       onEvent(event) {
         if (event.kind === "idle_limit") return stopInBackground(runId, "idle");
@@ -436,7 +531,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     supervised = {
       session,
       driver,
-      cwd: spec.cwd,
+      cwd: start.cwd,
       model: spec.model,
       transcript,
       directory,

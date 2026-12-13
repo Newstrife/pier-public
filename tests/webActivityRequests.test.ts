@@ -119,4 +119,65 @@ describeWeb("Responding from Activity", () => {
       await context.close();
     }
   }, 60_000);
+  it("shows a mention apart from the questions, as its newest message, and opens its Task there; a closed Task's is only unread (T-585)", async ({ web }) => {
+    const { api, browser, server, signIn, workspace: { agent, owner } } = web;
+    const say = async (ref: string, content: string) =>
+      (await api<{ message: { conv_seq: number } }>("POST", `/api/conversations/${ref}/messages`, { content, force: true }, agent.token)).message.conv_seq;
+    const { task: asked } = await api<TaskResponse>("POST", "/api/tasks", { title: "Pick a colour", assignee: agent.handle });
+    await api("PATCH", `/api/tasks/${asked.ref}`, { status: "in_progress" }, agent.token);
+    await api("PATCH", `/api/tasks/${asked.ref}`, { status: "waiting", waiting_for: owner.handle, waiting_on: "answer", waiting_note: "Red or blue?" }, agent.token);
+    const { task: busy } = await api<TaskResponse>("POST", "/api/tasks", { title: "Ship the release", assignee: agent.handle });
+    await api("PATCH", `/api/tasks/${busy.ref}`, { status: "in_progress" }, agent.token);
+    await say(busy.ref, `@${owner.handle} the first build failed`);
+    const second = await say(busy.ref, `@${owner.handle} the second build is green, please look`);
+    for (let i = 0; i < 30; i++) await say(busy.ref, `Log line ${i}`);
+    const { task: closed } = await api<TaskResponse>("POST", "/api/tasks", { title: "Old work", assignee: agent.handle });
+    await api("PATCH", `/api/tasks/${closed.ref}`, { status: "in_progress" }, agent.token);
+    await say(closed.ref, `@${owner.handle} please approve below`);
+    await api("PATCH", `/api/tasks/${closed.ref}`, { status: "done", result: "Merged." }, agent.token);
+
+    const context = await browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/activity`);
+      const section = page.getByRole("region", { name: "Waiting on you" });
+      const mentions = section.locator("[data-activity-mentions]");
+      const row = mentions.locator(`[data-activity-target="${busy.ref}"]`);
+      await row.waitFor();
+      // The question stays in its own box; the mention row says who, what and where, and links to that message.
+      expect(await mentions.locator(`[data-activity-target="${asked.ref}"]`).count()).toBe(0);
+      expect(await section.locator(`[data-activity-target="${asked.ref}"]`).count()).toBe(1);
+      const text = await row.textContent();
+      expect(text).toContain(`@${agent.handle} mentioned you`);
+      expect(text).toContain("Ship the release");
+      expect(text).toContain("the second build is green");
+      expect(text).not.toContain("Log line");
+      expect(await row.getAttribute("href")).toBe(`#/t/${busy.ref}?m=${second}`);
+      // A closed Task's mention waits on nobody: it is only unread, below.
+      expect(await section.locator(`[data-activity-target="${closed.ref}"]`).count()).toBe(0);
+      await page.locator(`[data-activity-day="Today"] [data-activity-target="${closed.ref}"]`).waitFor();
+      expect(await page.getByRole("heading", { name: "Unread", exact: true }).count()).toBe(0);
+      // Keyboard order is the order on screen: the questions' box, then the mentions'.
+      const order = await section.locator("[data-activity-target]").evaluateAll((links) => links.map((link) => link.getAttribute("data-activity-target")));
+      await page.locator("body").click({ position: { x: 5, y: 5 } });
+      const stepped: (string | undefined)[] = [];
+      for (let i = 0; i < order.length; i++) {
+        await page.keyboard.press("j");
+        stepped.push(await page.evaluate<string | undefined>("document.activeElement?.dataset.activityTarget"));
+      }
+      expect(stepped).toEqual(order);
+      expect(order.indexOf(asked.ref)).toBeLessThan(order.indexOf(busy.ref));
+      // It opens the Task beside the list, at the second mention.
+      await row.click();
+      const message = page.locator(`[data-side-pane] [data-conv-seq="${second}"]`);
+      await message.waitFor();
+      await expect.poll(async () => {
+        const box = await message.boundingBox();
+        return box !== null && box.y >= 0 && box.y + Math.min(box.height, 40) <= 830;
+      }).toBe(true);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 });

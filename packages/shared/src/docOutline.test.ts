@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { docStructure, findSection, formatSectionLine, sectionText, topLevelOf } from "./protocol/index.ts";
+import { DOC_STATUS_LINE_MAX, docStatusLine, docStructure, findSection, formatSectionLine, sectionText, topLevelOf } from "./protocol/index.ts";
 
 const doc = [
   "# Guide",
@@ -136,5 +136,37 @@ describe("naming a section", () => {
     expect(named("Merging")).toBe("2,4");
     expect(named("merg")).toBe("2,3,4");
     expect(named("nowhere")).toBe("");
+  });
+});
+
+describe("a Doc's status line (T-557)", () => {
+  it("takes the first line of the opening, as plain text, in the ways Docs write it", () => {
+    expect(docStatusLine(doc)).toBe("Status: kept up / Conclusion: read this first / Next: nothing");
+    expect(docStatusLine("# T\n\n> 状态：已定 / 结论：做 / 下一步：开 Task\n\n正文\n")).toBe("状态：已定 / 结论：做 / 下一步：开 Task");
+    expect(docStatusLine("状态 / 2026-12-12，五批均已合并　·　结论 / 66 个视图已复核\n")).toBe("状态 / 2026-12-12，五批均已合并 · 结论 / 66 个视图已复核");
+    expect(docStatusLine("**状态**：调研完成（T-181）/ **结论**：见 §7\n")).toBe("状态：调研完成（T-181）/ 结论：见 §7");
+    expect(docStatusLine("**状态 / 结论 / 下一步**　已完成一次恢复\n")).toBe("状态 / 结论 / 下一步 已完成一次恢复");
+    expect(docStatusLine("状态 评审完成，见 [PR #331](https://github.com/x/y/pull/331) 和 `D-2`\n")).toBe("状态 评审完成，见 PR #331 和 D-2");
+    expect(docStatusLine("\n\n> **Status**: draft\n")).toBe("Status: draft");
+    expect(docStatusLine("STATUS - open\n")).toBe("STATUS - open");
+    expect(docStatusLine("状态\n")).toBe("状态");
+  });
+
+  it("is null when the opening is empty or starts with anything else", () => {
+    expect(docStatusLine("")).toBeNull();
+    expect(docStatusLine("# Title\n\n## First section\n\n状态：在小节里\n")).toBeNull();
+    expect(docStatusLine("> **暂停（2026-12-07）**：观察员计划暂停\n\n> 状态：在第二行\n")).toBeNull();
+    expect(docStatusLine("**建议维持单实例。** 状态：…\n")).toBeNull();
+    expect(docStatusLine("状态机的设计见下文\n")).toBeNull();
+    expect(docStatusLine("StatusPage is the new page\n")).toBeNull();
+    expect(docStatusLine("Statuses: three\n")).toBeNull();
+  });
+
+  it("cuts a long line, ending it with an ellipsis", () => {
+    const line = docStatusLine(`状态：${"长".repeat(300)}\n`);
+    expect(line).not.toBeNull();
+    expect(Array.from(line!)).toHaveLength(DOC_STATUS_LINE_MAX);
+    expect(line!.endsWith("…")).toBe(true);
+    expect(docStatusLine(`Status: ${"😀".repeat(300)}`)!.endsWith("😀…")).toBe(true);
   });
 });

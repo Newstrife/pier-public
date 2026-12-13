@@ -121,3 +121,52 @@ describe("reading a Run's transcript", () => {
     await expect(reading).rejects.toThrow(/disconnected/);
   });
 });
+
+/** Run logs whose one machine is `connected` or not, and the `run:mcp_request`s sent to it. */
+function mcpLogs(connected: boolean, timeoutMs = 10_000) {
+  const sent: Extract<ServerFrame, { type: "run:mcp_request" }>[] = [];
+  const logs = createRunLogs({
+    db: database.db,
+    timeoutMs,
+    send: (_runnerId, frame) => {
+      if (!connected || frame.type !== "run:mcp_request") return false;
+      sent.push(frame);
+      return true;
+    },
+  });
+  const asked = async () => {
+    while (sent.length === 0) await new Promise((wake) => setTimeout(wake, 1));
+    return sent[0] as (typeof sent)[number];
+  };
+  return { logs, asked };
+}
+
+describe("asking which MCP tools Runs called (T-603)", () => {
+  const OTHER_RUN = "00000000-0000-4000-8000-0000000000ff";
+
+  it("asks only a daemon that said it can, and keeps only the Runs it asked about", async () => {
+    const { logs, asked } = mcpLogs(true);
+    expect(await logs.mcp(workspace.runnerId, [runId])).toEqual({ missing: "not_supported" });
+
+    logs.ready(workspace.runnerId, ["run_mcp"]);
+    const reading = logs.mcp(workspace.runnerId, [runId]);
+    const frame = await asked();
+    expect(frame.run_ids).toEqual([runId]);
+    const mine = { run_id: runId, calls: [{ server: "github", tool: "create_issue", calls: 1, last_at: "2026-12-13T10:00:00.000Z" }], unmarked: 0, partial: false };
+    logs.answered(workspace.runnerId, { type: "run:mcp", request_id: frame.request_id, runs: [mine, { ...mine, run_id: OTHER_RUN }] });
+    expect(await reading).toEqual({ runs: new Map([[runId, mine]]) });
+
+    logs.ready(workspace.runnerId, ["run_context"]);
+    expect(await logs.mcp(workspace.runnerId, [runId])).toEqual({ missing: "not_supported" });
+  });
+
+  it("says the daemon is offline, or did not answer in time", async () => {
+    const offline = mcpLogs(false);
+    offline.logs.ready(workspace.runnerId, ["run_mcp"]);
+    expect(await offline.logs.mcp(workspace.runnerId, [runId])).toEqual({ missing: "runner_offline" });
+
+    const slow = mcpLogs(true, 50);
+    slow.logs.ready(workspace.runnerId, ["run_mcp"]);
+    expect(await slow.logs.mcp(workspace.runnerId, [runId])).toEqual({ missing: "timeout" });
+  });
+});

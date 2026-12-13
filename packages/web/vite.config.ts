@@ -16,7 +16,7 @@ import {
   shouldPrecompressPath,
   vendorChunkName,
 } from "./src/pwa/webBundle.ts";
-import { injectViewSourceBanner } from "./src/pwa/viewSourceBanner.ts";
+import { injectBuildCommitMeta, injectViewSourceBanner } from "./src/pwa/viewSourceBanner.ts";
 
 const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
@@ -148,11 +148,8 @@ function pierServiceWorkerPlugin(stamp: string | undefined): Plugin {
   };
 }
 
-function resolveBuildCommit(rootDir: string): string | undefined {
-  for (const key of ["PIER_BUILD_COMMIT", "GITHUB_SHA", "GIT_COMMIT", "SOURCE_COMMIT"] as const) {
-    const value = process.env[key]?.trim();
-    if (value !== undefined && value !== "") return value;
-  }
+/** The commit of the packaged release this page is built into, from the release manifest the deploy writes. */
+function resolveReleaseCommit(rootDir: string): string | undefined {
   try {
     const manifest = JSON.parse(readFileSync(resolve(rootDir, "../../release/manifest.json"), "utf8")) as {
       readonly build?: { readonly commit?: unknown };
@@ -163,6 +160,16 @@ function resolveBuildCommit(rootDir: string): string | undefined {
   } catch {
     // Release manifests exist only in packaged release builds.
   }
+  return undefined;
+}
+
+function resolveBuildCommit(rootDir: string): string | undefined {
+  for (const key of ["PIER_BUILD_COMMIT", "GITHUB_SHA", "GIT_COMMIT", "SOURCE_COMMIT"] as const) {
+    const value = process.env[key]?.trim();
+    if (value !== undefined && value !== "") return value;
+  }
+  const released = resolveReleaseCommit(rootDir);
+  if (released !== undefined) return released;
   try {
     const sha = execFileSync("git", ["rev-parse", "--short=7", "HEAD"], {
       cwd: rootDir,
@@ -177,18 +184,25 @@ function resolveBuildCommit(rootDir: string): string | undefined {
   return stamp !== undefined && stamp !== "" ? stamp : undefined;
 }
 
-/** Injects the compact View-Source ASCII lighthouse banner and commit label at the top of `index.html`. */
+/**
+ * Injects the compact View-Source ASCII lighthouse banner and commit label at the top of `index.html`, and the
+ * release commit as `<meta name="pier-build-commit">`.
+ */
 function pierViewSourceBannerPlugin(): Plugin {
   let commit: string | undefined;
+  let releaseCommit: string | undefined;
   return {
     name: "pier-view-source-banner",
     configResolved(config) {
       commit = resolveBuildCommit(config.root);
+      releaseCommit = resolveReleaseCommit(config.root);
     },
     transformIndexHtml: {
       order: "post",
       handler(html) {
-        return injectViewSourceBanner(html, commit);
+        // Only a packaged release names its commit to the page: the server's `/api/version` reports the same
+        // manifest, while a commit from git or the environment may differ from what the server says (T-579).
+        return injectBuildCommitMeta(injectViewSourceBanner(html, commit), releaseCommit);
       },
     },
   };

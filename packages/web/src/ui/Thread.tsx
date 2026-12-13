@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActorDto, MessageDto, TaskDto } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
+import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { resolveThreadAddresses } from "../channels/channelAddress.ts";
 import type { CodeFold } from "../messages/CodeBlock.tsx";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
@@ -35,6 +36,8 @@ import {
   type ChannelVisibilityKind,
   ICON_BUTTON,
   LINK,
+  OUTLINE_BUTTON,
+  PRESSED_BUTTON,
   TONE,
   Working,
   PAGE_NOTICE,
@@ -43,6 +46,7 @@ import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { KeepOpenButton, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { Tip } from "./kit.tsx";
+import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
 import { bringIntoView } from "./focusMessage.ts";
 import {
   copySelfMentionHandle,
@@ -52,6 +56,7 @@ import {
   MessageReceiptsDialog,
   OriginTaskChips,
 } from "./MessageList.tsx";
+import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { messageOf, useActors, useChannels, useRuns, useSession, useTimelineTasks } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
@@ -349,6 +354,9 @@ export function Thread({
 
   const rootReceiptsOpenerRef = useRef<HTMLElement | null>(null);
   const [rootReceiptsOpen, setRootReceiptsOpen] = useState(false);
+  // The thread's Links (T-591), in place of its replies, which stay mounted with the draft and where the list was.
+  const [showLinks, setShowLinks] = useState(false);
+  const mayLink = channelId !== undefined && lookOn === undefined && onClose !== undefined;
   const liveRootMessage = root.data ?? undefined;
   const rootHasOwnReceipts = liveRootMessage !== undefined && ownMessageReceipts(liveRootMessage, me.id) !== undefined;
   const onOpenRootReceipts = useCallback((_message: MessageDto, opener?: HTMLElement | null): void => {
@@ -462,6 +470,7 @@ export function Thread({
     </>
   );
   if (!onClose) return content;
+  const listedFrom = currentPushedFrom();
 
   return (
     <SidePane
@@ -485,6 +494,7 @@ export function Thread({
             #{seq}
           </span>
           <ReferencesChip refText={messageRefFor(rootRefTarget, seq, me.handle)} compact enabled={lookOn === undefined} />
+          <ConversationUsageBadge conversationId={threadId} />
           {isArchived && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Archived</span>}
           {lookOn !== undefined && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Read-only</span>}
         </span>
@@ -496,6 +506,18 @@ export function Thread({
               <Working label="An agent is working in this thread" />
               <span className="hidden sm:inline">{working.map((run) => `@${run.agent_handle}`).join(", ")}</span>
             </p>
+          )}
+          {mayLink && (
+            <button
+              type="button"
+              aria-pressed={showLinks}
+              data-thread-links
+              title={showLinks ? "Back to the replies" : "How Tasks flow through this thread"}
+              onClick={() => setShowLinks((now) => !now)}
+              className={`mr-1 ${showLinks ? PRESSED_BUTTON : OUTLINE_BUTTON}`}
+            >
+              Links
+            </button>
           )}
           {channelId && liveRootMessage && (
             <KeepOpenButton compact address={{ parent: lookOn ? channelId : channel, parentId: channelId, seq, threadId, between: lookOn }} />
@@ -516,7 +538,7 @@ export function Thread({
         </>
       }
       backHref={addresses.backHash}
-      backLabel={`Back to ${channel}`}
+      backLabel={listedFrom !== undefined ? backLabelFor(listedFrom) : `Back to ${channel}`}
       maximized={maximized}
       maximizeLabel="Maximize thread"
       restoreLabel="Restore thread width"
@@ -525,7 +547,8 @@ export function Thread({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
-      {content}
+      {showLinks && mayLink && <LazyTaskLinksSlot center={`${channelId}:${seq}`} name={`the thread under message ${seq} of ${channel}`} />}
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${showLinks && mayLink ? "hidden" : ""}`}>{content}</div>
     </SidePane>
   );
 }

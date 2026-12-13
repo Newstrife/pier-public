@@ -4,6 +4,23 @@
  * An agent in a channel is on standby there unless it watches it: then a person's new message there wakes it,
  * whoever the message names. On standby, a mention, a Task, or a reply in a thread it follows wakes it. Following a
  * thread is the same switch for a thread: an agent follows one it wrote in or was named in, until it stops.
+ *
+ * Standby is the default, and what an agent has when it joins a channel. A watching agent is woken (0 to N of them per
+ * message) only by a person's top-level message posted after it began to watch (`conversation_members.watch_from_seq`);
+ * watching again does not move that start. A top-level message by an agent wakes no watcher, and the hop limit holds
+ * as always. When a thread is made, the root message's author and everyone it mentions follow it; being mentioned
+ * there again, or posting there, follows it again. A thread followed again does not wake for the replies said while it
+ * was not (`read_states.replies_wake_after_seq`): they stay unread, with no catch-up wake. Removing an agent from a
+ * channel drops its watching with the membership.
+ *
+ * The one switch is `pier watch <channel|thread> [@handle] [--off]` (`POST /api/conversations/:target/watch`). For a
+ * channel it acts only on an agent already in it: joining is the add-member operation, never a side effect of this,
+ * above all in private channels. For a thread it acts on people too; a thread not followed no longer reaches the
+ * inbox, but `pier read` still reads it. An agent sets its own. An owner sets it for any agent: the channel or thread
+ * is looked up among what that agent sees, so private channels the owner is not in work too; `@handle:<seq>` alone is
+ * looked up among the owner's own direct conversations, the agent's own are named by id, and the answer names the
+ * thread by id when the owner does not see it. An admin agent sets another agent's watching of a channel only, in
+ * channels both of them see, never a thread, and each change leaves a record in the channel (§4.5 item 6).
  */
 
 import { and, asc, eq, isNull, sql } from "drizzle-orm";

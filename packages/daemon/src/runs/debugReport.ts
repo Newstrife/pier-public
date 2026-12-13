@@ -1,7 +1,10 @@
 /**
  * `pier debug report` on this machine (T-62; `@pier/shared/protocol`'s debugReport.ts says what a report is for
- * and what it may hold). The server gives what it knows of the agent; the daemon adds the versions, the Run's
- * runtime session where that may be named, and the codes of what went wrong in the agent's Runs here.
+ * and what it may hold). The server gives what it knows of the agent; the daemon adds the versions (its own, and
+ * fields picked from the server's `/api/version`), the Run's runtime session where that may be named, and the codes of
+ * what went wrong in the agent's Runs here, kept in memory per agent (debugLog.ts). The whole is held to 64 KB
+ * (`DEBUG_REPORT_BYTE_LIMIT`): past that, entries are dropped from the end of the longest list and it is marked
+ * `truncated`.
  *
  * A report holds no free text at all, not even the agent's own words: a description may repeat what the agent
  * read in a direct conversation, and no pattern tells that from any other sentence. The agent says what went

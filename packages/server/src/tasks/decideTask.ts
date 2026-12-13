@@ -1,4 +1,17 @@
-/** A person approves, or declines, what a Task waits for (docs/DESIGN.md §8, item 2). */
+/**
+ * A person approves, or declines, what a Task waits for (docs/DESIGN.md §8, item 2). Only for a Task waiting on
+ * `approval`, and only by the owner, whom every approval waits for; never by an agent. Reached by
+ * `POST /api/tasks/:ref/approve|decline {note?, waiting_event_id?}`, `pier task approve|decline T-n [note]` and the
+ * Approve / Decline buttons on the Web Task page. A `waiting_event_id` must be the Task's current one, checked under
+ * the Task's lock, or the decision gets `409`, so a tap on a stale card is refused; the Web always sends the event it
+ * displays.
+ *
+ * Each decision is a row of `task_decisions` (`decision`: `approved` / `declined`): the Task, the request text (its
+ * `waiting_note` at the time), the requester (its assignee at the time), who decided, when, and a note (a condition
+ * when approving, a reason when declining). Either way the Task returns to `in_progress`, the workroom gets
+ * `approved: <request>` or `declined: <request> (reason: …)`, and the assignee is woken; after a decline it finds
+ * another way. Resuming the Task directly also returns it to work, but is not a decision and leaves no record.
+ */
 
 import { eq } from "drizzle-orm";
 

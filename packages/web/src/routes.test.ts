@@ -346,6 +346,16 @@ describe("Doc section links and same-origin hash normalization", () => {
     expect(placeFromHash("#/d/D-7?other=1")).toEqual({ kind: "doc", ref: "D-7" });
   });
 
+  it("carries the heading a section link names beside its number (T-556)", () => {
+    const hash = hashForDoc("D-46", "§7", " 4. 提议 ");
+    expect(hash).toBe("#/d/D-46?section=%C2%A77&heading=4.+%E6%8F%90%E8%AE%AE");
+    expect(placeFromHash(hash)).toEqual({ kind: "doc", ref: "D-46", section: "§7", heading: "4. 提议" });
+    expect(hashForDoc("D-46", "§7", " ")).toBe("#/d/D-46?section=%C2%A77");
+    // A heading without a section is no section link.
+    expect(hashForDoc("D-46", undefined, "4. 提议")).toBe("#/d/D-46");
+    expect(placeFromHash("#/d/D-46?heading=x")).toEqual({ kind: "doc", ref: "D-46" });
+  });
+
   it("normalizes same-origin workspace URLs to internal fragments without intercepting /p/ or external origins", () => {
     const origin = "https://pier.example.com";
     expect(internalHashFromHref("#/d/D-7?section=共识", origin)).toBe("#/d/D-7?section=共识");
@@ -384,7 +394,10 @@ describe("a Task's Flow (?v=flow, T-250)", () => {
   it("opens a Task's page on its Flow, and only a Task's", () => {
     expect(hashForTaskView("t-42", "flow")).toBe("#/t/T-42?v=flow");
     expect(hashForTaskView("T-42", "conversation")).toBe(hashForTarget("T-42"));
-    expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42", flow: true });
+    expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42", view: "flow" });
+    expect(placeFromHash("#/t/T-42?v=links")).toEqual({ kind: "conversation", target: "T-42", view: "links" });
+    expect(placeFromHash("#/t/T-42?v=other")).toEqual({ kind: "conversation", target: "T-42" });
+    expect(hashForTaskView("t-42", "links")).toBe("#/t/T-42?v=links");
     expect(placeFromHash("#/t/D-12?v=flow")).toEqual({ kind: "conversation", target: "D-12" });
     expect(placeFromHash("#/t/T-42?v=other")).toEqual({ kind: "conversation", target: "T-42" });
   });

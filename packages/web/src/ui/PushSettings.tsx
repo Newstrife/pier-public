@@ -22,7 +22,8 @@ export interface DeviceNotificationsState {
   setChimeEnabled(next: boolean): void;
   previewChime(): void;
   resetDraft(): void;
-  save(disable: boolean): Promise<void>;
+  /** Turns notifications off, or on with `previewChoice` (the draft preview when absent). */
+  save(disable: boolean, previewChoice?: boolean): Promise<void>;
 }
 
 /**
@@ -105,7 +106,7 @@ export function useDeviceNotifications(): DeviceNotificationsState {
   }, [savedPreview]);
 
   const save = useCallback(
-    async (disable: boolean) => {
+    async (disable: boolean, previewChoice?: boolean) => {
       if (!key) return;
       setBusy(true);
       setError("");
@@ -119,9 +120,11 @@ export function useDeviceNotifications(): DeviceNotificationsState {
           setSavedPreview(DEFAULT_PUSH_PREVIEW);
           setPreview(DEFAULT_PUSH_PREVIEW);
         } else {
-          await configurePush(api, me.id, key, preview);
+          const chosen = previewChoice ?? preview;
+          await configurePush(api, me.id, key, chosen);
           setEnabled(true);
-          setSavedPreview(preview);
+          setSavedPreview(chosen);
+          setPreview(chosen);
         }
       } catch (e) {
         setError(messageOf(e));

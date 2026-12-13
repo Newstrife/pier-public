@@ -446,6 +446,74 @@ describe("an agent asked in a Task it read from another session (T-467)", () => 
   }, 120_000);
 });
 
+describe("an agent that looks at its Task from another session while the Task's session is at work (T-68, T-572)", () => {
+  it("can speak there after reading it page by page, and the Task's session is still given what it looked at, once", async () => {
+    let taskAtWork = false;
+    let scopeChanged = false;
+    let looked = false;
+    let sentFromDm: Awaited<ReturnType<AgentTurn["pier"]>> | undefined;
+    const pages: string[] = [];
+    // The turns of the Task's session that were given the change of scope.
+    const givenInTask: string[] = [];
+    stack = await startStack({
+      agent: async (agent) => {
+        const ref = /<pier-task ref="(T-\d+)"/.exec(agent.turn.input)?.[1] ?? /<pier-messages conversation="(T-\d+)"/.exec(agent.turn.input)?.[1];
+        if (ref !== undefined) {
+          if (agent.turn.input.includes("Scope change")) givenInTask.push(agent.turn.input);
+          if (taskAtWork) return;
+          await agent.pier("task", "claim", ref);
+          taskAtWork = true;
+          // At work until the other session has looked, as sam's T-68 session was.
+          await eventually(async () => (looked ? true : undefined), "the other session to look at the Task", 60_000);
+          return;
+        }
+        // In the direct conversation: it looks at the Task a message at a time, as the hint says to go on.
+        const taskRef = /T-\d+/.exec(agent.turn.input)?.[0] ?? "";
+        await eventually(async () => (scopeChanged ? true : undefined), "the change of scope", 30_000);
+        let page = await agent.pier("read", taskRef, "--unread", "--limit", "1");
+        pages.push(page.stdout);
+        for (let after = /--after (\d+)/.exec(page.stdout)?.[1]; after !== undefined; after = /--after (\d+)/.exec(page.stdout)?.[1]) {
+          page = await agent.pier("read", taskRef, "--after", after, "--limit", "1");
+          pages.push(page.stdout);
+        }
+        sentFromDm = await agent.pier("send", taskRef, "Seen from my direct conversation; the Task's session has it.");
+        looked = true;
+      },
+    });
+    const { workspace } = stack;
+    const lead = await stack.database.db.transaction((tx) => createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude" }));
+    const created = await stack.asOwner("task", "create", "Import the old data", "--assign", `@${workspace.agent.handle}`);
+    const ref = /^Created (T-\d+)/m.exec(created.stdout)?.[1] ?? "";
+    await eventually(async () => (taskAtWork ? true : undefined), "the Task's session to be at work", 30_000);
+
+    // Another agent narrows the scope while the Task's session is at work: its messages wait for the turn to end.
+    const leadActor = { id: lead.id, kind: "agent", handle: lead.handle, role: "member" } as const;
+    await stack.database.db.transaction(async (tx) => {
+      await sendMessage(tx, leadActor, ref, { content: "Scope change: leave the importer out.", force: true }, undefined);
+      await sendMessage(tx, leadActor, ref, { content: "Scope change: and the exporter.", force: true }, undefined);
+    });
+    scopeChanged = true;
+    expect((await stack.asOwner("send", `@${workspace.agent.handle}`, `How is ${ref} going?`)).code).toBe(0);
+
+    await eventually(async () => (givenInTask.length > 0 ? true : undefined), "the Task's session to be given the change", 60_000);
+    await untilQuiet();
+    for (let pass = 0; pass < 5; pass += 1) await stack.server.orchestrator.reconcile();
+    await untilQuiet();
+
+    // A message a page: the Task's own events first, then the two changes, each page saying how to go on but the last.
+    const shown = pages.map((page) => /^\[\d+\] @\S+(?: \(event\))?  [^\n]+\n  │ (.*)$/m.exec(page)?.[1]);
+    expect(shown.slice(-2)).toEqual(["Scope change: leave the importer out.", "Scope change: and the exporter."]);
+    expect(pages.slice(0, -1).every((page) => page.includes(`\`pier read '${ref}' --after`))).toBe(true);
+    expect(pages.at(-1)).not.toContain("--after");
+    // Looking was enough for the Freshness Gate: the message went on the first try.
+    expect(sentFromDm?.code, sentFromDm?.stderr).toBe(0);
+    // Given both, in one turn, and not again.
+    expect(givenInTask).toHaveLength(1);
+    expect(givenInTask[0]).toContain("Scope change: leave the importer out.");
+    expect(givenInTask[0]).toContain("Scope change: and the exporter.");
+  }, 120_000);
+});
+
 describe("a Run's transcript", () => {
   it("shows its owner what the agent was given and did, kept by the daemon past a restart, and not to the agent, a member", async () => {
     let refused: Awaited<ReturnType<AgentTurn["pier"]>> | undefined;

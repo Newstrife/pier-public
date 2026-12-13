@@ -11,9 +11,11 @@ import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { CHIP, LINK, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
+import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { messageOf, useActors, useRuns, useSession } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
+import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
 import { TaskFlow } from "./TaskFlow.tsx";
 import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
@@ -173,6 +175,7 @@ export function TaskPane({
               {statusLabel(task)}
             </span>
             <ReferencesChip refText={task.ref} compact />
+            <ConversationUsageBadge conversationId={conversationId} />
           </>
         ) : undefined
       }
@@ -233,6 +236,8 @@ export function TaskPane({
       <TaskSidebarContext value={onOpenTask}>
         {shown === "flow" ? (
           <TaskFlow taskRef={upperRef} inSidebar />
+        ) : shown === "links" ? (
+          <LazyTaskLinksSlot center={upperRef} />
         ) : timeline.data !== undefined ? (
           <>
             <MessageList

@@ -10,6 +10,25 @@
  * without the limit. Which limit held is worked out for each agent: what happened
  * to a Task wakes its agent further along than chat (`taskWakeDepthLimit`), so
  * one brief can wake whoever has the Task and not the third agent it names.
+ *
+ * It covers a message, a Task change (assignment, handover, approval, an
+ * upstream Task completing) and a Doc comment that would have woken an agent
+ * and did not, only because `wake_depth` reached the limit. It shares the rule
+ * `wouldWake` with `needsAgent` (runs/wake.ts), and `isTaskChangeFor` decides
+ * per (message, agent) pair which limit applies. Nothing is said for a message
+ * that would wake nobody, for an `@` mention of a person, or below the limit;
+ * a resend with the same idempotency key leaves no second line.
+ *
+ * ① The sender's receipt carries `not_woken: {handles, hop, limit, task_limit}`,
+ * where `limit` is the one that held: L before hop 4L, 4L from there on. The CLI
+ * words it ("@x is not woken by it: this is hop 5 since a person's message, and
+ * from hop 4 on what agents say wakes no agents; changes to Tasks ... still do
+ * below hop 16", from hop 16 "nothing agents do wakes an agent, changes to Tasks
+ * included"), and with an older server that sends no `task_limit` says "from
+ * hop 4 on agents wake no agents". ② The conversation gets an event people see,
+ * "did not wake @x with [12]: …", which wakes nobody and is not unread. The wake
+ * trace (`not_woken` in `wake_traces`) records `{hop, limit, task_limit}` in its
+ * `detail`, and the page says from it which limit held.
  */
 
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";

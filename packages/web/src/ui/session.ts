@@ -18,7 +18,7 @@ import type {
 import { ACTIVITY_PAGE_SIZE } from "../activityFeed.ts";
 import type { Api, DocsQuery } from "../api/client.ts";
 import type { DocEditDraftStore } from "../docs/docEditDrafts.ts";
-import { originMessageBatches, projectedTaskRefBatches } from "../messages/activity.ts";
+import { originMessageBatches, timelineTaskRefBatches } from "../messages/activity.ts";
 import type { DraftStore } from "../messages/drafts.ts";
 import { catchUpLookedOn } from "../messages/timelineStore.ts";
 import {
@@ -70,6 +70,8 @@ export interface Session {
   readonly offline: boolean;
   reportNetworkFailure(): void;
   signOut(): void;
+  /** This page signed in again under a new key: open the workspace anew under it, keeping saved drafts. */
+  signedInAgain(actor: MeResponse["actor"]): void;
 }
 
 export const SessionContext = createContext<Session | undefined>(undefined);
@@ -187,6 +189,12 @@ export function useAgentUsage(handle: string, period: UsagePeriod, group: string
   });
 }
 
+/** Asks the computers to read transcripts, so it is not refreshed with every change of Runs, nor tried again. */
+export function useAgentMcp(handle: string, enabled: boolean) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["agent-mcp", handle], queryFn: () => api.agentMcp(handle), enabled, retry: false, staleTime: 60_000 });
+}
+
 export function useAgentReview(period: ReviewPeriod) {
   const { api } = useSession();
   return useQuery({
@@ -264,6 +272,18 @@ export function useTaskDay(span: { readonly since: string; readonly until: strin
     queryFn: () => api.taskDay(span),
   });
 }
+/**
+ * The Docs a day changed and the owners' decisions in it (T-558). Under `["tasks", ...]`, so a change to any Task reads
+ * it again; today's is read again each minute besides, for Doc changes.
+ */
+export function useDayRecords(span: { readonly since: string; readonly until: string }, live: boolean) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["tasks", "day-records", span.since, span.until],
+    queryFn: () => api.dayRecords(span),
+    refetchInterval: live ? 60_000 : false,
+  });
+}
 /** How the Task went (T-250). Under `["tasks", ...]`, so a change to any Task reads it again. */
 /**
  * Who reached whom since `since` (T-251): read when the page asks, kept as it was until it asks again. `asOf` is
@@ -315,7 +335,7 @@ export function useTaskRefQueries(batches: readonly (readonly string[])[]) {
 
 /**
  * Visible Tasks tied to `messages` — both those created from a message in the
- * list (`tasksByOrigin`) and those named by projections in it (`tasksByRef`).
+ * list (`tasksByOrigin`) and those named by projections and releases in it (`tasksByRef`).
  * Kept under the `["tasks", ...]` query key prefix so `task:updated` refreshes
  * every open or closed Task regardless of the board's newest-30 window.
  */
@@ -325,7 +345,7 @@ export function useTimelineTasks(messages: readonly MessageDto[]): {
 } {
   const { api } = useSession();
   const originBatches = useMemo(() => originMessageBatches(messages), [messages]);
-  const refBatches = useMemo(() => projectedTaskRefBatches(messages), [messages]);
+  const refBatches = useMemo(() => timelineTaskRefBatches(messages), [messages]);
   const open = useTasks("open").data?.tasks;
   const waitingOnMe = useTasksWaitingOnMe().data?.tasks;
   const closed = useTasks("closed").data?.tasks;

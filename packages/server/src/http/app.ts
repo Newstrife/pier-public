@@ -136,7 +136,6 @@ import { getInbox, parseActivityCursor } from "../inbox/getInbox.ts";
 import { readMessages } from "../messages/readMessages.ts";
 import { readReceipts, type ReceiptChanges } from "../messages/receipts.ts";
 import { servePushSettings } from "../push/routes.ts";
-import { findRefs, refsQuerySchema } from "../refs/refs.ts";
 import { search } from "../search/search.ts";
 import { sendMessage, type SeenCursor } from "../messages/sendMessage.ts";
 import { getAgentMemory, getAgentMemoryCommit, getAgentMemoryFile, getAgentMemoryLog } from "../memory/memoryBrowser.ts";
@@ -163,9 +162,12 @@ import { loadManual, manualIndex, type ManualTopic } from "../manual/manual.ts";
 import { readChangelog, type RuntimeRelease } from "../release.ts";
 import { apiV1 } from "./apiV1.ts";
 import { serveCollab } from "./collabRoutes.ts";
+import { serveAgentMcp } from "./agentMcpRoutes.ts";
+import { serveConversationUsage } from "./conversationUsageRoutes.ts";
 import { serveDocs } from "./docsRoutes.ts";
 import { serveSaved } from "./savedRoutes.ts";
 import { serveSidebar } from "./sidebarRoutes.ts";
+import { serveRefs } from "./refsRoutes.ts";
 import { serveTaskDay } from "./taskDayRoutes.ts";
 import { serveInstallScript } from "../install/installScript.ts";
 import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
@@ -372,8 +374,8 @@ export function createApp({
     return markdown(c, topic.body);
   });
   app.on(...apiV1.getMe.route, (c) => {
-    const { id, handle, kind, role, avatarSeed } = c.var.actor;
-    const body: MeResponse = { actor: { id, handle, kind, role, avatar_seed: avatarSeed ?? null } };
+    const { id, handle, kind, role, avatarSeed, sessionExpiresAt: ends } = c.var.actor;
+    const body: MeResponse = { actor: { id, handle, kind, role, avatar_seed: avatarSeed ?? null }, ...(ends && { session_expires_at: ends.toISOString() }) };
     return c.json(body);
   });
   app.on(...apiV1.updateMe.route, smallBody, async (c) => {
@@ -672,7 +674,7 @@ export function createApp({
   });
 
   app.get("/api/search", async (c) => c.json(await search(db, c.var.actor, valid(parseWith(searchQuerySchema, c.req.query())))));
-  app.get("/api/refs", async (c) => c.json(await findRefs(db, c.var.actor, valid(parseWith(refsQuerySchema, c.req.query())))));
+  serveRefs(app, { db });
 
   const tellReceipts = (changes: ReceiptChanges): void => {
     for (const conversationId of changes) onReceiptsChanged?.(conversationId);
@@ -847,6 +849,8 @@ export function createApp({
 
   serveCollab(app, { db, now, release });
   serveSaved(app, { db });
+  serveConversationUsage(app, { db, runLogs });
+  serveAgentMcp(app, { db, runLogs });
   serveSidebar(app, { db, onChannelsChanged, onActorsChanged, onDocChanged });
   serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, publicPreviewOptions, notWokenBy });
 

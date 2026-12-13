@@ -1,7 +1,7 @@
-import { createDecipheriv, createECDH, hkdfSync, randomBytes, randomUUID, type ECDH } from "node:crypto";
+import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { SESSION_COOKIE, SESSION_KEY_HEADER, type TaskPush } from "@pier/shared/protocol";
+import { SESSION_COOKIE, SESSION_KEY_HEADER, type PierPush } from "@pier/shared/protocol";
 import { sessionHash, startWebSession } from "../auth/webSessions.ts";
 import { createActor, createConversation, createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "../db/testing.ts";
 import { conversationMembers, pushDeliveries, pushSubscriptions, webSessions } from "../db/schema.ts";
@@ -9,26 +9,11 @@ import { createApp } from "../http/app.ts";
 import { apiClient } from "../http/testing.ts";
 import { deliverNextPush } from "./delivery.ts";
 import { MAX_INSTALLATIONS_PER_ACTOR, MAX_INSTALLATIONS_PER_SESSION } from "./subscriptions.ts";
-
-const endpointFor = (id: string) => `https://web.push.apple.com/${id}`;
+import { endpointFor, openRecord } from "./testing.ts";
 
 let server: RealPgDatabase;
 beforeAll(async () => { server = await createRealPgDatabase(); });
 afterAll(async () => { await server?.drop(); });
-
-// A browser receives a single aes128gcm record (RFC 8291). Only its private key opens it.
-function openRecord(body: Buffer, curve: ECDH, auth: Buffer): TaskPush {
-  const sender = body.subarray(21, 21 + body[20]!);
-  const secret = curve.computeSecret(sender);
-  const ikm = hkdfSync("sha256", secret, auth, Buffer.concat([Buffer.from("WebPush: info\0"), curve.getPublicKey(), sender]), 32);
-  const salt = body.subarray(0, 16);
-  const derive = (label: string, length: number) => Buffer.from(hkdfSync("sha256", Buffer.from(ikm), salt, Buffer.from(`Content-Encoding: ${label}\0`), length));
-  const decipher = createDecipheriv("aes-128-gcm", derive("aes128gcm", 16), derive("nonce", 12));
-  decipher.setAuthTag(body.subarray(-16));
-  const plain = Buffer.concat([decipher.update(body.subarray(21 + sender.length, -16)), decipher.final()]);
-  expect(plain.at(-1)).toBe(2);
-  return JSON.parse(plain.subarray(0, -1).toString("utf8")) as TaskPush;
-}
 
 it("delivers the current request once per eligible installation and rechecks transfer, access and sign-out", async () => {
   const { db } = server.connect();
@@ -64,7 +49,7 @@ it("delivers the current request once per eligible installation and rechecks tra
   const task = (await api.createTask(ws.owner, { title: "Review", assignee: ws.agent.handle, home: `#${room.name}` })).body.task;
   const change = async (body: object) => expect((await api.updateTask(ws.agent, task.ref, body)).status).toBe(200);
   await change({ status: "in_progress" });
-  const received: TaskPush[] = [];
+  const received: PierPush[] = [];
   let status = 201;
   const transport: typeof fetch = async (url, init) => {
     const recipient = [phone, tablet].find(d => d.endpoint === url)!;
@@ -94,11 +79,14 @@ it("delivers the current request once per eligible installation and rechecks tra
   expect(received.find(p => p.installation === tablet.installation)?.body).toBe("🚀".repeat(80));
   expect(received.every(p => p.actorId === ws.owner.id && p.ref === task.ref && p.badge === 1)).toBe(true);
 
-  await change({ waiting_on: "answer", waiting_note: "Which release?" });
+  await change({
+    waiting_on: "answer", waiting_note: "Which release?",
+    waiting_questions: [{ text: "Ship it?", detail: "**Release notes**\n".repeat(100), options: [{ text: "Yes" }, { text: "No" }] }],
+  });
   expect((await app.request("/auth/logout", { method: "POST", headers: phone.headers })).status).toBe(200);
   await drain();
   expect(received).toHaveLength(3);
-  expect(received[2]).toMatchObject({ title: `@${ws.agent.handle} requests an answer · ${task.ref}`, installation: tablet.installation });
+  expect(received[2]).toMatchObject({ title: `@${ws.agent.handle} requests an answer · ${task.ref}`, body: "Which release?", installation: tablet.installation });
   await change({ waiting_note: "Is it ready?" });
   await db.delete(conversationMembers).where(and(eq(conversationMembers.actorId, ws.owner.id), eq(conversationMembers.conversationId, room.id)));
   await drain();

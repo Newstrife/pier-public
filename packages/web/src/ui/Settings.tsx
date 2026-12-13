@@ -1,17 +1,20 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
 import { MAX_IDLE_STOP_MINUTES, type RunnerDto, type RunnersResponse } from "@pier/shared/protocol";
 import { idleDefaultNote, parseIdleMinutes } from "../manage/idleStop.ts";
+import { formatBootTimingLog, getBootTimingLog, subscribeBootTiming } from "../pwa/bootTiming.ts";
+import { pushOutcomeText } from "../pwa/pushOutcomeText.ts";
 import { hashForManageSection } from "../routes.ts";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import {
   ALERT, Avatar, BackLink, FIELD, FIELD_HELP, FIELD_LABEL, HEADER, Icon, OUTLINE_BUTTON, PAGE_TITLE, PRESSED_BUTTON, PRIMARY_BUTTON,
 } from "./bits.tsx";
-import { toasts } from "./kit.tsx";
+import { reportFailure, toasts } from "./kit.tsx";
 import { NOTE } from "./ManageShared.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
+import { formatFullDateTime } from "../time.ts";
 import { DisplayTimeZoneSection } from "./TimeZoneSettings.tsx";
 
 const ROW = "flex flex-wrap items-center justify-between gap-x-5 gap-y-2 py-3";
@@ -43,6 +46,7 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
             <div className={GROUP}>
               <DisplayTimeZoneSection />
               <DeviceNotifications state={notifications} />
+              <StartupTiming />
             </div>
           </section>
           {me.role === "owner" && me.kind === "human" && (
@@ -54,6 +58,38 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
         </div>
       </div>
     </>
+  );
+}
+
+const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** How long the last page loads on this device took (T-579); kept only in this browser. */
+function StartupTiming() {
+  const log = useSyncExternalStore(subscribeBootTiming, getBootTimingLog);
+  const last = log.boots.at(-1);
+  const copy = () => {
+    const text = formatBootTimingLog(log, (at) => formatFullDateTime(new Date(at).toISOString()));
+    if (navigator.clipboard?.writeText === undefined) {
+      reportFailure("Could not copy the startup timing", "Clipboard access is not available in this browser.");
+      return;
+    }
+    void navigator.clipboard.writeText(text).then(
+      () => toasts.add({ title: "Copied the startup timing", timeout: 2500 }),
+      (failure: unknown) => reportFailure("Could not copy the startup timing", messageOf(failure)),
+    );
+  };
+  return (
+    <div className={ROW}>
+      <div className="min-w-48 flex-1">
+        <h3 className="font-semibold">Startup timing</h3>
+        <p className={FIELD_HELP}>
+          {last === undefined
+            ? "No page loads recorded on this device yet."
+            : `Last load: readable after ${last.readable === null ? "more than 30 s" : `${(last.readable / 1000).toFixed(1)} s`}. Kept on this device only: ${count(log.boots.length, "load")}, ${count(log.resumes.length, "return")} from the background.`}
+        </p>
+      </div>
+      <button type="button" className={OUTLINE_BUTTON} disabled={last === undefined} onClick={copy}>Copy</button>
+    </div>
   );
 }
 
@@ -86,7 +122,7 @@ function DeviceNotifications({ state }: { readonly state: DeviceNotificationsSta
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-48 flex-1">
             <h3 id="settings-push" className="font-semibold">Device notifications</h3>
-            <p className={FIELD_HELP}>Get a push notification when a Task needs your answer or approval.</p>
+            <p className={FIELD_HELP}>Get a push notification when a Task needs your answer or approval, or a message mentions you (in a Task, while it is open), is sent to you directly, or replies to your Doc comment.</p>
           </div>
           {state.supported && (
             <button
@@ -124,9 +160,17 @@ function DeviceNotifications({ state }: { readonly state: DeviceNotificationsSta
           <p className={FIELD_HELP}>Push is unavailable here. On iPhone or iPad, add Pier to your Home Screen and open it there.</p>
         )}
         {state.error !== "" && <p role="alert" className={ALERT}>{state.error}</p>}
+        <PushOutcomeSummary />
       </section>
     </>
   );
+}
+
+/** How this person's notifications fared lately on all their devices: shown with them off on this one too. */
+function PushOutcomeSummary() {
+  const { api } = useSession();
+  const { data } = useQuery({ queryKey: ["push-outcomes"], queryFn: () => api.pushOutcomes() });
+  return data === undefined ? null : <p className={FIELD_HELP} data-push-outcomes>{pushOutcomeText(data)}</p>;
 }
 
 function IdleTimers() {

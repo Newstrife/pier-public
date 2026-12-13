@@ -396,7 +396,7 @@ export function subscribeDesktopSidebarLayout(onChange: () => void, win: MatchMe
   return () => media.removeEventListener("change", onChange);
 }
 
-// Leave at least 37rem for the reader between a 15rem sidebar and a 20rem comments column.
+// At 72rem, the default sidebar and 20rem comments column leave 34rem for the reader.
 const SIDE_COMMENTS_QUERY = "(min-width: 72rem)";
 export function isDocSideCommentsLayout(win: MatchMediaWindowLike = window): boolean {
   return win.matchMedia?.(SIDE_COMMENTS_QUERY).matches ?? true;

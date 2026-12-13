@@ -1,11 +1,15 @@
 /**
  * A Doc's blocks, and who last changed each (docs/DESIGN.md §4.3).
  *
- * Blocks are cut from the Markdown syntax tree at the offsets of its nodes,
- * never at blank lines, so a fenced code block or a nested list stays whole and
- * the text is kept exactly as written. Lists and tables are cut one level
- * further, an item or a row each: people change one item of a list, and
- * whoever wrote the others should keep them.
+ * Blocks are cut from the Markdown syntax tree (`unified` + `remark-parse`) at each top-level node's
+ * `position.start.offset .. end.offset`, never at blank lines (`\n\n`), so a fenced code block or a nested list
+ * stays whole and the text is kept exactly as written. Lists and tables are cut one level further, an item or a
+ * row each: people change one item of a list, and whoever wrote the others should keep them.
+ *
+ * Who last changed each block is materialized in `doc_versions.block_blame` as `[{ sha1, author_id, ver }]`.
+ * A block whose text is unchanged inherits its entry from the version before, matched by `sha1`, so deciding
+ * who wrote what needs only the latest version's row, read under the Doc's lock. That is what the guard against
+ * an agent's whole-Doc submit overwriting others' blocks reads (`merge.ts`, `changeDoc.ts`).
  */
 
 import { createHash } from "node:crypto";

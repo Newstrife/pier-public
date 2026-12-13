@@ -1,17 +1,36 @@
 /**
  * `pier search`: the messages and the Docs an actor can see that contain every
  * word of a query, the best match first (docs/DESIGN.md §8, item 13). A Doc
- * matches by its title and its latest text.
+ * matches by its title and the body of its latest version only, and comes with
+ * up to 3 matching lines, each cut to 200 characters.
  *
- * Each word is matched with `ILIKE` as a substring, case-insensitively. That
- * finds Chinese text, which PostgreSQL's full-text search does not cut into
- * words, at the cost of an index: at a single owner's scale a scan is fine.
+ * `GET /api/search?q=&in=&folder=&limit=&sort=` and `pier search <words...>
+ * [--in <target>] [--folder <folder>] [--limit n] [--sort newest]` search
+ * messages (those in Doc and Task conversations included) and Docs. With `in` a
+ * conversation, only Docs of that conversation and Docs whose Home is there are
+ * searched. With `folder`, only Docs in that folder or under it (DESIGN §4.3
+ * item 4) and messages in their own conversations; with both, what both allow.
+ * 20 of each by default and at most 100. Visibility follows the rule for
+ * reading messages. Searching is not reading: it moves no read cursor and does
+ * not count as "seen" for the Freshness Gate.
  *
- * The best match is ranked by BM25 over the same substrings: a word counts as
- * often as it occurs, and the rarer it is among what the actor can see where
- * the search looks, the more it weighs. No text is cut into words or stored
- * again. Scores are put into hundredths of the most a query can score, and
- * within one hundredth the newer comes first.
+ * The query is split on whitespace and each word is matched with `ILIKE` as a
+ * substring, case-insensitively (`%`, `_` and `\` literal); every word must
+ * occur. That finds Chinese text, which PostgreSQL's full-text search does not
+ * cut into words, so nothing here may assume word segmentation; the cost is an
+ * index, and at a single owner's scale a scan is fine. There is no index and
+ * nothing is stored for searching: no column, no word list, no backfill.
+ *
+ * The best match is ranked (T-247) by BM25 over the same substrings: a word's
+ * term frequency is the times it occurs, case-insensitively, and its document
+ * frequency, the count of texts and their average length are taken over what
+ * the actor can see within `in` and `folder`, so nothing hidden sways the order.
+ * k1 = 1.2 and b = 0.5. A Doc's text is its title and its latest version, a word
+ * in the title counting twice. A score is put into hundredths of the most the
+ * query can score (`(k1 + 1) × Σ idf`); within one hundredth the newer message
+ * (the later changed Doc) comes first, then the higher id or number.
+ * `sort=newest` keeps the plain order: messages newest first, Docs highest
+ * number first.
  */
 
 import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";

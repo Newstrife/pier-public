@@ -348,6 +348,7 @@ async function read({ client, show }: Context, args: string[]): Promise<number> 
   // Paging on through a conversation repeats neither the message asked about nor what refers to it. A Task, a Doc
   // and a thread's message come with what refers to them: the newest, or with --unread what is new since (T-218).
   const paging = values.unread || values.after !== undefined || values.before !== undefined;
+  const wentOn = values.unread === true || values.after !== undefined;
   const refsAsked = values.unread ? "new" : paging ? undefined : "all";
   const withRefs = (page: URLSearchParams): URLSearchParams =>
     refsAsked === undefined ? page : new URLSearchParams([...page, ["refs", refsAsked]]);
@@ -361,7 +362,7 @@ async function read({ client, show }: Context, args: string[]): Promise<number> 
   if (!namesMessage(target)) {
     const ref = parseRef(target);
     const page = await readPage(target, ref?.kind === "task" || ref?.kind === "doc" ? withRefs(query) : query);
-    show(page, (shown) => formatMessages(shown) + refsFooter(shown.refs));
+    show(page, (shown) => formatMessages(shown, wentOn) + refsFooter(shown.refs));
     return EXIT.done;
   }
 
@@ -382,7 +383,7 @@ async function read({ client, show }: Context, args: string[]): Promise<number> 
     }
     // The thread's read keeps where its message's references were last shown.
     const page = await readPage(thread, withRefs(query));
-    show(page, (shown) => `${head}${formatMessages(shown)}${refsFooter(shown.refs)}`);
+    show(page, (shown) => `${head}${formatMessages(shown, wentOn)}${refsFooter(shown.refs)}`);
     return EXIT.done;
   }
   // A message of a Task's workroom, a Doc's conversation or a thread: the message with a few around it.
@@ -394,7 +395,7 @@ async function read({ client, show }: Context, args: string[]): Promise<number> 
     if (values.limit === undefined) query.set("limit", String(MESSAGES_AROUND_REFERENCED));
   }
   const page = await readPage(conversation.target, query);
-  show({ ...page, refs }, (shown) => formatMessages(shown) + footer);
+  show({ ...page, refs }, (shown) => formatMessages(shown, wentOn) + footer);
   return EXIT.done;
 }
 

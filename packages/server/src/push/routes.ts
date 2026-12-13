@@ -2,16 +2,23 @@ import { and, eq, gt } from "drizzle-orm";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
-import { SESSION_COOKIE, SESSION_KEY_HEADER, UUID_PATTERN, type PushSettings } from "@pier/shared/protocol";
+import { SESSION_COOKIE, SESSION_KEY_HEADER, UUID_PATTERN, type PushOutcomes, type PushSettings } from "@pier/shared/protocol";
 import type { Actor } from "../auth/tokens.ts";
 import { sessionHash } from "../auth/webSessions.ts";
 import type { DbPool } from "../db/client.ts";
 import { pushSubscriptions, webSessions } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError } from "../errors.ts";
+import { pushOutcomesOf } from "./outcomes.ts";
 import { activeSubscription, installedIn, instanceKeys, registrationSchema, subscribe } from "./subscriptions.ts";
 
 /** Installed after the standard /api authentication and origin checks. */
 export function servePushSettings(app: Hono<{ Variables: { actor: Actor } }>, db: DbPool): void {
+  // How the person's pushes ended lately, on all their devices: readable with notifications off on this one.
+  app.get("/api/push/outcomes", async c => {
+    if (c.var.actor.kind !== "human") throw new ForbiddenError("Only people receive notifications.");
+    c.header("Cache-Control", "no-store");
+    return c.json<PushOutcomes>(await pushOutcomesOf(db, c.var.actor.id));
+  });
   const path = "/api/push/installations/:installation";
   app.on(["GET", "PUT", "DELETE"], path, bodyLimit({
     maxSize: 8192,

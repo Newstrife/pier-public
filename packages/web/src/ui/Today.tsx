@@ -7,6 +7,7 @@ import { hashForTaskView, hashForToday } from "../routes.ts";
 import { arrangeBoard, waitsOnMe, type HomeFilterValue } from "../tasks/board.ts";
 import { waitAge } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
+import { arrangeRecords, mergeProjects, recordProjects } from "../tasks/todayRecords.ts";
 import { arrangeDay, dayProjects, needsAttention, ROWS_PER_PROJECT, stuckLabel, type DayGroup } from "../tasks/today.ts";
 import { calendarDayKey, daySpan, formatDateKeyDay, formatDateKeyShort, formatFullDateTime, formatHourMinute, shiftDateKey, shortZoneLabel } from "../time.ts";
 import { ALERT, Avatar, BackLink, CHIP, HEADER, Icon, ICON_BUTTON, QUIET_BUTTON, REF, TONE, FILTER_SELECT } from "./bits.tsx";
@@ -18,14 +19,12 @@ import { usePane } from "./PaneContext.ts";
 import { DayMetrics, Hourly, Next, ReportLink, RequestCharts } from "./TodayCharts.tsx";
 import { TodayAgents, TodayComputers } from "./TodayTables.tsx";
 import { TodayDetail } from "./TodayDetail.tsx";
+import { Empty, LIST, NOTE, PANEL, ROW_HOVER, SectionTitle } from "./todayParts.tsx";
+import { TodayRecords } from "./TodayRecords.tsx";
 import "./today.css";
-import { messageOf, useDisplayTimeZone, useNow, useSession, useTaskDay, useRunners, useManagedAgents, useRefreshWhenLimitsEnd } from "./session.ts";
+import { messageOf, useDayRecords, useDisplayTimeZone, useNow, useSession, useTaskDay, useRunners, useManagedAgents, useRefreshWhenLimitsEnd } from "./session.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 
-const PANEL = "min-w-0 rounded-xl border border-ink-200 bg-white shadow-xs dark:border-ink-800 dark:bg-ink-950";
-const NOTE = "text-xs text-ink-500 dark:text-ink-400";
-const LIST = "divide-y divide-ink-100 dark:divide-ink-800";
-const ROW_HOVER = "hover:bg-ink-50 dark:hover:bg-ink-900/60";
 const NOWRAP_CHIP = `${CHIP} whitespace-nowrap`;
 
 /**
@@ -49,12 +48,14 @@ export function Today({ day }: { readonly day?: string | undefined }) {
     return { since: since.toISOString(), until: until.toISOString() };
   }, [key, timeZone]);
   const read = useTaskDay(span);
+  const records = useDayRecords(span, isToday);
   const entries = useMemo(() => read.data?.entries ?? [], [read.data]);
   const view = useMemo(() => arrangeDay(entries, home), [entries, home]);
+  const recordsView = useMemo(() => arrangeRecords(records.data, home), [records.data, home]);
   const projects = useMemo(() => {
-    const listed = dayProjects(entries);
+    const listed = mergeProjects(dayProjects(entries), recordProjects(records.data));
     return home === "all" || listed.some((each) => each.value === home) ? listed : [...listed, { value: home, label: home === "none" ? "No Home" : home }];
-  }, [entries, home]);
+  }, [entries, records.data, home]);
 
   const { sources, open, waiting, agents, actors, runs } = useLiveWork();
   const attention = useMemo(
@@ -88,7 +89,7 @@ export function Today({ day }: { readonly day?: string | undefined }) {
   const machineTable = (inPanel = false) => live && <TodayComputers inPanel={inPanel} runners={runners} runs={current} agents={managed.data?.agents ?? []} now={now} />;
   const releaseTracked = read.data?.release_tracked === true;
   const errors = [
-    { name: "Tasks", query: read }, { name: "Open Tasks", query: open, skip: !isToday },
+    { name: "Tasks", query: read }, { name: "Docs and decisions", query: records }, { name: "Open Tasks", query: open, skip: !isToday },
     { name: "Waiting Tasks", query: waiting, skip: !isToday }, { name: "People", query: actors },
     { name: "Trends", query: trends, skip: !full }, { name: "Usage", query: usage, skip: !full },
     { name: "Runs", query: runs, skip: !live }, { name: "Agents", query: managed, skip: !live },
@@ -223,6 +224,8 @@ export function Today({ day }: { readonly day?: string | undefined }) {
                 ))}
               </section>
             </div>}
+            <TodayRecords view={recordsView} isToday={isToday} zone={timeZone} viewer={me.handle} loading={records.isPending}
+              failed={records.isError} truncated={!!records.data?.truncated} />
             {live && <RequestCharts days={week} />}
             {read.data && (
               <p className={NOTE}>
@@ -284,19 +287,6 @@ const doneNote = (group: DayGroup): string => {
   const prs = new Set(group.entries.flatMap((entry) => entry.merged_prs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`))).size;
   return `${group.entries.length} done${prs > 0 ? ` · ${prs} ${prs === 1 ? "PR" : "PRs"}` : ""}`;
 };
-
-function SectionTitle({ id, title, count, note }: { readonly id: string; readonly title: string; readonly count: number; readonly note?: string | undefined }) {
-  return (
-    <h2 id={id} className="flex scroll-mt-3 flex-wrap items-baseline gap-x-2 px-3 pt-3 pb-2 text-sm font-semibold sm:px-4">
-      {title} <span className={`font-normal tabular-nums ${NOTE}`}>{count}</span>
-      {note !== undefined && <span className={`ml-auto font-normal ${NOTE}`}>{note}</span>}
-    </h2>
-  );
-}
-
-const Empty = ({ text }: { readonly text: string }) => (
-  <p className={`border-t border-ink-100 px-3 py-2 sm:px-4 dark:border-ink-800 ${NOTE}`}>{text}</p>
-);
 
 /** One project's rows, the first `limit` until asked for more. */
 function Group({

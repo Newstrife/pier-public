@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 import {
+  MAX_TASK_NOTE_LENGTH,
   MAX_TASK_WAITING_OPTION_DETAIL_LENGTH,
   MAX_TASK_WAITING_OPTION_LENGTH,
   MAX_TASK_WAITING_OPTIONS,
@@ -28,6 +29,7 @@ export const waitingQuestions = z
   .array(
     z.strictObject({
       text: z.string().trim().min(1).max(MAX_TASK_WAITING_QUESTION_LENGTH),
+      detail: z.string().max(MAX_TASK_NOTE_LENGTH).refine((text) => text.trim() !== "", { message: "The question detail is empty" }).optional(),
       multi: z.literal(true).optional(),
       options: z
         .array(waitingOption)

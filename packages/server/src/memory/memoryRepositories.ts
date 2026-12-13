@@ -7,6 +7,11 @@
  * this file decides who may reach which repository and passes the bytes
  * through. The branch `main` is the one truth of what an agent's memory is:
  * nothing about it is stored in the database.
+ *
+ * Only `info/refs`, `git-upload-pack` and `git-receive-pack` are routed; no file is ever served by path. The
+ * caller gives a Pier API token as the git password, with any user name. Allowed are the agent itself, the
+ * workspace's owner, and the runner token of the agent's default machine; any other runner gets 403. A later
+ * phase may archive object packs to S3 or R2; a FUSE mount such as `s3fs` is never used.
  */
 
 import { execFile, spawn } from "node:child_process";

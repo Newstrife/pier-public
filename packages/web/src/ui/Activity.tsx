@@ -5,25 +5,28 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
 } from "react";
 
 import {
   activityStepForKey,
-  buildHarbourWatchLog,
   DEFAULT_ACTIVITY_FILTER,
   describeActivityHeaderSummary,
   describeEmptyActivityFilter,
   filterActivityRows,
   groupActivityRows,
+  isMentionRequest,
   stepActivityTarget,
   type ActivityFilter,
   type ActivityKindFilter,
-  type HarbourWatchLog,
 } from "../activityFeed.ts";
+import { buildHarbourWatchLog, type HarbourWatchLog } from "../harbourWatch.ts";
 import { buildActivityRows, countRequests } from "../liveActivity.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { ACTIVITY_HASH, hashForTarget, INBOX_HASH } from "../routes.ts";
+import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
+import { openFrom } from "../backTo.ts";
+import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick } from "../routes.ts";
 import {
   Avatar,
   BackLink,
@@ -36,10 +39,11 @@ import {
   LIST_PANEL,
   EMPTY_LIST,
 } from "./bits.tsx";
+import { ActivityMentionRow } from "./ActivityMentionRow.tsx";
 import { ActivityRequestRow } from "./ActivityRequestRow.tsx";
 import { ActivityRow } from "./ActivityRow.tsx";
-import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow } from "./session.ts";
-import { usePane } from "./PaneContext.ts";
+import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession } from "./session.ts";
+import { usePane, widePaneLayout } from "./PaneContext.ts";
 
 export interface ActivityProps {
   readonly taskRef?: string | undefined;
@@ -95,7 +99,11 @@ export function Activity({ taskRef }: ActivityProps) {
   const baseHash =
     typeof location !== "undefined" && location.hash.startsWith(INBOX_HASH) ? INBOX_HASH : ACTIVITY_HASH;
 
-  const [filter, setFilter] = useState<ActivityFilter>(DEFAULT_ACTIVITY_FILTER);
+  const { api } = useSession();
+  // Coming back from a page a row opened on a phone: the same filter, scroll position and row.
+  const [returning] = useState(() => returningActivity(api));
+  const pendingReturn = useRef(returning);
+  const [filter, setFilter] = useState<ActivityFilter>(pendingReturn.current?.filter ?? DEFAULT_ACTIVITY_FILTER);
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     listRef.current?.scrollTo(0, 0);
@@ -120,8 +128,9 @@ export function Activity({ taskRef }: ActivityProps) {
     rowEl.scrollIntoView({ block: "nearest" });
   }, []);
 
+  // By the row's own link, so a mention row opens its Task at the message (`?m=`).
   const openTaskFromList = useCallback(
-    (ref: string, opener: HTMLElement | null) => show(hashForTarget(ref), opener),
+    (href: string, opener: HTMLElement | null) => show(href, opener),
     [show],
   );
 
@@ -175,6 +184,37 @@ export function Activity({ taskRef }: ActivityProps) {
     () => dayGroups.flatMap((group) => group.rows.map((row) => row.target)),
     [dayGroups],
   );
+
+  useLayoutEffect(() => {
+    const visit = pendingReturn.current;
+    const list = listRef.current;
+    // Wait for every part of the list, so the rows stand where they stood when the visit was noted.
+    if (visit === undefined || list === null || !(requestsReady || requestError) || !(ready || incomplete)) return;
+    pendingReturn.current = undefined;
+    list.scrollTop = visit.scrollTop;
+    const row = rowElementsRef.current.get(returnTarget(visit, visibleTargets) ?? "");
+    if (row !== undefined && document.activeElement === document.body) {
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }, [requestsReady, requestError, ready, incomplete, visibleTargets]);
+
+  // On a phone a row other than a Task's opens a whole page: note where Activity stood, and let that page's
+  // back control return here (`backTo.ts`). Task rows open beside the list and need neither.
+  const openOutside = (event: MouseEvent<HTMLDivElement>) => {
+    if (!isPlainLeftClick(event) || widePaneLayout() || listRef.current === null) return;
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[data-activity-target]") : null;
+    const target = link?.dataset.activityTarget;
+    const href = link?.getAttribute("href");
+    if (link == null || target === undefined || link.dataset.activityKind === "task" || !href?.startsWith("#/")) return;
+    rememberActivityVisit(api, {
+      hash: location.hash, filter, target, index: visibleTargets.indexOf(target), scrollTop: listRef.current.scrollTop,
+    });
+    // A request row opens its Doc itself, with the comments shown and its own way back.
+    if (link.closest("[data-request-target]") !== null) return;
+    event.preventDefault();
+    openFrom(href, baseHash);
+  };
 
   const openRowVisible = selected !== undefined && visibleTargets.includes(selected);
   useEffect(() => {
@@ -238,8 +278,18 @@ export function Activity({ taskRef }: ActivityProps) {
   const onlyRequests = filter.onlyRequests === true;
   const hasOlder = activity.hasNextPage && !onlyRequests;
   const requests = dayGroups.find((group) => group.key === "requests")?.rows ?? [];
+  // Questions and Doc comments, then mentions and messages in a box of their own (T-585); `groupActivityRows` orders
+  // them so, which keyboard stepping follows.
+  const questions = requests.filter((row) => !isMentionRequest(row));
+  const mentions = requests.filter(isMentionRequest);
   const timeline = dayGroups.filter((group) => group.key !== "requests");
-  const compact = !requestsReady || requestCount > 3;
+  // Questions and comments keep their room while there are few of them, however many mentions and messages wait too.
+  const compact = !requestsReady || questions.length > 3;
+  const senders = useMemo(
+    () => new Map(actorsQuery.data?.actors.map((actor) => [actor.handle, { agent: actor.kind !== "human", seed: actor.avatar_seed ?? null }])),
+    [actorsQuery.data],
+  );
+  const senderOf = useCallback((handle: string) => senders.get(handle), [senders]);
   const countText = requestsReady ? String(requestCount) : requestCount > 0 ? `${requestCount}+` : "…";
 
   return (
@@ -257,7 +307,7 @@ export function Activity({ taskRef }: ActivityProps) {
           {watchLog && watchLog.atWorkCount > 0 && <WorkingAgents log={watchLog} />}
         </header>
 
-        <div ref={listRef} className="min-h-0 flex-1 scroll-pt-20 overflow-y-auto px-3 pb-4 sm:px-4">
+        <div ref={listRef} onClickCapture={openOutside} className="min-h-0 flex-1 scroll-pt-20 overflow-y-auto px-3 pb-4 sm:px-4">
           <div className="@container">
             <div className="sticky top-0 z-10 mb-1 bg-ink-50 py-3 dark:bg-ink-900">
               {incomplete && <p role="status" className="mb-2 text-xs text-amber-700 dark:text-amber-300">Some live information is unavailable.</p>}
@@ -327,19 +377,21 @@ export function Activity({ taskRef }: ActivityProps) {
                   {onlyRequests ? "Show all" : "Show only"}
                 </button>
               </div>
-              {requests.length > 0 && (
+              {questions.length > 0 && (
                 <ul className={LIST_PANEL}>
-                  {requests.map((row) => (
+                  {questions.map((row) => (
                     <ActivityRequestRow key={row.id} row={row} compact={compact} backHref={baseHash} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
                   ))}
                 </ul>
               )}
+              {mentions.length > 0 && (
+                <ul aria-label="Mentions and messages" data-activity-mentions className={`${questions.length > 0 ? "mt-3" : ""} ${LIST_PANEL}`}>
+                  {mentions.map((row) => (
+                    <ActivityMentionRow key={row.id} row={row} senderOf={senderOf} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
+                  ))}
+                </ul>
+              )}
             </section>
-            {!onlyRequests && (
-              <h2 className="mt-5 mb-3 px-0.5 text-[15px] font-semibold text-ink-800 dark:text-ink-200">
-                {filter.onlyAttention ? "Unread" : "Other activity"}
-              </h2>
-            )}
             {!onlyRequests && timeline.length === 0 && !activity.isError && (
               <div className={EMPTY_LIST}>
                 {requestError ? "Some requests could not be loaded." : activity.isPending || !requestsReady || (!ready && !incomplete)
@@ -357,7 +409,7 @@ export function Activity({ taskRef }: ActivityProps) {
                 )}
               </div>
             )}
-            <div className="space-y-4">
+            <div className={`space-y-4 ${onlyRequests ? "" : "mt-5"}`}>
               {timeline.map((group) => (
                 <section key={group.key} aria-label={group.label} data-activity-day={group.label}>
                   <h2 className="px-1 text-sm font-semibold text-ink-800 select-none dark:text-ink-200">{group.label}</h2>

@@ -19,6 +19,9 @@ COPY packages/web/package.json packages/web/
 RUN --mount=type=cache,target=/root/.cache pnpm install --frozen-lockfile --filter @pier/web...
 COPY packages/shared packages/shared
 COPY packages/web packages/web
+# The release manifest, when the deploy wrote one, gives the page the commit it was built from, so a page
+# the service worker serves from its cache can tell it is older than the server (T-579).
+COPY release release
 # Built in place: this stage installs only the web page's own dependencies.
 RUN cd packages/web && node --run build
 

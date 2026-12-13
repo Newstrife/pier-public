@@ -13,6 +13,7 @@ import {
   bigserial,
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -38,6 +39,7 @@ import {
   MAX_AVATAR_SEED_LENGTH,
   MESSAGE_KINDS,
   OPEN_TASK_STATUSES,
+  PUSH_OUTCOMES,
   READ_TARGET_KINDS,
   RUN_STATUSES,
   RUNNER_KINDS,
@@ -1203,6 +1205,21 @@ export const pushDeliveries = pgTable("push_deliveries", {
   attempts: integer("attempts").notNull().default(0),
   dueAt: timestamp("due_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.eventId, t.subscriptionId] }), index("idx_push_due").on(t.dueAt), index("idx_push_subscription").on(t.subscriptionId)]);
+
+/**
+ * One row per final Web Push result, or per event that found the person no device, kept 30 days (push/outcomes.ts):
+ * only the person, the day and the outcome. Rows, not counters, so queuing in a long transaction locks nothing shared.
+ */
+export const pushOutcomes = pgTable("push_outcomes", {
+  id: id(),
+  actorId: uuid("actor_id").notNull().references(() => actors.id, { onDelete: "cascade" }),
+  day: date("day").notNull().default(sql`(now() AT TIME ZONE 'UTC')::date`),
+  outcome: text("outcome", { enum: PUSH_OUTCOMES }).notNull(),
+}, (t) => [
+  index("idx_push_outcomes_actor_day").on(t.actorId, t.day),
+  index("idx_push_outcomes_day").on(t.day),
+  check("push_outcomes_outcome_check", isOneOf(t.outcome, PUSH_OUTCOMES)),
+]);
 
 /** Minute budgets survive restarts and cover every server sharing this database. */
 export const pushRateLimits = pgTable("push_rate_limits", {

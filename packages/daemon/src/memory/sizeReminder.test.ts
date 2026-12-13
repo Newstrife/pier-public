@@ -49,7 +49,7 @@ describe("the note about the size of MEMORY.md", () => {
 
     expect(await asked.take()).toBe("");
     await rm(stateFile);
-    expect(await asked.take()).toMatch(new RegExp(`^<memory-reminder file="MEMORY\\.md" bytes="${4 * (LIMIT + 1)}" shown_bytes="\\d+">\\n`));
+    expect(await asked.take()).toMatch(new RegExp(`^<memory-reminder file="[^"]*/MEMORY\\.md" bytes="${4 * (LIMIT + 1)}" shown_bytes="\\d+">\\n`));
   });
 
   it("is due again only when the file has doubled since", async () => {

@@ -177,7 +177,7 @@ export function SortableRows({
   enabled,
   grab,
   reorder,
-  className = "space-y-0.5",
+  className = "",
   children,
 }: {
   readonly section: SidebarSection;

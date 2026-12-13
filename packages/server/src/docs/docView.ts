@@ -1,12 +1,22 @@
 /**
  * Docs as the API returns them, and the one place that decides which Docs an
  * actor may see: those whose conversation it may see.
+ *
+ * Folders are read off the Docs a caller can see; there is no folder table. A folder that holds only Docs someone
+ * cannot see does not exist for them, and asking for it gets the same empty answer as a folder never used. A folder
+ * is matched by whole parts (`inFolder`: `pier` holds `pier` and `pier/release`, not `pierx`). It and
+ * `GET /api/docs?status=active|archived` are read-time filters applied, like the Home, before both of the list's
+ * limits: the newest batch and the older pinned or unread Docs added to it. Without `status` every Doc is listed.
+ *
+ * The status line (T-557) is read, not stored: the list reads the first 4,000 characters of each listed Doc's
+ * latest version and gives `status_line` from `docStatusLine` (shared `docOutline.ts`). Only `GET /api/docs` reads
+ * it, not `findDocs`' other callers (search, guides, references).
  */
 
 import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
-import { docNumberOf, docRef, type DocContentResponse, type DocDto, type DocListStatus } from "@pier/shared/protocol";
+import { docNumberOf, docRef, docStatusLine, type DocContentResponse, type DocDto, type DocListStatus } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
@@ -14,7 +24,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, docComments, docPublicLinks, docs, docVersions, messages, readStates } from "../db/schema.ts";
 import { DocNotFoundError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
-import { isInboxMessageUnreadSql } from "../inbox/getInbox.ts";
+import { isInboxMessageUnreadSql } from "../inbox/needsMe.ts";
 import { blameBlocks, splitBlocks } from "./blocks.ts";
 
 /** Hard cap on older pinned or unread Docs appended past the newest `limit` slice so no query is unbounded. */
@@ -37,10 +47,34 @@ export function inFolder(folder: string): SQL {
   return sql`(${docs.folder} = ${folder} OR starts_with(${docs.folder}, ${`${folder}/`}))`;
 }
 
+/**
+ * How much of a Doc's latest text the list reads to find its status line: its opening's first line is near the
+ * top, and the whole text of 200 Docs is too much to read for a line each. A Doc that starts with a level-1
+ * heading and has another one past this point may show a line from under its first heading, which its outline
+ * would number as a section; no Doc here is written so.
+ */
+const STATUS_LINE_PREFIX = 4_000;
+
+/** What `findDocs` gives besides each Doc's own fields. */
+interface FindDocsOptions {
+  /** Give each Doc's `status_line`, read from the start of its latest text (`GET /api/docs`). */
+  readonly statusLine?: boolean;
+}
+
 /** The Docs the actor may see that satisfy `where`, newest first. */
-export async function findDocs(db: DbPool, actorId: string, where: SQL | undefined, limit: number): Promise<DocDto[]> {
+export async function findDocs(
+  db: DbPool,
+  actorId: string,
+  where: SQL | undefined,
+  limit: number,
+  { statusLine = false }: FindDocsOptions = {},
+): Promise<DocDto[]> {
   const rows = await db
     .select({
+      head: statusLine
+        ? sql<string | null>`(SELECT left(${docVersions.content}, ${STATUS_LINE_PREFIX}) FROM ${docVersions}
+            WHERE ${docVersions.docId} = ${docs.id} AND ${docVersions.version} = ${docs.currentVersion})`
+        : sql<null>`NULL`,
       id: docs.id,
       number: docs.docNumber,
       title: docs.title,
@@ -119,6 +153,7 @@ export async function findDocs(db: DbPool, actorId: string, where: SQL | undefin
     public_preview_active: row.publicPreviewActive,
     pinned_at: row.status === "archived" || row.pinnedAt === null ? null : row.pinnedAt.toISOString(),
     sidebar_position: row.status === "archived" || row.pinnedAt === null ? null : row.sidebarPosition,
+    ...(statusLine ? { status_line: row.head === null ? null : docStatusLine(row.head) } : {}),
     created_by: row.createdBy,
     home: row.homeId === null ? null : (homeById.get(row.homeId) ?? null),
     conversation_id: row.conversationId,
@@ -156,7 +191,7 @@ export async function listDocs(
     filter.folder === undefined ? undefined : inFolder(filter.folder),
     filter.status === undefined ? undefined : filter.status === "archived" ? eq(docs.status, "archived") : ne(docs.status, "archived"),
   );
-  const newest = await findDocs(db, actor.id, narrowed, limit);
+  const newest = await findDocs(db, actor.id, narrowed, limit, { statusLine: true });
   if (newest.length < limit) return newest;
   const isDocUnread = isInboxMessageUnreadSql(actor);
   const olderPinnedOrUnread = await findDocs(
@@ -179,6 +214,7 @@ export async function listDocs(
       ),
     ),
     MAX_OLDER_PINNED_DOCS,
+    { statusLine: true },
   );
   return olderPinnedOrUnread.length === 0 ? newest : [...newest, ...olderPinnedOrUnread];
 }

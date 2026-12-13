@@ -1,3 +1,13 @@
+/**
+ * Making a Task, often from a message (`--from-msg`, which sets `origin_message_id`; docs/DESIGN.md §4.2 item 1).
+ *
+ * A Task made from a message has that message's conversation as its Home, with one exception: a message in a
+ * direct conversation may give its Task a Home everyone sees (a public channel, or none), so that someone who is not
+ * one of the two can take it. What the Task projects back there (projection.ts) is then nothing the two could not
+ * read, and to whoever cannot see the message the Task's `origin_message_id` is null (taskView.ts),
+ * `?origin_message_id=` finds nothing (listTasks.ts), and its session's `<pier-task>` block leaves the message out.
+ * Any other Home is refused, since what the Task projects into a private conversation would reach whoever joins it.
+ */
 import { and, eq } from "drizzle-orm";
 
 import { taskRef, type CreateTaskBody } from "@pier/shared/protocol";

@@ -3,6 +3,7 @@ import type { MessageDto } from "@pier/shared/protocol";
 
 import { withMessage } from "../routeHash.ts";
 import { paneHref, paneRoute, traceHash } from "../paneRoute.ts";
+import { currentPushedFrom } from "../backTo.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, threadOf } from "../routes.ts";
 import { LINK } from "./bits.tsx";
 import { KeptChatHost } from "./KeptChatHost.tsx";
@@ -13,6 +14,7 @@ import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import { PaneContext, subscribePaneLayout, widePaneLayout } from "./PaneContext.ts";
 import { SidePane, sidePaneMainClass } from "./SidePane.tsx";
+import { useKeepScroll } from "./useKeepScroll.ts";
 
 const Doc = createLazyComponent(async () => (await import("./DocPage.tsx")).DocPage);
 
@@ -35,6 +37,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   }
   const floating = open && (!docked || maximized);
   const opener = useRef<HTMLElement | null>(null);
+  const keepScroll = useKeepScroll(open);
   const traceOpener = useRef<HTMLElement | null>(null);
   const inspected = useRef<MessageTraceTarget | undefined>(undefined);
   const last = useRef(route);
@@ -42,7 +45,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
 
   // Only entries we pushed ourselves can safely go back. A pasted or bookmarked link has no such parent.
   const close = useCallback(() => {
-    if (history.state?.pierPane === location.hash) history.back();
+    if (history.state?.pierPane === location.hash || currentPushedFrom() !== undefined) history.back();
     else navigateHash(trace ? withoutTrace : base, "replace");
   }, [base, trace, withoutTrace]);
 
@@ -126,11 +129,11 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   const backLabel = source?.kind === "today" ? "Back to Today" : source?.kind === "board" ? "Back to Board"
     : source?.kind === "activity" ? "Back to Activity" : source?.kind === "conversation" ? `Back to ${source.target}`
     : source?.kind === "debug" ? "Back to Debug" : "Back to Doc";
-  const href = detail?.kind === "doc" ? hashForDoc(detail.ref, detail.section) : detail ? withMessage(hashForTarget(detail.target), detail.message) : "";
+  const href = detail?.kind === "doc" ? hashForDoc(detail.ref, detail.section, detail.heading) : detail ? withMessage(hashForTarget(detail.target), detail.message) : "";
   const title = detail?.kind === "doc" ? detail.ref : detail?.target ?? "";
   const isThread = detail?.kind === "conversation" && threadOf(detail.target) !== undefined;
   const conversation = detail?.kind === "conversation" && (
-    <Conversation key={detail.target} target={detail.target} taskView={detail.flow ? "flow" : "conversation"} focusMessage={detail.message} asDetail />
+    <Conversation key={detail.target} target={detail.target} taskView={detail.view ?? "conversation"} focusMessage={detail.message} asDetail />
   );
 
   const workspace = supportsPanes ? (
@@ -144,7 +147,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
         onClick={onClick}
       >
         {source.kind === "today" || source.kind === "conversation" || source.kind === "manage" ? children : (
-          <div className={`min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>{children}</div>
+          <div ref={keepScroll} className={`min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>{children}</div>
         )}
         {task && (
           <LazyTaskPaneSlot
@@ -168,7 +171,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
           >
             {detail.kind === "doc" ? (
               <LazySlot resetKey={detail.ref} label="this Doc">
-                <Doc docRef={detail.ref} section={detail.section} />
+                <Doc docRef={detail.ref} section={detail.section} heading={detail.heading} />
               </LazySlot>
             ) : conversation}
           </SidePane>

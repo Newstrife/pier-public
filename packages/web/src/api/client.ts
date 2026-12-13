@@ -8,7 +8,12 @@ import {
   type AttachmentResponse,
   type ActorsResponse,
   type AgentDetailsResponse,
+  type AgentMcpResponse,
   type AgentUsageResponse,
+  type ConversationContextResponse,
+  type ConversationPeersResponse,
+  type ConversationUsageResponse,
+  type ConversationUsageSummaryResponse,
   type WorkspaceUsagePeriod,
   type WorkspaceUsageResponse,
   type AgentMemoryCommitResponse,
@@ -75,7 +80,7 @@ import {
   type SubmitDocResponse,
   type InboxReadKind,
   type InboxResponse,
-  type PushSettings, type PushRegistration,
+  type PushOutcomes, type PushSettings, type PushRegistration,
   type LoginBody,
   type LoginResponse,
   type MarkAllReadResponse,
@@ -92,11 +97,13 @@ import {
   type RunsResponse,
   type SendMessageBody,
   type SendMessageResponse,
+  type LinksResponse,
   type TaskFlowResponse,
   type AgentReviewResponse,
   type ReviewPeriod,
   type CollabResponse,
   type TaskDayResponse,
+  type DayRecordsResponse,
   type TaskTrendsResponse,
   type CollabItemsResponse,
   type TaskResponse,
@@ -110,14 +117,16 @@ import {
   type WakeTracesResponse,
   type WatchBody,
   type WatchResponse,
+  LINKS_PATH,
   REFS_PATH,
   type RefsResponse,
   type SearchResponse,
 } from "@pier/shared/protocol";
 
-import { forgetPushBinding } from "../pwa/pushSettings.ts";
+import { clearPushResume, forgetPushBinding, loadPushResume, withPushTransition } from "../pwa/pushSettings.ts";
 import { updateBadge } from "../pwa/pushBinding.ts";
 import { clearSessionKey, loadSessionKey, saveSessionActor, saveSessionKey } from "../session.ts";
+import { holdingSignIn, signedInAgainSince } from "./signInLock.ts";
 import { uploadFile, type UploadOptions } from "./upload.ts";
 
 /** A request the server refused, or could not be asked. */
@@ -183,6 +192,16 @@ export interface Api {
   agent(handle: string): Promise<AgentDetailsResponse>;
   /** What an agent's Runs spent by Task, by conversation, Run by Run and turn by turn, with list-price cost estimates. */
   agentUsage(handle: string, options?: { readonly period?: UsagePeriod; readonly group?: string | null }): Promise<AgentUsageResponse>;
+  /** Which MCP tools an agent's Runs of the last 30 days called, read from their machines. The owner and admin agents. */
+  agentMcp(handle: string): Promise<AgentMcpResponse>;
+  /** What the Runs started for a conversation spent, by every agent: the header badge's summary. */
+  conversationUsageSummary(conversationId: string): Promise<ConversationUsageSummaryResponse>;
+  /** The same, with how each Run began and what led to it. */
+  conversationUsage(conversationId: string): Promise<ConversationUsageResponse>;
+  /** What the newest Runs' transcripts record, by part, read from their machines. The owner and admin agents. */
+  conversationContext(conversationId: string): Promise<ConversationContextResponse>;
+  /** The conversation against others of its kind and size over the last 30 days. */
+  conversationPeers(conversationId: string): Promise<ConversationPeersResponse>;
   /** Daily token consumption across the workspace by model, agent, runtime, and computer. Owners only. */
   workspaceUsage(options?: { readonly period?: WorkspaceUsagePeriod; readonly tz?: string; readonly ending?: string }): Promise<WorkspaceUsageResponse>;
   /** An agent's memory: the files `main` holds. For the agent and the workspace's owner. */
@@ -239,6 +258,8 @@ export interface Api {
   pushSettings(installation: string): Promise<PushSettings>;
   savePushSubscription(installation: string, body: PushRegistration): Promise<unknown>;
   removePushSubscription(installation: string): Promise<unknown>;
+  /** How the caller's pushes ended lately, on all their devices (`GET /api/push/outcomes`). */
+  pushOutcomes(): Promise<PushOutcomes>;
   runs(): Promise<RunsResponse>;
   /** Stops a Run at once. */
   stopRun(runId: string): Promise<unknown>;
@@ -291,10 +312,14 @@ export interface Api {
   task(ref: string): Promise<TaskResponse>;
   /** How the Task went: who had its next move, from when to when (T-250). */
   taskFlow(ref: string): Promise<TaskFlowResponse>;
+  /** The work around a Task or a thread (`T-42`, `<conversation id>:12`), read from what Pier records (T-591). */
+  links(center: string): Promise<LinksResponse>;
   /** Visible work and formal requests over seven calendar days ending on the selected date. */
   taskTrends(day: string, tz: string): Promise<TaskTrendsResponse>;
   /** What the day from `since` to `until` did to the Tasks the caller sees (T-422). */
   taskDay(span: { readonly since: string; readonly until: string }): Promise<TaskDayResponse>;
+  /** The Docs a day changed and the owners' decisions in it (T-558). */
+  dayRecords(span: { readonly since: string; readonly until: string }): Promise<DayRecordsResponse>;
   agentReview(period: ReviewPeriod): Promise<AgentReviewResponse>;
   collab(since: string): Promise<CollabResponse>;
   /** Each time `from` reached `to`, over the span `collab` answered for. */
@@ -357,6 +382,8 @@ export interface ApiOptions {
   readonly fetch?: typeof fetch;
   /** The server no longer accepts the token. */
   readonly onUnauthenticated?: () => void;
+  /** Who the page's sign-in is: a request refused under a key since renewed for this same person is asked again. */
+  readonly actorId?: string | undefined;
 }
 
 const TASK_STATUS_QUERY = { open: "backlog,todo,in_progress,waiting", closed: "done,canceled" } as const;
@@ -371,9 +398,8 @@ const conversationPath = (target: string, what: "messages" | "read" | "threads" 
 /** With a token, requests carry it; without one, the page's half of its sign-in, with the browser sending the cookie. */
 export function createApi(token: string | undefined, options: ApiOptions = {}): Api {
   const request = options.fetch ?? ((input, init) => fetch(input, init));
-  const credential = (): Record<string, string> => {
+  const credential = (key: string | undefined): Record<string, string> => {
     if (token !== undefined) return { authorization: `Bearer ${token}` };
-    const key = loadSessionKey();
     return key === undefined ? {} : { [SESSION_KEY_HEADER]: key };
   };
 
@@ -383,10 +409,12 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     path: string,
     body?: { type: string; content: BodyInit; upload?: UploadOptions | undefined },
     extraHeaders?: Record<string, string>,
+    retried = false,
   ): Promise<Response> => {
+    const sentKey = token === undefined ? loadSessionKey() : undefined;
     let response: Response;
     try {
-      const headers = { ...credential(), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
+      const headers = { ...credential(sentKey), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
       response = body?.upload !== undefined && body.content instanceof File
         ? await uploadFile(path, headers, body.content, body.upload)
         : await request(path, { method, headers, ...(body === undefined ? {} : { body: body.content }) });
@@ -401,7 +429,15 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       failure?.error?.message ?? `The server answered with HTTP ${response.status}.`,
       failure,
     );
-    if (error.code === "UNAUTHENTICATED") options.onUnauthenticated?.();
+    if (error.code === "UNAUTHENTICATED") {
+      // Sent with the key of a sign-in this page renewed meanwhile, in this tab or another, while the browser
+      // already sent the new cookie: the server ran nothing. Once the renewal stored its key, the request is asked
+      // again under it, but only when it is still the same person's, instead of signing the new sign-in out.
+      if (!retried && token === undefined && (await signedInAgainSince(sentKey, options.actorId))) {
+        return ask(method, path, body, extraHeaders, true);
+      }
+      options.onUnauthenticated?.();
+    }
     throw error;
   };
   const call = async <T>(
@@ -454,6 +490,11 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       const suffix = query.size === 0 ? "" : `?${query.toString()}`;
       return call("GET", `/api/agents/${encodeURIComponent(handle)}/usage${suffix}`);
     },
+    agentMcp: (handle) => call("GET", `/api/agents/${encodeURIComponent(handle)}/mcp`),
+    conversationUsageSummary: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/summary`),
+    conversationUsage: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage`),
+    conversationContext: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/context`),
+    conversationPeers: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/peers`),
     workspaceUsage(filter) {
       const query = new URLSearchParams();
       if (filter?.period !== undefined) query.set("period", filter.period);
@@ -522,6 +563,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     pushSettings: id => call("GET", `/api/push/installations/${encodeURIComponent(id)}`),
     savePushSubscription: (id, body) => call("PUT", `/api/push/installations/${encodeURIComponent(id)}`, body),
     removePushSubscription: id => call("DELETE", `/api/push/installations/${encodeURIComponent(id)}`),
+    pushOutcomes: () => call("GET", "/api/push/outcomes"),
     runs: () => call("GET", "/api/runs"),
     stopRun: (runId) => call("POST", `/api/runs/${encodeURIComponent(runId)}/stop`, {}),
     runLogs: (runId) => call("GET", `/api/runs/${encodeURIComponent(runId)}/logs`),
@@ -583,8 +625,10 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
     taskFlow: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/flow`),
+    links: (center) => call("GET", `${LINKS_PATH}?${new URLSearchParams({ center }).toString()}`),
     taskTrends: (day, tz) => call("GET", `/api/tasks/day/trends?${new URLSearchParams({ day, tz })}`),
     taskDay: (span) => call("GET", `/api/tasks/day?${new URLSearchParams(span).toString()}`),
+    dayRecords: (span) => call("GET", `/api/day?${new URLSearchParams(span).toString()}`),
     agentReview: (period) => call("GET", `/api/agent-review?period=${period}`),
     collab: (since) => call("GET", `/api/collab?${new URLSearchParams({ since }).toString()}`),
     collabItems: (span) => call("GET", `/api/collab/items?${new URLSearchParams(span).toString()}`),
@@ -648,22 +692,37 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
   };
 }
 
-/** Signs the page in, by password or by API token: the server sets the cookie, and the page keeps the key. */
+/**
+ * Signs the page in, by password or by API token: the server sets the cookie, and the page keeps the key.
+ * Signing in again while the page's sign-in lasts keeps this installation's notifications on: the old
+ * sign-in goes along, and the binding follows only once the server says the subscription moved.
+ * Locks, always in this order: notification settings (no tab reconciles the binding meanwhile), then sign-in.
+ */
 export async function signIn(body: LoginBody, request: typeof fetch = (input, init) => fetch(input, init)): Promise<MeResponse> {
-  let response: Response;
-  try {
-    response = await request("/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  } catch {
-    throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
-  }
-  const answer = (await response.json().catch(() => undefined)) as (LoginResponse & Partial<ApiErrorResponse>) | undefined;
-  if (response.ok && answer !== undefined) {
-    void forgetPushBinding().catch(() => undefined);
-    saveSessionKey(answer.session_key);
-    saveSessionActor(answer.actor);
-    return { actor: answer.actor };
-  }
-  throw new ApiError(response.status, answer?.error?.code ?? "INTERNAL", answer?.error?.message ?? `The server answered with HTTP ${response.status}.`, answer);
+  const answer = await withPushTransition((push) => holdingSignIn(async () => {
+    const previousKey = loadSessionKey();
+    let response: Response;
+    try {
+      response = await request("/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(previousKey === undefined ? {} : { [SESSION_KEY_HEADER]: previousKey }) },
+        body: JSON.stringify(push.kept === undefined || previousKey === undefined ? body : { ...body, push_installation: push.kept.installation }),
+      });
+    } catch {
+      throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
+    }
+    const answered = (await response.json().catch(() => undefined)) as (LoginResponse & Partial<ApiErrorResponse>) | undefined;
+    if (!response.ok || answered === undefined) {
+      throw new ApiError(response.status, answered?.error?.code ?? "INTERNAL", answered?.error?.message ?? `The server answered with HTTP ${response.status}.`, answered);
+    }
+    const keep = answered.push_kept === true && push.kept?.actorId === answered.actor.id;
+    await (keep ? push.keep(answered.session_key) : push.forget()).catch(() => undefined);
+    saveSessionKey(answered.session_key);
+    saveSessionActor(answered.actor);
+    return answered;
+  }));
+  if (loadPushResume()?.actorId !== answer.actor.id) clearPushResume();
+  return { actor: answer.actor };
 }
 
 /** Ends the page's session on the server, which also drops the cookie. */

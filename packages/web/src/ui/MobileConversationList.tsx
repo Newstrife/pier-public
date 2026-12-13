@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 
 import type { ActorDto, ChannelsResponse, DocDto } from "@pier/shared/protocol";
 
@@ -9,7 +9,8 @@ import {
   describeMobileUnread,
   type MobileRowDetails,
 } from "../mobileSidebar.ts";
-import { hashForDoc, hashForSearch, hashForTarget, RUNS_HASH } from "../routes.ts";
+import { openFrom } from "../backTo.ts";
+import { CHANNELS_HASH, hashForDoc, hashForSearch, hashForTarget, isPlainLeftClick, RUNS_HASH } from "../routes.ts";
 import {
   channelBareName,
   summarizeCollapsedSection,
@@ -187,6 +188,16 @@ function SearchEverywhereLink({ query }: { readonly query: string }) {
 }
 
 /** On phones, active conversations come first, with the owner's three sections in the same order as Reorder. */
+// Rows open their page so that its back control returns to this list with `history.back()` (`backTo.ts`).
+function openRow(event: MouseEvent<HTMLDivElement>): void {
+  if (!isPlainLeftClick(event) || location.hash !== CHANNELS_HASH) return;
+  const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[data-mobile-row], a[data-mobile-dm-tile]") : null;
+  const href = link?.getAttribute("href");
+  if (!href?.startsWith("#/")) return;
+  event.preventDefault();
+  openFrom(href, CHANNELS_HASH);
+}
+
 export function MobileConversationList({
   hiddenBehindPlace,
   liveness,
@@ -343,6 +354,7 @@ export function MobileConversationList({
 
       <div
         key={reordering ? "reorder" : model.filtering ? "filter" : "browse"}
+        onClickCapture={openRow}
         className="flex-1 space-y-2 overflow-y-auto bg-white px-3 pt-2 pb-3 dark:bg-ink-950"
       >
         {reordering ? (

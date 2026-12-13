@@ -465,6 +465,8 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await page.goto(`${server.url}/#/d/${docRef}`, { waitUntil: "networkidle" });
       await page.getByRole("button", { name: `More actions for ${docRef}` }).click();
       await page.getByRole("menuitem", { name: "Public preview" }).click();
+      // The closing menu can still restore focus to its trigger and intercept Escape in WebKit.
+      await page.locator('[role="menu"]').waitFor({ state: "detached" });
       const publicTitle = page.locator('input[aria-label="Public title"]');
       const publicByline = page.locator('input[aria-label="Public byline"]');
       const publicBody = page.locator('textarea[aria-label="Public Markdown body"]');

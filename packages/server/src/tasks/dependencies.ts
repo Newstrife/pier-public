@@ -1,6 +1,16 @@
 /**
  * "This Task needs that one done first": the edges of a graph that must never
- * contain a cycle, or the Tasks on it would wait for each other for good.
+ * contain a cycle, or the Tasks on it would wait for each other for good
+ * (docs/DESIGN.md §8, items 3 and 4).
+ *
+ * The `task_dependencies` table itself only rejects self-loops. Adding a
+ * dependency walks the graph under one advisory lock (`task-dependencies`); a
+ * cycle returns `409 DEPENDENCY_CYCLE` and nothing is written.
+ *
+ * "Held up by a dependency" is never stored: it is `blocked`, computed on read,
+ * and `pier task list --ready` computes it on the spot. A dependency that is
+ * `canceled` still holds the Task up, since it was not done: the dependent
+ * side decides whether to drop the dependency or reopen it.
  */
 
 import { and, eq, inArray, notExists, sql, type SQL } from "drizzle-orm";

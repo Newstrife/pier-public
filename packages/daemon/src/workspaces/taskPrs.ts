@@ -1,10 +1,10 @@
 /**
  * Which of a Task's pull requests are still open (T-39): asked by the server before the Task is done, since a
  * Task is done once its work is merged. This machine holds the Task's worktrees and the owner's `gh` login, so
- * it reads GitHub, read-only. With the open ones it answers with those that are merged (T-108), which the
- * server keeps with the done Task.
+ * it reads GitHub, read-only: the open pull requests, drafts included, of the repository's `origin`. With the open
+ * ones it answers with those that are merged (T-108), which the server keeps with the done Task.
  *
- * A pull request is the Task's when its head is the Task's branch or what that branch is pushed to, when one of
+ * A pull request is the Task's when its head is the Task's branch or what that branch is pushed to or tracks, when one of
  * its commits carries the trailer `Pier-Task: T-n`, or when its head is the commit the Task's branch is at. A
  * link in the Task's conclusion counts only when it is the Task's by the same rules, so a link to someone else's
  * pull request never holds a Task back.

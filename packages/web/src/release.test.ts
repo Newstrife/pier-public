@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   compactVersion,
   createReleaseTracker,
+  sameCommit,
   formatBuildSummary,
   formatBuiltTimestamp,
   formatReleaseTip,
@@ -85,6 +86,27 @@ describe("createReleaseTracker", () => {
 
     // Rebuilding/tagging the original commit with new metadata also differs from baseline.
     expect(tracker.observe(rebuiltFirst)).toEqual({ baseline: first, stale: true });
+  });
+
+  it("flags a page built from another commit than the server from the first answer on (T-579)", () => {
+    const first = { version: `0.0.0-${SHA_A}`, commit: SHA_A, built_at: "2026-12-07T10:00:00.000Z" };
+    const second = { version: `0.0.0-${SHA_B}`, commit: SHA_B, built_at: "2026-12-07T11:00:00.000Z" };
+
+    // A cached page from build A meets a server already running B.
+    const cached = createReleaseTracker(SHA_A);
+    expect(cached.observe(second)).toEqual({ baseline: second, stale: true });
+    expect(cached.observe(second)).toMatchObject({ stale: true });
+
+    // The page matches the server, abbreviated or not; a later deploy still flags it.
+    const fresh = createReleaseTracker(SHA_A.slice(0, 7));
+    expect(fresh.observe(first)).toEqual({ baseline: first, stale: false });
+    expect(fresh.observe(second)).toMatchObject({ stale: true });
+
+    // A server without a commit falls back to comparing with the first answer.
+    const noServerCommit = createReleaseTracker(SHA_A);
+    expect(noServerCommit.observe({ version: "v0.1.0" })).toMatchObject({ stale: false });
+    expect(sameCommit(SHA_A, SHA_A.slice(0, 7).toUpperCase())).toBe(true);
+    expect(sameCommit(SHA_A, SHA_B)).toBe(false);
   });
 
   it("does not nag when an unversioned local source server restarts without a release manifest", () => {

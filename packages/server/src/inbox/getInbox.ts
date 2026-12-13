@@ -8,6 +8,7 @@ import {
   type InboxEntry,
   type InboxGroupSummary,
   type InboxLastMessage,
+  type InboxNeedsMeMessage,
   type InboxResponse,
   type InboxThreadsSummary,
   type MessageKind,
@@ -17,8 +18,17 @@ import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, conversations, docComments, docs, messages, readStates, tasks } from "../db/schema.ts";
-import { DOC_REVIEW_DIRECT_FOR_KEY, isDocVersionOrStatusEventSql } from "../docs/comments.ts";
 import { isByServer, notWrittenBy } from "../messages/byServer.ts";
+import {
+  convLastReadSql,
+  docRead,
+  inboxConversationSql,
+  isInboxMessageUnreadSql,
+  isNewsWhereFollowedSql,
+  needingMessageSql,
+  needsMeMessageSql,
+  type NeedingMessageRow,
+} from "./needsMe.ts";
 
 /** Unread counts are shown as "99+" beyond this, so counting stops one past it. */
 const UNREAD_DISPLAY_CAP = 99;
@@ -28,52 +38,12 @@ const MAX_LAST_MESSAGE_CHARS = 100;
 
 const ISO_MICROSECOND_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
 
-const docRead = alias(readStates, "doc_read");
 const parentMessage = alias(messages, "parent_message");
 const latestMessage = alias(messages, "latest_message");
 const latestSender = alias(actors, "latest_sender");
 const taskAssignee = alias(actors, "task_assignee");
 const taskWaitingFor = alias(actors, "task_waiting_for");
 
-const convLastReadSql = sql`coalesce(${readStates.lastReadSeq}, 0)`;
-
-/**
- * True for a message in `conversations` that is news to the actor as far as following goes: in a thread the actor
- * does not follow, only one that mentions it, such as a person's `@all` (messages/mentionAll.ts); anywhere else,
- * any. With `messages`, `conversations` and the actor's `readStates` row (left-joined) in scope.
- */
-const isNewsWhereFollowedSql = (actorId: string): SQL =>
-  sql`(${conversations.kind} <> 'thread' OR coalesce(${readStates.following}, false) OR ${actorId} = ANY(${messages.mentions}))`;
-const docPageSeenSeqSql = sql`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${docRead.lastReadSeq}, 0))`;
-
-/**
- * Unread predicate shared across `getInbox`, `getActivityPage`, `hasUnreadOfKind`, and `markAllRead('doc')`
- * when `conversations`, `readStates` (`target_kind = 'conv'`), `docs`, and `docRead` (`target_kind = 'doc'`) are in scope:
- * - For people on `doc` conversations, actual `DocPage` version/status events (`isDocVersionOrStatusEventSql`) and
- *   published reviews (`metadata ? 'doc_review'`) clear once seen on `DocPage` (`docRead`) or in Discussion
- *   (`readStates`), while plain Discussion chat and Discussion-only events (such as Run failure or runtime limit
- *   notices) clear only via the conversation cursor (`readStates`). Agents keep using `readStates` (`'conv'`) here so
- *   `UNREAD_COMMENTS` comment fetches never hide unread Doc messages from `pier inbox`.
- * - Pure readers who pinned a Doc without following it (`NOT following AND pinned_at IS NOT NULL`) see only updates
- *   created after `pinned_at`; existing followers keep all unreads after their cursor.
- * - In a thread the actor does not follow, only what mentions it (`isNewsWhereFollowedSql`).
- */
-export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL {
-  const docPageMatchSql =
-    actor.kind === "human"
-      ? sql`(${isDocVersionOrStatusEventSql(docs.id)} OR ${messages.metadata} ? 'doc_review')`
-      : sql`false`;
-  return sql`${messages.conversationId} = ${conversations.id}
-    AND (CASE
-      WHEN ${conversations.kind} = 'doc' AND ${docPageMatchSql}
-        THEN ${messages.convSeq} > ${docPageSeenSeqSql}
-      ELSE ${messages.convSeq} > ${convLastReadSql}
-    END)
-    AND (${conversations.kind} <> 'doc' OR coalesce(${readStates.following}, false) OR (${readStates.pinnedAt} IS NOT NULL AND ${messages.createdAt} > ${readStates.pinnedAt}))
-    AND ${isNewsWhereFollowedSql(actor.id)}
-    AND ${messages.countsUnread}
-    AND ${notWrittenBy(actor.id)}`;
-}
 
 export interface ActivityCursor {
   readonly at: string;
@@ -120,6 +90,20 @@ function buildInboxLastMessage(row: {
       ? { by_server: true as const }
       : {}),
   };
+}
+
+/** `needs_me` and the message it stands for, from the newest unread message that needs the reader (`needingMessageSql`). */
+function needsMeOf(row: NeedingMessageRow | null): Pick<InboxEntry, "needs_me" | "needs_me_message"> {
+  if (row === null) return { needs_me: false };
+  const message = buildInboxLastMessage({
+    latestSenderHandle: row.sender_handle,
+    latestMessageKind: row.kind as MessageKind,
+    latestMessageContent: row.content,
+    latestMessageMetadata: row.by_server ? { by_server: true } : {},
+  });
+  const needsMeMessage: InboxNeedsMeMessage | undefined =
+    message === undefined ? undefined : { ...message, seq: row.seq, created_at: row.at };
+  return { needs_me: true, ...(needsMeMessage === undefined ? {} : { needs_me_message: needsMeMessage }) };
 }
 
 function toSummary(needsCount: number, hasUnread: boolean): InboxGroupSummary {
@@ -299,13 +283,7 @@ async function getActivityPage(
     inArray(tasks.waitingOn, ["answer", "approval"]),
     eq(tasks.waitingForId, actor.id),
   );
-  const docCommentSeenSeq = docPageSeenSeqSql;
-  const directForMe = JSON.stringify({ [DOC_REVIEW_DIRECT_FOR_KEY]: [actor.id] });
-  const isUnseenDocReviewForMe = sql`${messages.conversationId} = ${conversations.id}
-    AND ${messages.convSeq} > ${docCommentSeenSeq}
-    AND ${messages.countsUnread}
-    AND ${notWrittenBy(actor.id)}
-    AND ${messages.metadata} @> ${directForMe}::jsonb`;
+  const needsMe = needsMeMessageSql(actor);
 
   const activityAt = sql<Date>`GREATEST(
     coalesce(${conversations.lastChatAt}, ${conversations.createdAt}),
@@ -363,8 +341,11 @@ async function getActivityPage(
            AND ${docComments.replyToId} IS NULL
            AND ${docComments.resolvedAt} IS NULL
       ) ELSE 0 END`,
-      docNeedsMe: sql<boolean>`CASE WHEN ${conversations.kind} = 'doc' AND ${conversations.lastChatSeq} > ${docCommentSeenSeq}
-        THEN EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnseenDocReviewForMe})
+      needingMessage: sql<NeedingMessageRow | null>`CASE WHEN ${conversations.lastChatSeq} > ${lastRead}
+        THEN ${needingMessageSql(actor)}
+        ELSE NULL END`,
+      docCommentForMe: sql<boolean>`CASE WHEN ${conversations.kind} = 'doc' AND ${conversations.lastChatSeq} > ${lastRead}
+        THEN EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe} AND ${messages.metadata} ? 'doc_review')
         ELSE false END`,
     })
     .from(conversations)
@@ -461,7 +442,7 @@ async function getActivityPage(
             status: row.docStatus,
             version: row.docVersion,
             open_comments: row.docOpenComments,
-            needs_me: row.docNeedsMe,
+            needs_me: row.docCommentForMe,
           }
         : undefined;
 
@@ -470,6 +451,7 @@ async function getActivityPage(
       unread: Math.min(row.unread, UNREAD_DISPLAY_CAP),
       unread_capped: row.unread > UNREAD_DISPLAY_CAP,
       mentioned: row.mentioned,
+      ...needsMeOf(row.needingMessage),
       last_chat_at: row.lastChatAt?.toISOString() ?? null,
       last_activity_at: row.activityAtIso,
       private: row.isPrivate,
@@ -496,7 +478,6 @@ async function getActivityPage(
 export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOptions = {}): Promise<InboxResponse> {
   const includeRead = options.includeRead === true;
   const lastRead = convLastReadSql;
-  const isTaskUnread = sql`${messages.conversationId} = ${conversations.id} AND ${messages.convSeq} > ${lastRead} AND ${messages.countsUnread} AND ${notWrittenBy(actor.id)}`;
   const isUnread = isInboxMessageUnreadSql(actor);
   const isMember = sql`EXISTS (
     SELECT 1 FROM ${conversationMembers}
@@ -508,20 +489,12 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
     inArray(tasks.waitingOn, ["answer", "approval"]),
     eq(tasks.waitingForId, actor.id),
   );
-  const hasUnreadTaskMention = and(
-    eq(readStates.following, true),
+  // What needs the actor in a Task, a Doc or anywhere else (needsMe.ts, docs/DESIGN.md §4.7): the same as Web Push sends.
+  const needsMe = needsMeMessageSql(actor);
+  const hasNeedingMessage = and(
     gt(conversations.lastChatSeq, lastRead),
-    sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${isTaskUnread} AND ${actor.id} = ANY(${messages.mentions}))`,
+    sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe})`,
   );
-
-  // A Doc comment stops needing the reader once seen on the Doc page (`target_kind = 'doc'`) or read in Discussion (`'conv'`).
-  const docCommentSeenSeq = docPageSeenSeqSql;
-  const directForMe = JSON.stringify({ [DOC_REVIEW_DIRECT_FOR_KEY]: [actor.id] });
-  const isUnseenDocReviewForMe = sql`${messages.conversationId} = ${conversations.id}
-    AND ${messages.convSeq} > ${docCommentSeenSeq}
-    AND ${messages.countsUnread}
-    AND ${notWrittenBy(actor.id)}
-    AND ${messages.metadata} @> ${directForMe}::jsonb`;
 
   const boardNeedsPromise = db
     .select({ id: tasks.id })
@@ -536,10 +509,12 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         eq(readStates.targetId, conversations.id),
       ),
     )
-    .where(and(isNull(conversations.archivedAt), visibleTo(actor.id), or(isTaskWaitingOnMe, hasUnreadTaskMention)))
+    // Null for a workroom, but `needsMe` names them.
+    .leftJoin(docs, sql`false`)
+    .leftJoin(docRead, sql`false`)
+    .where(and(isNull(conversations.archivedAt), visibleTo(actor.id), or(isTaskWaitingOnMe, hasNeedingMessage)))
     .limit(UNREAD_DISPLAY_CAP + 1);
 
-  const docsNeedsLimit = options.kind === "doc" ? MAX_PINNED_OVERFLOW_ENTRIES : UNREAD_DISPLAY_CAP + 1;
   const docsNeedsPromise = db
     .select({ id: docs.id, conversationId: docs.conversationId })
     .from(docs)
@@ -565,12 +540,11 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
       and(
         isNull(conversations.archivedAt),
         eq(readStates.following, true),
-        gt(conversations.lastChatSeq, docCommentSeenSeq),
         visibleTo(actor.id),
-        sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnseenDocReviewForMe})`,
+        hasNeedingMessage,
       ),
     )
-    .limit(docsNeedsLimit);
+    .limit(UNREAD_DISPLAY_CAP + 1);
 
   const threadsSummaryPromise = getThreadsSummary(db, actor.id);
 
@@ -610,6 +584,10 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         latestMessageMetadata: latestMessage.metadata,
         unread: sql<number>`(SELECT count(*)::int FROM (SELECT 1 FROM ${messages} WHERE ${isUnread} LIMIT ${UNREAD_DISPLAY_CAP + 1}) AS counted)`,
         mentioned: sql<boolean>`EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread} AND ${actor.id} = ANY(${messages.mentions}))`,
+        needingMessage: needingMessageSql(actor),
+        docCommentForMe: includeDocSummary
+          ? sql<boolean>`EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe} AND ${messages.metadata} ? 'doc_review')`
+          : sql<boolean>`false`,
         docTitle: docs.title,
         docStatus: docs.status,
         docVersion: docs.currentVersion,
@@ -658,21 +636,9 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
       .leftJoin(latestSender, eq(latestSender.id, latestMessage.senderId))
       .where(
         and(
-          isNull(conversations.archivedAt),
-          or(sql`${conversations.kind} <> 'thread'`, isNull(root.archivedAt)),
           // Cheap test first: most conversations have nothing after the cursor.
           gt(conversations.lastChatSeq, lastRead),
-          or(
-            isMember,
-            and(inArray(conversations.kind, ["thread", "task"]), eq(readStates.following, true)),
-            // A thread it has a cursor in without following: only a mention of it there is news (isNewsWhereFollowedSql).
-            and(eq(conversations.kind, "thread"), isNotNull(readStates.actorId)),
-            and(
-              eq(conversations.kind, "doc"),
-              or(eq(readStates.following, true), and(isNotNull(readStates.pinnedAt), ne(docs.status, "archived"))),
-            ),
-          ),
-          visibleTo(actor.id),
+          inboxConversationSql(actor.id),
           extraWhere,
           // Before the limit: conversations where only the actor wrote since it last read must not use it up.
           sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread})`,
@@ -709,7 +675,6 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
           MAX_PINNED_OVERFLOW_ENTRIES,
         );
   const allRows = pinnedOverflowRows.length === 0 ? rows : [...rows, ...pinnedOverflowRows];
-  const docsNeedsConvIds = includeDocSummary ? new Set(docsNeedsRows.map((row) => row.conversationId)) : undefined;
 
   const rawKinds = allRows.map((row) => ({ kind: row.kind, unread: row.unread }));
   const completeUnreadSlice = options.kind === undefined && rows.length < MAX_ENTRIES;
@@ -734,7 +699,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
               status: row.docStatus,
               version: row.docVersion,
               open_comments: row.docOpenComments,
-              needs_me: docsNeedsConvIds?.has(row.id) === true,
+              needs_me: row.docCommentForMe,
             }
           : undefined;
       return {
@@ -742,6 +707,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         unread: Math.min(row.unread, UNREAD_DISPLAY_CAP),
         unread_capped: row.unread > UNREAD_DISPLAY_CAP,
         mentioned: row.mentioned,
+        ...needsMeOf(row.needingMessage),
         last_chat_at: row.lastChatAt?.toISOString() ?? null,
         ...(topic === undefined ? {} : { topic }),
         ...(lastMessage === undefined ? {} : { last_message: lastMessage }),

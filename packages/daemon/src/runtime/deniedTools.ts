@@ -4,15 +4,24 @@
  * words (runs/systemPrompt.ts); where the runtime can turn a tool off, the
  * daemon turns it off as well, so that the rule does not rest on the words.
  *
+ * The list goes to the runtime as OAR's `disallowedTools`, for new and resumed
+ * sessions alike. The system prompt says not to use the runtime's timers, not to
+ * reach people around Pier, and to ask before publishing anything outside; that
+ * wording stays the same for every runtime, list or not.
+ *
  * Names are the runtime's own. Claude Code and DeepSeek Harness have lists: Codex
  * can turn off MCP tools alone and refuses every other name, and Antigravity, Pi,
  * Kimi and MiniMax Code cannot turn off any (OAR 0.151.0). This selects tools and is no sandbox: a shell command can
- * still publish or schedule.
+ * still publish or schedule (`gh`, `curl`, `crontab`), and messages other local Claude Code sessions send into a
+ * Pier session still arrive. A tool turned off is missing from the session's tool list; a skill turned off stays
+ * in the skill list and is refused when called. Agent, Workflow and the rest stay available.
  *
  * Claude Code ignores a name it does not know, without an error, and a new
  * version may bring new tools. So check the list against a real session's
- * `system/init` tools when it or the runtime changes, as docs/DESIGN.md §4.5
- * describes. Last checked with Claude Code 2.1.337: a session there has every
+ * `system/init` tools when it or the runtime changes (docs/DESIGN.md §4.5): start
+ * `claude -p --output-format stream-json --verbose` with the daemon's arguments
+ * and compare the `tools` of the first `system/init` line with and without
+ * `--disallowed-tools`. Last checked with Claude Code 2.1.337: a session there has every
  * tool named here except `ArtifactCheck` and `SendFeedback`, which other
  * installations have reported, and loses each one it has.
  */

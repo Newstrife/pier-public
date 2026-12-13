@@ -33,6 +33,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { COLLAB_PERIODS, DEFAULT_COLLAB_PERIOD, type CollabPeriod } from "./collab/graph.ts";
+import { pushTargetFromPath, type PushTarget } from "./pushTarget.ts";
 import { hashForDoc, hashForTarget, messageFromHash, splitHashQuery, targetFromHash } from "./routeHash.ts";
 
 export { hashForDoc, hashForTarget, targetFromHash };
@@ -136,7 +137,8 @@ export interface DebugFilters {
 
 /** A place in the page: the board of Tasks, the list of Docs, a Doc, the Runs, wake traces, the owner's settings, or a conversation. */
 export type Place =
-  | { readonly kind: "push"; readonly actorId: string; readonly ref: string }
+  /** A tapped notification (`#/push/<actor id>/<pushTargetPath>`), checked before it opens its target. */
+  | { readonly kind: "push"; readonly actorId: string; readonly target: PushTarget }
   | { readonly kind: "activity"; readonly taskRef?: string }
   | { readonly kind: "board"; readonly taskRef?: string }
   | { readonly kind: "runs" }
@@ -159,7 +161,7 @@ export type Place =
    * other than Active, which is the default.
    */
   | { readonly kind: "docs"; readonly folder?: string | null; readonly status?: DocsStatusTab }
-  | { readonly kind: "doc"; readonly ref: string; readonly section?: string | undefined }
+  | { readonly kind: "doc"; readonly ref: string; readonly section?: string | undefined; readonly heading?: string | undefined }
   /** `message`: the `conv_seq` brought into view (`?m=<seq>`, T-212), in the thread when `target` names one. */
   | {
       readonly kind: "conversation";
@@ -167,8 +169,8 @@ export type Place =
       readonly taskRef?: string;
       readonly details?: true;
       readonly message?: number;
-      /** A Task's page showing its Flow (`#/t/T-42?v=flow`, T-250) rather than its conversation. */
-      readonly flow?: true;
+      /** A Task's page showing its Flow (`#/t/T-42?v=flow`, T-250) or its Links (`?v=links`, T-591) rather than its conversation. */
+      readonly view?: "flow" | "links";
     };
 
 function taskFromSearch(query: string): string | undefined {
@@ -181,9 +183,9 @@ function detailsFromSearch(query: string): boolean {
   return query !== "" && new URLSearchParams(query).get("details") === "1";
 }
 
-function sectionFromSearch(query: string): string | undefined {
+function searchParam(query: string, name: "section" | "heading"): string | undefined {
   if (query === "") return undefined;
-  const raw = new URLSearchParams(query).get("section")?.trim();
+  const raw = new URLSearchParams(query).get(name)?.trim();
   return raw !== undefined && raw !== "" ? raw : undefined;
 }
 
@@ -339,9 +341,9 @@ export const streamOf = (target: string): string => threadOf(target)?.channel ??
 /** The place a fragment names, or undefined when it names none. */
 export function placeFromHash(hash: string): Place | undefined {
   if (hash.startsWith("#/push/")) {
-    const [, actorId, ref] = /^#\/push\/([^/]+)\/([^/]+)$/.exec(hash) ?? [];
-    return actorId && UUID_PATTERN.test(actorId) && ref && TASK_REF_PATTERN.test(ref)
-      ? { kind: "push", actorId, ref } : { kind: "activity" };
+    const [, actorId, path] = /^#\/push\/([^/]+)\/(.+)$/.exec(hash) ?? [];
+    const target = path === undefined ? undefined : pushTargetFromPath(path);
+    return actorId && UUID_PATTERN.test(actorId) && target ? { kind: "push", actorId, target } : { kind: "activity" };
   }
   const { path, query } = splitHashQuery(hash);
   if (path === ACTIVITY_HASH || path === INBOX_HASH) {
@@ -383,8 +385,10 @@ export function placeFromHash(hash: string): Place | undefined {
   }
   const doc = /^#\/d\/(D-[1-9]\d{0,14})$/i.exec(path)?.[1];
   if (doc !== undefined) {
-    const section = sectionFromSearch(query);
-    return section === undefined ? { kind: "doc", ref: doc.toUpperCase() } : { kind: "doc", ref: doc.toUpperCase(), section };
+    const section = searchParam(query, "section");
+    if (section === undefined) return { kind: "doc", ref: doc.toUpperCase() };
+    const heading = searchParam(query, "heading");
+    return { kind: "doc", ref: doc.toUpperCase(), section, ...(heading === undefined ? {} : { heading }) };
   }
   const target = targetFromHash(hash);
   if (target === undefined) return undefined;
@@ -396,7 +400,8 @@ export function placeFromHash(hash: string): Place | undefined {
   if (target.startsWith("@") && detailsFromSearch(query)) {
     return { kind: "conversation", target: streamOf(target), details: true };
   }
-  if (TASK_REF_PATTERN.test(target) && new URLSearchParams(query).get("v") === "flow") return { kind: "conversation", target, flow: true };
+  const view = new URLSearchParams(query).get("v");
+  if (TASK_REF_PATTERN.test(target) && (view === "flow" || view === "links")) return { kind: "conversation", target, view };
   const message = messageFromHash(hash);
   return message === undefined ? { kind: "conversation", target } : { kind: "conversation", target, message };
 }
@@ -406,10 +411,10 @@ export function hashForCollab(period: CollabPeriod = DEFAULT_COLLAB_PERIOD): str
   return period === DEFAULT_COLLAB_PERIOD ? COLLAB_HASH : `${COLLAB_HASH}?period=${period}`;
 }
 
-/** A Task's page showing its Flow (T-250), or its conversation. */
-export function hashForTaskView(taskRef: string, view: "conversation" | "flow"): string {
+/** A Task's page showing its Flow (T-250), its Links (T-591), or its conversation. */
+export function hashForTaskView(taskRef: string, view: "conversation" | "flow" | "links"): string {
   const base = hashForTarget(taskRef.toUpperCase());
-  return view === "flow" ? `${base}?v=flow` : base;
+  return view === "conversation" ? base : `${base}?v=${view}`;
 }
 
 /**

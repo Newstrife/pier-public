@@ -9,6 +9,15 @@
  *
  * Each report is a new `projection` message. Nothing is edited in place, so a
  * client that fetches "everything after n" never misses one.
+ *
+ * A report is posted when the Task reaches a terminal `result` (done or canceled), when it enters `waiting` on a
+ * person (`waiting_on` `approval` or `answer`; what one agent asks another stays in the workroom), and when it is
+ * made with `--from-msg`. Other changes, such as a new assignee
+ * or entering `in_progress`, are not reported. The one at creation reads `T-42 was created for @handle: <title>`
+ * (without "for @handle" when nobody is assigned), with the number filled in by the server, so whoever opened the
+ * Task need not announce it. Every report counts as unread and wakes nobody (docs/DESIGN.md §8 item 5). The
+ * outcome reports trip the Freshness Gate; the creation report does not, since it answers nothing and someone
+ * going on with the discussion need not read it first.
  */
 
 import { eq, inArray } from "drizzle-orm";

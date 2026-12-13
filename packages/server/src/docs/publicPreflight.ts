@@ -1,17 +1,16 @@
 /**
- * Server-side preflight scanner for Doc public previews (T-68).
+ * Server-side preflight scanner for Doc public previews (T-68), run on saving the draft, viewing, and approving
+ * (`publicPreview.ts`). Inspects the exact proposed external title, byline, body (including fenced and inline
+ * code), link targets, image alt/src, and Markdown reference definitions.
  *
- * Inspects the exact proposed external title, byline, body (including fenced and
- * inline code), link targets, image alt/src, and Markdown reference definitions.
- *
- * - Hard-blocking (`block`): credentials/secrets, `/api/attachments/` links,
- *   unsafe link/image schemes, raw internal prompt/transcript envelopes, and
- *   verbatim excerpts from private channels or DMs. Publish refuses while any
- *   blocking finding exists.
- * - Warnings (`warn`): local filesystem paths, email addresses, internal
- *   hostnames/IPs (including `PIER_ALLOWED_HOSTS`), private channel / internal
- *   workspace references, and private-Home source Docs. Highlighted for editing
- *   and require explicit owner acknowledgment if kept.
+ * - Hard-blocking (`block`): credentials/secrets, `/api/attachments/` links, unsafe link/image schemes, Pier's
+ *   internal delivery markers (such as `<pier-messages>`) and session transcript file names, and verbatim
+ *   excerpts from private channels or DMs, judged by what the person saving the draft can see. Publish refuses
+ *   while any blocking finding exists.
+ * - Warnings (`warn`): local filesystem paths, email addresses, internal hostnames/IPs (including
+ *   `PIER_ALLOWED_HOSTS`), private channel / internal workspace references, and private-Home source Docs.
+ *   Highlighted for editing; each needs the owner's explicit acknowledgment if kept, bound to `warnings_sha256`,
+ *   a hash of the whole set, so a changed set must be acknowledged again.
  */
 
 import { createHash } from "node:crypto";

@@ -25,6 +25,14 @@ describe("a Task's waiting events", () => {
       .toMatchObject({ action: "asked @keel 1 question", transition: undefined, text: "" });
   });
 
+  it("keeps a Markdown example of another card inside its question, out of the summary and reply", () => {
+    const detail = "    Keep the indent.\n\n```text" + card + "\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |";
+    const rich = [{ ...questions[0]!, detail }, questions[1]!];
+    const text = "waits for an answer: Decide.\n\nQuestions:\n" + waitingQuestionLines(rich).join("\n");
+    expect(parseTaskWait(text)).toMatchObject({ action: "asked 2 questions", text: "Decide.", questions: rich });
+    expect(answerOfQuestions(rich, [{ chosen: ["费用"] }])).toBe('1. 首屏看什么？ → "费用"\n2. A → B? → (no answer)');
+  });
+
   it("reads a reply on its own and separates quoted choices from what the reader wrote", () => {
     const other = 'Include "notes"\nfrom C:\\docs; waiting → in progress';
     const picks = [

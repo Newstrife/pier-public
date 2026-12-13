@@ -54,7 +54,7 @@ export function createSizeReminder({ memoryFile, stateFile, tokenLimit = MEMORY_
         await mkdir(dirname(stateFile), { recursive: true, mode: 0o700 });
         await writeFile(stateFile, `${tokens}\n`);
       }
-      return due ? memoryReminderBlock(memory, tokenLimit) : "";
+      return due ? memoryReminderBlock(memory, memoryFile, tokenLimit) : "";
     },
   };
 }

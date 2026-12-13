@@ -87,6 +87,7 @@ import {
 } from "../protocol/index.ts";
 
 import { docFolder } from "./docs.ts";
+import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
 import { waitingOptions, waitingQuestions } from "./taskWaiting.ts";
 
 export * from "./docs.ts";
@@ -204,9 +205,10 @@ export const limitResetBodySchema: z.ZodType<LimitResetBody> = z.strictObject({
   reset_id: z.string().min(1).max(RUNTIME_USAGE_LIMITS.id).optional(),
 });
 
+const pushInstallation = z.string().regex(UUID_PATTERN).optional();
 export const loginBodySchema: z.ZodType<LoginBody> = z.union([
-  z.strictObject({ handle: z.string().trim().min(1).max(100), password: z.string().min(1).max(1_000) }),
-  z.strictObject({ token: z.string().trim().min(1).max(500) }),
+  z.strictObject({ handle: z.string().trim().min(1).max(100), password: z.string().min(1).max(1_000), push_installation: pushInstallation }),
+  z.strictObject({ token: z.string().trim().min(1).max(500), push_installation: pushInstallation }),
 ]);
 
 // --- Managing computers, agents and channels (protocol/manage.ts) ---
@@ -528,12 +530,13 @@ const logText = z.string().max(RUN_LOG_LIMITS.textLength + 100);
 const runLogEntrySchema = z.intersection(
   z.object({ at: z.string().max(40), sub_agent: z.string().max(500).optional() }),
   z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("input"), text: logText }),
+    z.object({ kind: z.literal("input"), text: logText, parts: contextInputPartsSchema.optional() }),
     z.object({ kind: z.literal("text"), text: logText }),
     z.object({ kind: z.literal("reasoning"), text: logText }),
     z.object({
       kind: z.literal("tool"),
       tool: z.string().max(500),
+      server: z.string().max(500).nullable().optional(),
       input: logText.optional(),
       output: logText.optional(),
       ok: z.boolean().optional(),
@@ -753,6 +756,8 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     reason: z.string().max(2_000).optional(),
     usage: tokenUsageSchema.optional(),
   }),
+  runContextFrameSchema,
+  runMcpFrameSchema,
   z.object({
     type: z.literal("run:logs"),
     request_id: z.string().min(1).max(100),
@@ -816,6 +821,8 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
 /** What the server may send to a daemon. */
 export const serverFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("run:logs_request"), request_id: z.string().min(1).max(100), run_id: runId, after: z.number().int().min(0).optional() }),
+  runContextRequestSchema,
+  runMcpRequestSchema,
   z.object({
     type: z.literal("run:side_question"),
     request_id: z.string().min(1).max(100),
@@ -843,6 +850,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
     effort: z.string().min(1).optional(),
     resume: z.string().min(1).optional(),
     task_ref: taskRefText.optional(),
+    repo: z.string().min(1).max(MAX_TASK_LABEL_VALUE_LENGTH).optional(),
   }),
   z.object({
     type: z.literal("run:deliver"),

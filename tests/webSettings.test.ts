@@ -11,6 +11,19 @@ describeWeb("Owner settings", () => {
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    const inFlight = new Set<unknown>();
+    page.on("request", (request) => inFlight.add(request));
+    page.on("requestfinished", (request) => inFlight.delete(request));
+    page.on("requestfailed", (request) => inFlight.delete(request));
+    // A read that waited for another of the same list starts as that one ends, so nothing in flight has to hold
+    // across two frames of the page before it counts.
+    const networkSettled = async (): Promise<void> => {
+      for (;;) {
+        await expect.poll(() => inFlight.size).toBe(0);
+        await page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+        if (inFlight.size === 0) return;
+      }
+    };
     try {
       await signIn(page);
       // The initial request for a session returns 401 before the sign-in form appears.
@@ -40,10 +53,17 @@ describeWeb("Owner settings", () => {
         const saved = page.waitForResponse((response) =>
           response.request().method() === "PATCH" && response.url().endsWith(`/api/runners/${workspace.runnerId}`),
         );
+        // The server announces the change and the page reads its Runs and computers again. WebKit logs a fetch that a
+        // reload cancels as a console error, so the reload waits for those reads to finish.
+        const refreshed = page.waitForResponse((response) =>
+          response.request().method() === "GET" && response.url().endsWith("/api/runs"),
+        );
         await save.click();
         expect((await saved).status()).toBe(200);
         expect((await api<RunnersResponse>("GET", "/api/runners")).runners[0]?.idle_stop_minutes)
           .toBe(minutes === "" ? null : Number(minutes));
+        await refreshed;
+        await networkSettled();
         await page.reload({ waitUntil: "networkidle" });
         expect(await idle.inputValue()).toBe(minutes);
         expect(await save.isDisabled()).toBe(true);

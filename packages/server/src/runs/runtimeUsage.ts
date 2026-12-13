@@ -3,14 +3,16 @@
  * machine's daemon, and Codex limit resets spent on the owner's word.
  *
  * Each read starts a process of the runtime's on the machine, so it is made only when nobody has read the account
- * yet, or when someone asks to refresh and the last read is more than `RUNTIME_USAGE_TIMING.refreshAfterMs` old (T-51).
- * Otherwise the last read is shown, however old, with when it was made: it is kept in the database
- * (`runtime_usage_snapshots`) and outlives a restart. A read already under way is joined rather than repeated, and a
- * machine is asked for one read at a time. A refresh that gets no usage, as when the runtime is too slow, keeps the
- * last read that did, and says why. What Pier itself knows of the account, that its agents wait for a limit, is
- * added to the last read when it is shown.
- * An attempt to spend a reset drops any read under way, whose answer may be from before it, but keeps the last read
- * shown: the page says a reset was spent since, and the account is read again when someone asks.
+ * yet, or when someone asks to refresh and the last read is more than `RUNTIME_USAGE_TIMING.refreshAfterMs` (30
+ * seconds) old (T-51). Otherwise the last read is shown, however old, with when it was made: it is kept in the
+ * database per (runner, runtime) (`runtime_usage_snapshots`) and outlives a restart. A read already under way for the
+ * same runtime is joined rather than repeated, and a machine is asked for one runtime's read at a time. A refresh that
+ * gets no usage (`unavailable`, `reauth_required`, as when the runtime is too slow) keeps the last read that did, and
+ * says why. What Pier itself knows of the account, that its agents wait for a limit, comes from `credential_limits`
+ * (credentialLimits.ts), not from another read, and is added to the last read when it is shown.
+ * An attempt to spend a reset starts no read and drops any read under way: an answer to a read asked for before the
+ * reset is never recorded. The last read stays shown, and the page says a reset was spent since it was made and that
+ * Refresh reads again.
  *
  * The owner and the agents they made admins read it, as they list the machines (T-407).
  * A reset uses up something of the owner's, so it is spent only for the machine's own owner, never for an agent or

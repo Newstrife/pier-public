@@ -63,7 +63,7 @@ When you are woken, your wakes still to come in that conversation are listed in 
 
 `WAKE_REFUSED` means one of:
 
-- **Your Run is at hop 15 or more** (`pier manual hops`). A wake is one hop more than your Run and goes by the limit for changes to Tasks (16), so an agent that sets the next wake on each return still stops: after a person's message such a chain comes back at most 15 times. If a person speaks in the conversation before a wake comes due, the count starts over from that.
+- **Your Run is at hop 15 or more**: a wake goes by the limit for changes to Tasks (`pier manual hops`). A person's message in the conversation starts the count over.
 - The time is more than 24 hours ahead: set one within a day, or use `--every` for a schedule.
 - You already have 5 pending: cancel one first.
 - On `cancel`: that wake already fired or was called off.

@@ -52,3 +52,29 @@ export function injectViewSourceBanner(html: string, commit: string | undefined)
   }
   return `${banner}\n${html}`;
 }
+
+/** Names the `<meta>` that carries the commit this page was built from (T-579). */
+export const BUILD_COMMIT_META = "pier-build-commit";
+const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i;
+
+/**
+ * Adds `<meta name="pier-build-commit">` with the build's commit, so a page served from the service worker's
+ * cache can tell it is older than the running server. Labels that are not a commit (local stamps) add nothing.
+ */
+export function injectBuildCommitMeta(html: string, commit: string | undefined): string {
+  const trimmed = commit?.trim().toLowerCase();
+  if (trimmed === undefined || !COMMIT_PATTERN.test(trimmed) || html.includes(`name="${BUILD_COMMIT_META}"`)) return html;
+  const meta = `<meta name="${BUILD_COMMIT_META}" content="${trimmed}" />`;
+  return html.includes("</head>") ? html.replace("</head>", `  ${meta}\n  </head>`) : html;
+}
+
+/** The part of `Document` the page's build commit is read from; the build config type-checks without the DOM. */
+interface MetaSource {
+  querySelector(selectors: string): { getAttribute(name: string): string | null } | null;
+}
+
+/** The commit this page was built from, or undefined for a page built without one. */
+export function readPageBuildCommit(doc: MetaSource | undefined): string | undefined {
+  const content = doc?.querySelector(`meta[name="${BUILD_COMMIT_META}"]`)?.getAttribute("content")?.trim().toLowerCase();
+  return content !== undefined && COMMIT_PATTERN.test(content) ? content : undefined;
+}

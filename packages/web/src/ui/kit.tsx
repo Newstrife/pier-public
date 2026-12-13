@@ -9,7 +9,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Toast } from "@base-ui/react/toast";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { useRef, type ReactElement, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
 
 import { Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
 
@@ -254,6 +254,47 @@ export function MoreMenu({
   );
 }
 
+/**
+ * A dialog's scrolling body. While more lies below what is shown, its bottom edge fades out, so a row cut off there
+ * reads as "scroll for more" rather than as the end (T-575).
+ */
+function DialogBody({ children }: { readonly children: ReactNode }) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (scroller === null) return;
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setMore(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 1));
+    };
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(scroller);
+    const changed = new MutationObserver(measure);
+    changed.observe(scroller, { childList: true, subtree: true, characterData: true });
+    scroller.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+      changed.disconnect();
+      scroller.removeEventListener("scroll", measure);
+    };
+  }, []);
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {children}
+      </div>
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-10 rounded-b-xl bg-linear-to-t from-white to-transparent transition-opacity duration-150 dark:from-ink-800 ${more ? "opacity-100" : "opacity-0"}`}
+      />
+    </div>
+  );
+}
+
 /** A modal sheet centered over the workspace, dismissed by Escape, the backdrop, or its Close button. */
 export function ModalDialog({
   open,
@@ -306,7 +347,7 @@ export function ModalDialog({
                 </Dialog.Close>
               </div>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+            <DialogBody>{children}</DialogBody>
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

@@ -6,14 +6,12 @@ import {
   activeRunsByConversationId,
   activityStepForKey,
   activityWithRequests,
-  buildHarbourWatchLog,
   DEFAULT_ACTIVITY_FILTER,
   describeActivityHeaderSummary,
   describeActivityRow,
   describeEmptyActivityFilter,
   filterActivityRows,
   flattenActivityPages,
-  formatHarbourWatchLine,
   groupActivityRows,
   groupActivityRowsByDay,
   isActivityCaughtUp,
@@ -21,6 +19,7 @@ import {
   summarizeActivityRows,
   type ActivityRowView,
 } from "./activityFeed.ts";
+import { buildHarbourWatchLog, formatHarbourWatchLine } from "./harbourWatch.ts";
 
 function makeRun(overrides: Partial<RunDto> & { readonly id: string; readonly agent_handle: string }): RunDto {
   return {

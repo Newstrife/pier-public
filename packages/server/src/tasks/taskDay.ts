@@ -8,6 +8,15 @@
  * talked about in it) → left out. Where it stood at `until` is what its first change of status after `until` changed
  * it from, or what it is now when none came since. Changes are read with T-250's `readEvent`, so only what the
  * server's writers put there for sure counts.
+ *
+ * The span is at most 25 hours (one calendar day, which the web page counts in its display time zone). The answer
+ * lists the latest active first, at most 500; a `done` or `canceled` entry is `at` its closing event, a `moving` one
+ * `at` its last message. A `done` entry names the pull requests the `merged:` part of its closing events in the span
+ * recorded, as `task.merged_prs` holds them (with `deployed`); when GitHub merged them is not kept.
+ *
+ * The web page `#/today` (`?day=YYYY-MM-DD` for an earlier day; the Board's title is a `Board | Today` switch) groups
+ * Done and Moving by Home, and for today also shows what waits on the viewer and what is stuck (the Board's
+ * Unattended, and Tasks waiting on someone else or outside Pier for 24 hours), both from the Board's own data.
  */
 
 import { and, asc, desc, eq, gte, inArray, lt, max, sql } from "drizzle-orm";
@@ -94,7 +103,7 @@ export function readDay(events: readonly DayEvent[], status: TaskStatus | undefi
 }
 
 /** The span a request covers, refused when it runs backwards or is longer than a day can be. */
-function spanOf(query: TaskDayQuery): { since: Date; until: Date } {
+export function spanOf(query: TaskDayQuery): { since: Date; until: Date } {
   const since = new Date(query.since);
   const until = new Date(query.until);
   if (since.getTime() >= until.getTime()) throw new InvalidRequestError("?since= must come before ?until=.");

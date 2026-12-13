@@ -6,8 +6,19 @@
  * lists of whom one may mention or write to leave it out. Its handle stays taken, and its messages, Docs, memory,
  * channels, runtime, model and machine stay as they are: unarchiving clears `archived_at`, and that is all.
  *
- * Its live Runs end with the archive, and the returns it set (`pier wake`) that have not come are called off. It is
+ * One transaction archives it: it ends the agent's live Runs (`stopped`), clears `retry_through` on its Runs so none
+ * is retried, cancels every wake (`pier wake`) not yet fired, due ones included, and sets `archived_at`. It is
  * refused while the agent has a Task that is not closed or a Task waits for its answer: those go to someone first.
+ * The refusal is `TASK_CONFLICT`, naming the Tasks the owner can see and counting the others.
+ *
+ * Surface: owners only, `POST /api/agents/:handle/archive` and `/unarchive` (Manage → Agents, or
+ * `pier agents archive|unarchive @handle`). One column, `actors.archived_at` (agents only); no table, no error code.
+ * An owner's mention does not put an archived agent in a channel. A chat message that mentions it, or is in a direct
+ * conversation with it (or a thread under one), gets a "did not wake @x: it is archived" event and
+ * `not_woken_archived` in the answer. `GET /api/actors` (and `?target=`) leave it out unless `?archived=include`,
+ * which the web page asks for to name it in what it wrote, and then leaves it out of the sidebar's direct messages,
+ * mention suggestions and Task assignee choices. After unarchiving, scheduling resumes from the existing cursors, so
+ * what was left for it meanwhile may wake it; cancelled returns stay cancelled.
  *
  * Lock order, the one `moveAgent` (admin.ts) and a Run's end take: the agent's live Runs (`FOR UPDATE`, by id), then
  * the agent's row (`FOR NO KEY UPDATE`), then its wakes (`FOR UPDATE`, by id). Whatever gives a Task to an agent or

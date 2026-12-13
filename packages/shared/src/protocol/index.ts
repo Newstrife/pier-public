@@ -331,6 +331,16 @@ export interface InboxLastMessage {
   readonly by_server?: true | undefined;
 }
 
+/**
+ * The newest unread message that needs the caller in an inbox entry (`InboxEntry.needs_me`): what a push tells of,
+ * so a row can say who wants them and open at it.
+ */
+export interface InboxNeedsMeMessage extends InboxLastMessage {
+  /** Its `conv_seq` in the entry's conversation. */
+  readonly seq: number;
+  readonly created_at: string;
+}
+
 /** Task metadata attached to a `task` entry on `GET /api/inbox?include_read=true`. */
 export interface InboxTaskSummary {
   readonly title: string;
@@ -348,6 +358,7 @@ export interface InboxDocSummary {
   readonly status: DocStatus;
   readonly version: number;
   readonly open_comments: number;
+  /** A comment for the caller is unseen; a Discussion mention of them sets only the entry's `needs_me`. */
   readonly needs_me: boolean;
 }
 
@@ -368,6 +379,14 @@ export interface InboxEntry {
   readonly unread_capped: boolean;
   /** An unread message mentions the caller. */
   readonly mentioned: boolean;
+  /**
+   * An unread message in it needs the caller, as Web Push sends it (docs/DESIGN.md §4.7): a mention of them, a direct
+   * message to them, a comment for them on a Doc. A Task waiting on their answer or approval says so in `task` instead.
+   * Absent from older servers.
+   */
+  readonly needs_me?: boolean | undefined;
+  /** With `needs_me`: the newest unread message that needs the caller (absent from older servers). */
+  readonly needs_me_message?: InboxNeedsMeMessage | undefined;
   readonly last_chat_at: string | null;
   /**
    * On a `thread`: a short single-line plain-text summary of the parent message
@@ -689,28 +708,10 @@ export interface ActorDto {
 }
 
 /** `GET /api/me`: who the caller's token belongs to. */
-/**
- * `POST /auth/login`: a person signs the page in with their handle and
- * password, or with their API token. Either way the answer sets the session
- * cookie and is `LoginResponse`.
- */
-export type LoginBody = { readonly handle: string; readonly password: string } | { readonly token: string };
-
-/**
- * A page's sign-in is two random halves, both needed. The cookie holds one, HttpOnly. The page keeps the other
- * in its own storage and sends it in this header: a browser sends the cookie to every port of the host, so a
- * program on another port gets the cookie when the page there is opened, but never this half.
- */
-export const SESSION_COOKIE = "pier_session";
-export const SESSION_KEY_HEADER = "x-pier-session-key";
-
-/** `POST /auth/login`: who signed in, and the half of the sign-in the page keeps. */
-export interface LoginResponse extends MeResponse {
-  readonly session_key: string;
-}
-
 export interface MeResponse {
   readonly actor: Pick<ActorDto, "id" | "handle" | "kind" | "avatar_seed"> & { readonly role: ActorRole };
+  /** When the page's sign-in ends (ISO 8601); only for a request the page's sign-in made. */
+  readonly session_expires_at?: string | undefined;
 }
 
 /** `PATCH /api/me`: updates the signed-in person's own self-service profile fields. */
@@ -776,14 +777,17 @@ export interface MarkAllReadResponse {
 }
 
 export * from "./attachments.ts";
+export * from "./webSession.ts";
 export * from "./avatar.ts";
 export * from "./agentReview.ts";
 export * from "./collab.ts";
 export * from "./commands.ts";
 export * from "./daemonFrames.ts";
+export * from "./day.ts";
 export * from "./debugReport.ts";
 export * from "./docOutline.ts";
 export * from "./docs.ts";
+export * from "./links.ts";
 export * from "./manage.ts";
 export * from "./mentions.ts";
 export * from "./sidebar.ts";
@@ -800,4 +804,5 @@ export * from "./usage.ts";
 export * from "./wakes.ts";
 export * from "./webEvents.ts";
 
-export type { PushSettings, PushRegistration, TaskPush } from "./webPush.ts";
+export { PUSH_OUTCOMES } from "./webPush.ts";
+export type { PierPush, PushOpen, PushOutcome, PushOutcomes, PushRegistration, PushSettings } from "./webPush.ts";

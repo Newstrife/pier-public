@@ -11,6 +11,7 @@ import {
 
 import type { EscapeLayerTier } from "../keyboard.ts";
 import { createRetryableLoader, describeLazyLoadFailure } from "../pwa/lazyChunk.ts";
+import { reloadFromNetwork } from "../pwa/serviceWorker.ts";
 import { OUTLINE_BUTTON, PRIMARY_BUTTON, PAGE_NOTICE } from "./bits.tsx";
 import { SidePane } from "./SidePane.tsx";
 
@@ -75,6 +76,11 @@ export interface LazySlotProps {
   readonly pane?: LazySidePaneShell | undefined;
   /** Compact inline layout for header banners such as `TaskPanel`. */
   readonly compact?: boolean | undefined;
+  /**
+   * For optional notices: shows nothing while loading or after a failure, and tries again when the page
+   * returns to the foreground or the network comes back.
+   */
+  readonly quiet?: boolean | undefined;
   readonly children: ReactNode;
 }
 
@@ -110,7 +116,7 @@ function LazyFallbackBox({
           <button
             type="button"
             className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`}
-            onClick={() => window.location.reload()}
+            onClick={() => reloadFromNetwork()}
           >
             Reload page
           </button>
@@ -128,7 +134,7 @@ function LazyFallbackBox({
         <button type="button" className={PRIMARY_BUTTON} onClick={onRetry}>
           Try again
         </button>
-        <button type="button" className={OUTLINE_BUTTON} onClick={() => window.location.reload()}>
+        <button type="button" className={OUTLINE_BUTTON} onClick={() => reloadFromNetwork()}>
           Reload page
         </button>
       </div>
@@ -157,8 +163,24 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
     });
   };
 
+  private readonly retryWhenBack = (): void => {
+    if (this.state.failed && document.visibilityState === "visible") this.retry();
+  };
+
+  override componentDidUpdate(): void {
+    const listen = this.props.quiet === true && this.state.failed;
+    const method = listen ? "addEventListener" : "removeEventListener";
+    document[method]("visibilitychange", this.retryWhenBack);
+    window[method]("online", this.retryWhenBack);
+  }
+
+  override componentWillUnmount(): void {
+    document.removeEventListener("visibilitychange", this.retryWhenBack);
+    window.removeEventListener("online", this.retryWhenBack);
+  }
+
   override render(): ReactNode {
-    const { pane, compact = false, label = "this view", loadingLabel = "Loading…", children } = this.props;
+    const { pane, compact = false, quiet = false, label = "this view", loadingLabel = "Loading…", children } = this.props;
     const { failed, generation } = this.state;
 
     const wrapInPane = (content: ReactNode): ReactNode =>
@@ -184,10 +206,11 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
       );
 
     if (failed) {
+      if (quiet) return null;
       return wrapInPane(<LazyFallbackBox label={label} compact={compact} onRetry={this.retry} />);
     }
 
-    const loadingNode = compact ? (
+    const loadingNode = quiet ? null : compact ? (
       <p className="border-b border-ink-200 px-4 py-2 text-xs text-ink-500 dark:border-ink-800">{loadingLabel}</p>
     ) : (
       <p className={PAGE_NOTICE}>{loadingLabel}</p>

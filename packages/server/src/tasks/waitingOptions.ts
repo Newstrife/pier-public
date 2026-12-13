@@ -2,7 +2,21 @@
  * Ready answers offered with what a Task waits for (T-107), and several questions asked at once (T-473). They
  * belong to one request, so they are kept on the workroom event that asked it, under `waiting_options` or
  * `waiting_questions` in its metadata, and not on the Task: asked again with other options or questions, it is
- * another request, and an answer or a decision names the one it answers.
+ * another request, and an answer or a decision names the one it answers. `TaskDto.waiting_options` and
+ * `TaskDto.waiting_questions` are joined through the Task's `waiting_event_id` (docs/DESIGN.md §8, item 2).
+ *
+ * `pier task block` offers them, and the web page shows each as a button; "Other…" always lets the person write their
+ * own, and answers are not restricted to the options. With `--on answer`, `--option <text>` (repeatable): tapping one
+ * answers with its exact text, and an option may carry a `detail` line. With `--on approval`, `--approve-option` /
+ * `--decline-option`: tapping one approves or declines with the option's text as the note, and "Other…" opens a note
+ * field before the person explicitly approves or declines.
+ *
+ * Several questions: with `--on answer`, `--question` (1–4 questions, each with 2–6 options, `--multi` to allow
+ * several choices) instead of `--option`, with no new wait type, table or column. Changing any question, option,
+ * detail or `multi` makes a new question event, so an answer to the old card is refused. The questions are also
+ * written into the asking event's text and the Task block, so an agent that is asked reads them. The answer stays one
+ * text: the web app writes one numbered line per question, each choice quoted and escaped, the person's own words
+ * after `other:`.
  */
 
 import { eq } from "drizzle-orm";
@@ -43,9 +57,9 @@ export function waitingQuestionsOf(metadata: Readonly<Record<string, unknown>> |
   const questions: TaskWaitingQuestion[] = [];
   for (const each of held as unknown[]) {
     if (typeof each !== "object" || each === null) continue;
-    const { text, multi, options } = each as { text?: unknown; multi?: unknown; options?: unknown };
+    const { text, detail, multi, options } = each as { text?: unknown; detail?: unknown; multi?: unknown; options?: unknown };
     if (typeof text !== "string" || text === "") continue;
-    questions.push({ text, ...(multi === true ? { multi } : {}), options: optionsIn(options) });
+    questions.push({ text, ...(typeof detail === "string" && detail !== "" ? { detail } : {}), ...(multi === true ? { multi } : {}), options: optionsIn(options) });
   }
   return questions;
 }
@@ -114,5 +128,6 @@ export const sameWaitingQuestions = (a: readonly TaskWaitingQuestion[], b: reado
   a.length === b.length &&
   a.every((question, index) => {
     const other = b[index];
-    return other !== undefined && question.text === other.text && question.multi === other.multi && sameWaitingOptions(question.options, other.options);
+    return other !== undefined && question.text === other.text && question.detail === other.detail &&
+      question.multi === other.multi && sameWaitingOptions(question.options, other.options);
   });

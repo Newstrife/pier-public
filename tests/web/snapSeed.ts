@@ -3,7 +3,7 @@
 // webSnap.test.ts rather than silently.
 
 import * as schema from "../../packages/server/src/db/schema.ts";
-import { createActor, startRun } from "../../packages/server/src/db/testing.ts";
+import { createActor, sayPrResult, setTaskMergedPrs, startRun } from "../../packages/server/src/db/testing.ts";
 import { buildSolidPng } from "./png.ts";
 import type { WebStack } from "./stack.ts";
 
@@ -26,6 +26,11 @@ export interface SnapWorld {
     readonly questions: string;
     /** Several questions the owner answered (T-473). */
     readonly answeredQuestions: string;
+    /**
+     * A plan made from a direct message, two Tasks made in its workroom, one that needs one of them first, and a
+     * follow-up whose brief names one: the Links view's chain (T-591).
+     */
+    readonly plan: string;
   };
   readonly doc: string;
 }
@@ -35,6 +40,8 @@ interface Posted {
 }
 
 const minutes = (n: number) => n * 60_000;
+/** One pull request merged into the example repository. */
+const merged = (number: number, commit: string) => [{ repo: "rubycatco/pier", number, url: `https://github.com/rubycatco/pier/pull/${number}`, merge_commit: commit }];
 
 export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
   const { api, database, server, workspace } = stack;
@@ -235,6 +242,51 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     })
   ).doc.ref;
   await api("POST", `/api/docs/${doc}/comments`, { body: "Should step 3 name who decides the window?" }, keel.token);
+  // Two more Docs that open with a status line (T-557), the list's second line; the runbook above has none.
+  await api("POST", "/api/docs", {
+    title: "Which runner to put on the cloud machine",
+    home: channel,
+    content: "# Which runner to put on the cloud machine\n\n> Status: decided / Conclusion: the same runner package as the mini, upgraded with each deploy / Next: open the Task for the first install.\n\n## Options\n\nThree were weighed.\n",
+  });
+  await api(
+    "POST",
+    "/api/docs",
+    {
+      title: "Doc 列表显示开头那行",
+      content: "# Doc 列表显示开头那行\n\n> **状态**：已定（ada 在 T-4:3 选了这一条）/ 结论：列表在标题下显示每份 Doc 开头那行，没写的不显示 / 下一步：keel 实现，marlow 评审，合并后看一周再说要不要搜这一行\n\n## 为什么\n\n找结论要一篇篇点开。\n",
+    },
+    keel.token,
+  );
+
+  // A chain for the Links view (T-591): a plan from a direct message, the work made in its workroom, a follow-up by name.
+  const asked = (await post(`@${keel.handle}`, "How should we build the phone app? Balance the work against how it feels.")).message.conv_seq;
+  const fromDm = async (title: string, assignee: string, from: { target: string; seq: number }, body: Record<string, unknown> = {}) =>
+    (await api<{ task: { ref: string } }>("POST", "/api/tasks", { title, home: channel, assignee, from_message: from, ...body })).task.ref;
+  const plan = await fromDm("Choose how to build the phone app", keel.handle, { target: `@${keel.handle}`, seq: asked });
+  await api("PATCH", `/api/tasks/${plan}`, { status: "in_progress" }, keel.token);
+  const split = (await post(plan, "Two pieces of work follow from the route ada chose.", keel.token)).message.conv_seq;
+  const reminders = await fromDm("Remind before the sign-in ends", keel.handle, { target: plan, seq: split });
+  const push = await fromDm("Send pushes for mentions and direct messages", keel.handle, { target: plan, seq: split });
+  await api("POST", "/api/tasks", { title: "Polish the phone header after the reminders", home: channel, assignee: secondAgent.handle, depends_on: [reminders] });
+  // How they worked on it (T-591): the reminders handed on, the push asked about twice and reviewed twice.
+  await api("PATCH", `/api/tasks/${reminders}`, { assignee: secondAgent.handle });
+  await api("PATCH", `/api/tasks/${push}`, { status: "in_progress" }, keel.token);
+  await api("PATCH", `/api/tasks/${push}`, { status: "waiting", waiting_on: "answer", waiting_for: secondAgent.handle, waiting_note: "Group the pushes?" }, keel.token);
+  await api("PATCH", `/api/tasks/${push}`, { waiting_for: workspace.owner.handle }, keel.token);
+  await api("GET", `/api/conversations/${encodeURIComponent(push)}/messages?limit=50`);
+  await api("POST", `/api/tasks/${push}/answer`, { answer: "One push per conversation." });
+  for (const [head, status] of [["5d1c0a2", "completed"], ["43e870c", "completed"]] as const) {
+    await sayPrResult(database.db, Number(push.slice(2)), "rubycatco/pier#364", `review:code:${head.padEnd(40, "0")}:${status}`, head.padEnd(40, "0"), `sees Codex's code review of rubycatco/pier#364 at ${head}: it found nothing.`);
+  }
+  await api("PATCH", `/api/tasks/${push}`, { status: "waiting", waiting_on: "approval", waiting_note: "Merge it?" }, keel.token);
+  await api("POST", `/api/tasks/${push}/approve`, {});
+  await api("PATCH", `/api/tasks/${push}`, { status: "done", result: "Mentions and direct messages now reach the phone." }, keel.token);
+  const followUp = await task("Activity: leave closed Tasks out of Waiting on you", keel.handle, `After ${push} went live, Activity lists mentions in closed Tasks.`);
+  await api("PATCH", `/api/tasks/${followUp}`, { status: "in_progress" }, keel.token);
+  await api("PATCH", `/api/tasks/${followUp}`, { status: "done", result: "Closed Tasks no longer wait on anyone." }, keel.token);
+  await api("PATCH", `/api/tasks/${plan}`, { status: "done", result: `Route chosen: fix the web app. The work is in ${reminders} and ${push}; the comparison is in ${doc}.` }, keel.token);
+  await setTaskMergedPrs(database.db, Number(push.slice(2)), merged(364, "43e870c".padEnd(40, "0")));
+  await setTaskMergedPrs(database.db, Number(followUp.slice(2)), merged(369, "b3a161b".padEnd(40, "0")));
 
   // Others have read the channel, so receipts show.
   for (const reader of [keel, secondAgent]) {
@@ -263,5 +315,5 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     });
   });
 
-  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions }, doc };
+  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions, plan }, doc };
 }

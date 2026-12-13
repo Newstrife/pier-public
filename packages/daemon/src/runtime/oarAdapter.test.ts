@@ -2,7 +2,7 @@ import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { RawEvent } from "@botiverse/oar/browser";
+import type { Event, RawEvent } from "@botiverse/oar/browser";
 import { scriptedRuntime, type ScriptedTask, type ScriptedTurn } from "@botiverse/oar/testing";
 import { RUN_LOG_LIMITS, RUNTIME_USAGE_LIMITS } from "@pier/shared/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import { sideQuestionEnvironmentChanges } from "../runs/runDirectory.ts";
 import { changes } from "../testing.ts";
 import { deniedTools } from "./deniedTools.ts";
 import { PI_PACKAGES_MISSING } from "./piPackages.ts";
-import { antigravityNotice, loadRuntimeDriver, oarDriver, PI_SIGNED_OUT, piFailedTurn, runtimeEvent, saysWhyPiIsMissing, usageByModelOf, usageDto, usageFromTotals, wholeTokens } from "./oarAdapter.ts";
+import { antigravityNotice, loadRuntimeDriver, logEntry, oarDriver, PI_SIGNED_OUT, piFailedTurn, runtimeEvent, saysWhyPiIsMissing, usageByModelOf, usageDto, usageFromTotals, wholeTokens, type ToolCall } from "./oarAdapter.ts";
 import {
   ResumeTargetMissingError,
   RuntimeRefusedError,
@@ -588,14 +588,29 @@ describe("the transcript", () => {
     await until("turn_ended");
 
     expect(log).toEqual([
-      { kind: "input", text: "what is here?" },
+      { kind: "input", text: "what is here?", parts: { other: 13 } },
       { kind: "reasoning", text: "The user wants a listing." },
       { kind: "text", text: "Let me look." },
-      { kind: "tool", tool: "bash", input: '{"command":"ls"}', output: "a.txt\nb.txt", ok: true },
-      { kind: "tool", tool: "read", input: '{"path":"missing"}', output: "no such file", ok: false },
+      { kind: "tool", tool: "bash", server: null, input: '{"command":"ls"}', output: "a.txt\nb.txt", ok: true },
+      { kind: "tool", tool: "read", server: null, input: '{"path":"missing"}', output: "no such file", ok: false },
       { kind: "text", text: "Two files." },
       { kind: "turn_ended", outcome: "completed" },
     ]);
+  });
+
+  it("keeps the MCP server a runtime names apart from the tool, as Codex does (T-603)", () => {
+    const calls = new Map<string, ToolCall>();
+    const envelope = { seq: 1, receivedAt: Date.parse("2026-12-13T10:00:00.000Z"), agentPath: [] };
+    const started = { ...envelope, kind: "tool_call_started", callId: "c1", tool: "mcpToolCall", server: "codex_apps", toolName: "github.fetch_pr" };
+    expect(logEntry(started as unknown as Event, calls)).toBeUndefined();
+    const ended = { ...envelope, kind: "tool_call_ended", callId: "c1", result: "ok" };
+    expect(logEntry(ended as unknown as Event, calls)).toEqual({
+      at: "2026-12-13T10:00:00.000Z",
+      kind: "tool",
+      tool: "github.fetch_pr",
+      server: "codex_apps",
+      ok: true,
+    });
   });
 
   it("keeps input handed into a running turn, and a text longer than the limit cut short", async () => {
@@ -608,8 +623,8 @@ describe("the transcript", () => {
     await until("turn_ended");
 
     expect(log).toEqual([
-      { kind: "input", text: "start" },
-      { kind: "input", text: `${"x".repeat(RUN_LOG_LIMITS.textLength)}\n… (5 more characters)` },
+      { kind: "input", text: "start", parts: { other: 5 } },
+      { kind: "input", text: `${"x".repeat(RUN_LOG_LIMITS.textLength)}\n… (5 more characters)`, parts: { other: RUN_LOG_LIMITS.textLength + 5 } },
       { kind: "turn_ended", outcome: "completed" },
     ]);
   });
@@ -1211,7 +1226,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 
     expect(ended()).toEqual([FAILED, { kind: "completed" }, { kind: "completed" }]);
     expect(log.slice(0, 3)).toEqual([
-      { kind: "input", text: "hello" },
+      { kind: "input", text: "hello", parts: { other: 5 } },
       { kind: "text", text: LOCATION },
       { kind: "turn_ended", outcome: "failed", reason: REASON },
     ]);

@@ -21,6 +21,8 @@ import {
   type RunActivityReport,
   type RunDeliverFrame,
   type RunEventFrame,
+  type RunContextRequestFrame,
+  type RunMcpRequestFrame,
   type RunLogsRequestFrame,
   type RunSideQuestionFrame,
   type RunnerPauseDto,
@@ -29,6 +31,8 @@ import {
   type RunStartFrame,
   type ServerFrame,
   TASK_PR_WATCH_FEATURE,
+  RUN_CONTEXT_FEATURE,
+  RUN_MCP_FEATURE,
   TASK_PRS_FEATURE,
   type TaskPrsRequestFrame,
   type TaskPrWatchRequestFrame,
@@ -44,6 +48,8 @@ import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type Runt
 import { pierVersions } from "./release/pierVersions.ts";
 import { DebugLog } from "./runs/debugLog.ts";
 import { IDLE_LIMIT_MS, startRunSupervisor, type RunEvent, type RunSupervisorOptions } from "./runs/runSupervisor.ts";
+import { contextOfRuns } from "./runs/contextParts.ts";
+import { createMcpReader } from "./runs/mcpCalls.ts";
 import { readTranscript } from "./runs/transcripts.ts";
 import { readMachine, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, removeDrainStatus, writeDrainStatus } from "./service/drainStatus.ts";
@@ -255,7 +261,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
         background: background.list(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -467,19 +473,20 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return refuse("unsupported_runtime", `This daemon runs ${RUNTIME_LIST}, not "${frame.runtime}".`);
     }
     try {
-      // The agent's own directory: where it works by default and keeps its MEMORY.md.
-      const cwd = join(options.pierHome, "agents", frame.agent_handle);
-      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      // The agent's own directory: where it keeps its MEMORY.md, and works unless a Task's session starts in a worktree.
+      const agentDir = join(options.pierHome, "agents", frame.agent_handle);
+      await mkdir(agentDir, { recursive: true, mode: 0o700 });
       await supervisor.start({
         runId: frame.run_id,
         runtime: frame.runtime,
         handle: frame.agent_handle,
-        cwd,
+        agentDir,
         ...(frame.idle_stop_minutes === undefined ? {} : { idleLimitMs: frame.idle_stop_minutes * 60_000 }),
         ...(frame.model === undefined ? {} : { model: frame.model }),
         ...(frame.effort === undefined ? {} : { effort: frame.effort }),
         ...(frame.resume === undefined ? {} : { resume: frame.resume }),
         ...(frame.task_ref === undefined ? {} : { taskRef: frame.task_ref }),
+        ...(frame.repo === undefined ? {} : { repo: frame.repo }),
       });
     } catch (error) {
       refuse("start_failed", error instanceof Error ? error.message : String(error));
@@ -520,6 +527,22 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return { first: 0, entries: [], total: 0 };
     });
     link.send({ type: "run:logs", request_id: frame.request_id, ...found });
+  }
+
+  /** What the Runs' transcripts record, by part (T-586); one this machine cannot read is left out, so no one waits. */
+  async function sendContext(frame: RunContextRequestFrame): Promise<void> {
+    const runs = await contextOfRuns(options.pierHome, frame.run_ids).catch((error: unknown) => {
+      console.error("Adding up transcripts failed:", error);
+      return [];
+    });
+    link.send({ type: "run:context", request_id: frame.request_id, runs });
+  }
+
+  /** Which MCP tools the Runs' transcripts record calls of (T-603); one this machine cannot read is left out. */
+  const mcpReader = createMcpReader(options.pierHome);
+  async function sendMcp(frame: RunMcpRequestFrame): Promise<void> {
+    const runs = await mcpReader.read(frame.run_ids);
+    link.send({ type: "run:mcp", request_id: frame.request_id, runs });
   }
 
   /** Which of a Task's pull requests are still open, and which merged, read from GitHub with this machine's `gh` (T-39, T-108). */
@@ -751,6 +774,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         break;
       case "run:logs_request":
         void sendLogs(frame);
+        break;
+      case "run:context_request":
+        void sendContext(frame);
+        break;
+      case "run:mcp_request":
+        void sendMcp(frame);
         break;
       case "task:prs_request":
         void sendOpenPrs(frame);

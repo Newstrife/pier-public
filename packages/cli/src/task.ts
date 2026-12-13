@@ -81,7 +81,8 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --option <text>              with an answer, repeatable: a ready answer offered to tap, word for word
                                    what you then get; writing another stays open. Such as
                                    --option "A first" --option "B first" --option "Both at once"
-      --detail <text>              right after an --option: a line under it saying what choosing it means
+      --detail <text>              After --question, show Markdown to review before choosing, such as a draft,
+                                   screenshot, diagram or table. After --option, explain the choice in one line.
       --question <text>            with an answer, repeatable (up to 4): ask several questions in one card,
                                    each followed by its 2-6 --option; they are answered together, and the
                                    answer comes back as one numbered line per question. --reason stays the headline

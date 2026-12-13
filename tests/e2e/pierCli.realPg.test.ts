@@ -99,6 +99,7 @@ beforeAll(async () => {
   agentEnv = runEnvironment(daemonEnv, {
     runId,
     directory: runDirectory,
+    agentDir: join(home, "agents", "builder"),
     proxyUrl: proxy.url,
     runToken: proxy.registerRun(runId),
   });

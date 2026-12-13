@@ -7,6 +7,15 @@
  * - Joining is membership alone: it does not change how the actor is woken there.
  *
  * Each join is recorded in the channel as an event that counts as no news, sent by the owner who mentioned.
+ *
+ * The join and its event ("`added @b to #x`") are written in the transaction that sends the message, adding the
+ * actor to `conversation_members`. The event does not trip the Freshness Gate and mentions nobody. Resending with the
+ * same idempotency key adds nobody and records no second event.
+ *
+ * For a channel and its threads, `GET /api/actors?target=` (actors/listActors.ts) returns `in_channel` and
+ * `joins_on_mention` for each actor, so the composer can warn before sending. Only members who can see the channel
+ * and the owner get these fields (docs/DESIGN.md §4.5 says how this differs from the member list); for everyone
+ * else the list and its order do not depend on who has joined.
  */
 
 import { and, asc, eq, inArray, isNull, ne, notExists } from "drizzle-orm";

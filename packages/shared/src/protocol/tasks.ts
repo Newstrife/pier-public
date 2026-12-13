@@ -97,6 +97,12 @@ export interface TaskWorkspaceDto {
   readonly branch: string;
 }
 
+/**
+ * The label that names the repository a Task's new session starts in, such as `repo=voyager`. The daemon running
+ * the session knows a repository by that name only if its owner listed it on that machine (docs/manual/task-workspace.md).
+ */
+export const TASK_REPO_LABEL = "repo";
+
 /** The branch a Task's worktrees are on. */
 export const taskBranch = (ref: string): string => `pier/${ref.toUpperCase()}`;
 
@@ -127,6 +133,8 @@ export interface TaskWaitingOption {
 export interface TaskWaitingQuestion {
   /** The question, as the one answering reads it. */
   readonly text: string;
+  /** Markdown to review before choosing. The answer repeats only the question text. */
+  readonly detail?: string | undefined;
   /** Any number of its options may be chosen; otherwise one. */
   readonly multi?: true | undefined;
   /** In the order given; none decides anything. */

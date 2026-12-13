@@ -446,8 +446,10 @@ export async function applyChange(
     // pause or Task slots change with this too (`onRunnerChanged`, http/app.ts).
     // Not `runtime-usage` (T-424): what a runtime reported changes only on Refresh, and the account's wait for a limit
     // comes with the Runs, so its cards read that from there. Asked again on each of these, they flashed.
+    // A conversation's usage too (T-586): a turn that ends, or a Run that stops, has spent more there.
     return refresher.refresh(
       { queryKey: ["runs"] },
+      { queryKey: ["conversation-usage"] },
       { queryKey: ["manage", "members"] },
       { queryKey: ["manage", "runners"] },
       { queryKey: ["manage", "agents"] },

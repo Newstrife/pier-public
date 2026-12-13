@@ -17,7 +17,8 @@ import {
   type MorseBeaconPhase,
   type WordmarkMorseController,
 } from "../pwa/wordmarkMorse.ts";
-import { CHANNELS_HASH } from "../routes.ts";
+import { backLabelFor, currentPushedFrom } from "../backTo.ts";
+import { CHANNELS_HASH, isPlainLeftClick } from "../routes.ts";
 
 const AVATAR_SLOT_FILL: Readonly<Record<AvatarSlot, string>> = {
   primary: "var(--avatar-primary)",
@@ -175,12 +176,17 @@ export interface Unread {
 }
 
 /** The count of what is unread, red when the reader is mentioned. Nothing when nothing is unread. */
-export function UnreadBadge({ unread, className = "" }: { readonly unread: Unread | undefined; readonly className?: string }) {
+export function UnreadBadge({ unread, className = "", sidebar = false }: {
+  readonly unread: Unread | undefined;
+  readonly className?: string;
+  readonly sidebar?: boolean;
+}) {
   if (unread === undefined || unread.count <= 0) return null;
+  const mention = sidebar ? "bg-red-600 text-white md:bg-[#bf2142] md:dark:bg-signal-300 md:dark:text-ink-950" : "bg-red-600 text-white";
   return (
     <span
       aria-label={`${unread.count}${unread.capped ? " or more" : ""} unread${unread.mentioned ? ", you are mentioned" : ""}`}
-      className={`inline-flex min-w-4.5 shrink-0 items-center justify-center rounded-md px-1 py-px text-center text-[11px] leading-4 font-semibold tabular-nums ${unread.mentioned ? "bg-red-600 text-white" : "bg-ink-200 text-ink-700 dark:bg-ink-700 dark:text-ink-100"} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded-md py-px text-center leading-4 font-semibold tabular-nums min-w-4.5 px-1 text-[11px] ${sidebar ? "md:min-w-5 md:px-1.5 md:text-[11.5px]" : ""} ${unread.mentioned ? mention : "bg-ink-200 text-ink-700 dark:bg-ink-700 dark:text-ink-100"} ${className}`}
     >
       {unread.mentioned ? "@ " : ""}
       {unread.count}
@@ -189,32 +195,32 @@ export function UnreadBadge({ unread, className = "" }: { readonly unread: Unrea
   );
 }
 
-/**
- * Distinct Tasks or Docs needing the user's own action, in amber like `Waiting on me`; or a subtle
- * passive-activity dot when opted in. Nothing when only background chatter happened by default.
- */
+/** Activity includes the counts shown on Board and Docs, along with unread thread replies. */
 export function ActionBadge({
   indicator,
-  className = "",
+  suffix,
 }: {
   readonly indicator: SidebarActionIndicator | undefined;
-  readonly className?: string;
+  readonly suffix?: "total" | "for you";
 }) {
   if (indicator === undefined || indicator.kind === "none") return null;
   if (indicator.kind === "dot") {
     return (
-      <span role="status" aria-label="Unread activity" className={`inline-flex w-4.5 shrink-0 items-center justify-center ${className}`}>
+      <span role="status" aria-label="Unread activity" className="inline-flex w-4.5 shrink-0 items-center justify-center">
         <span aria-hidden="true" className="size-1.5 rounded-full bg-ink-300 dark:bg-ink-600" />
       </span>
     );
   }
+  const tone = suffix === "total"
+    ? "font-medium text-ink-500 group-aria-[current=page]:text-ink-100 dark:text-ink-400"
+    : "rounded-md bg-signal-50 px-1.5 py-0.5 font-semibold text-signal-800 dark:bg-signal-950 dark:text-signal-100";
   return (
-    <span
-      aria-label={`${indicator.count}${indicator.capped ? " or more" : ""} ${indicator.count === 1 ? "item needs" : "items need"} your attention`}
-      className={`inline-flex min-w-4.5 shrink-0 items-center justify-center rounded-md bg-signal-100 px-1 py-px text-center text-[11px] leading-4 font-semibold text-signal-900 tabular-nums dark:bg-signal-400/20 dark:text-signal-200 ${className}`}
-    >
-      {indicator.count}
-      {indicator.capped ? "+" : ""}
+    <span className={`inline-flex shrink-0 items-center gap-1 text-xs tabular-nums ${tone} ${suffix ? "ml-auto" : ""}`}>
+      <span aria-label={`${indicator.count}${indicator.capped ? " or more" : ""} ${indicator.count === 1 ? "item needs" : "items need"} your attention`}>
+        {indicator.count}
+        {indicator.capped ? "+" : ""}
+      </span>
+      {suffix && <span aria-hidden="true">{suffix}</span>}
     </span>
   );
 }
@@ -420,6 +426,19 @@ export function BackLink({
     <a href={href} onClick={onClick} aria-label={label} className={`${ICON_BUTTON} -ml-1.5 ${visibility}`}>
       <Icon name="back" />
     </a>
+  );
+}
+
+/** A `BackLink` that goes back to the list this page was opened from on a phone (`backTo.ts`), else to its usual parent. */
+export function ReturningBackLink(props: Parameters<typeof BackLink>[0]) {
+  const from = currentPushedFrom();
+  if (from === undefined) return <BackLink {...props} />;
+  return (
+    <BackLink {...props} href={from} label={backLabelFor(from)} onClick={(event) => {
+      if (!isPlainLeftClick(event)) return;
+      event.preventDefault();
+      history.back();
+    }} />
   );
 }
 

@@ -223,23 +223,23 @@ export function originMessageBatches(
     .map(([bucket, ids]) => ({ bucket, ids }));
 }
 
-/** Batches of distinct `T-n` references mentioned by projections in `messages`. */
-export function projectedTaskRefBatches(messages: readonly MessageDto[]): (readonly string[])[] {
+/**
+ * Batches of distinct `T-n` references named by projections and release announcements in `messages`.
+ * A collapsed release shows its Tasks' titles, so the whole list looks them up in one go rather than row by row.
+ */
+export function timelineTaskRefBatches(messages: readonly MessageDto[]): (readonly string[])[] {
   const refs = new Set<string>();
   for (const message of messages) {
-    if (message.kind !== "projection") continue;
-    const ref = message.task_ref ?? parseProjection(message.content, undefined).ref;
-    if (ref !== undefined) refs.add(ref.toUpperCase());
+    if (message.kind === "projection") {
+      const ref = message.task_ref ?? parseProjection(message.content, undefined).ref;
+      if (ref !== undefined) refs.add(ref.toUpperCase());
+      continue;
+    }
+    for (const task of parseReleaseAnnouncement(message)?.tasks ?? []) refs.add(task.ref);
   }
   return taskRefBatches(refs);
 }
 
-/** An expanded release only needs titles for Tasks missing from the timeline's existing queries. */
-export function releaseTaskRefBatches(tasks: ReleaseAnnouncement["tasks"]): (readonly string[])[] {
-  return taskRefBatches(new Set(tasks.filter((task) => task.title === undefined).map((task) => task.ref)));
-}
-
-/** Projections and expanded releases share the same query for the same set of Tasks. */
 function taskRefBatches(refs: ReadonlySet<string>): (readonly string[])[] {
   const all = [...refs].toSorted((a, b) => (taskNumberOf(a) ?? 0) - (taskNumberOf(b) ?? 0));
   const batches: string[][] = [];

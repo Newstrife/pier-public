@@ -1,0 +1,133 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+
+import type { LoginBody } from "@pier/shared/protocol";
+
+import { ApiError, signIn } from "../api/client.ts";
+import { clearPushResume, loadPushResume } from "../pwa/pushSettings.ts";
+import { offersPushResume, renewalDaysLeft, renewalNotice } from "../pwa/signInNotices.ts";
+import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import type { DeviceNotificationsState } from "./PushSettings.tsx";
+import { messageOf, useSession } from "./session.ts";
+
+const BAR =
+  "flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b border-amber-300/60 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/70 dark:text-amber-100";
+const BAR_BUTTON =
+  "rounded bg-amber-900 px-2 py-0.5 font-medium text-amber-50 transition-colors hover:bg-amber-800 disabled:opacity-60 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-white";
+const BAR_QUIET = "font-medium underline decoration-amber-600/70 underline-offset-2 hover:decoration-2 dark:decoration-amber-400";
+
+/** When this device's sign-in ends: the workspace's `["me"]`, which react-query asks again when the page comes back into view. */
+function useSignInExpiry(): string | undefined {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["me"], queryFn: () => api.me() }).data?.session_expires_at;
+}
+
+/** From seven days before this device's sign-in ends: sign in again here, and notifications stay on. */
+function RenewalNotice({ notificationsOn }: { readonly notificationsOn: boolean }) {
+  const { me, signedInAgain } = useSession();
+  const expiresAt = useSignInExpiry();
+  const [open, setOpen] = useState(false);
+  const [withToken, setWithToken] = useState(false);
+  const [secret, setSecret] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const daysLeft = renewalDaysLeft(expiresAt, Date.now());
+  if (daysLeft === undefined) return null;
+
+  const submit = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    if (secret === "" || checking) return;
+    const body: LoginBody = withToken ? { token: secret.trim() } : { handle: me.handle, password: secret };
+    setChecking(true);
+    setProblem(undefined);
+    try {
+      // On failure nothing changes: the current sign-in goes on until it ends.
+      const { actor } = await signIn(body);
+      // The page stays (see `signedInAgain`): so does this notice, for the next time it is due.
+      setOpen(false);
+      setSecret("");
+      setChecking(false);
+      signedInAgain(actor);
+      return;
+    } catch (error) {
+      setProblem(error instanceof ApiError && error.code === "UNAUTHENTICATED"
+        ? withToken ? "The server knows no person with this token." : "Wrong password."
+        : messageOf(error));
+    }
+    setChecking(false);
+  };
+
+  return (
+    <div role="status" className={BAR}>
+      <span>{renewalNotice(daysLeft, notificationsOn)}</span>
+      {open ? (
+        <form onSubmit={(event) => void submit(event)} className="flex flex-wrap items-center justify-center gap-2">
+          <label htmlFor="renew-secret" className="sr-only">{withToken ? "API token" : `Password for @${me.handle}`}</label>
+          <input
+            id="renew-secret"
+            type="password"
+            autoComplete={withToken ? "off" : "current-password"}
+            autoFocus
+            value={secret}
+            onChange={(event) => setSecret(event.target.value)}
+            placeholder={withToken ? "pier_usr_…" : `Password for @${me.handle}`}
+            className={`${FIELD} w-48 py-0.5`}
+          />
+          <button type="submit" disabled={secret === "" || checking} className={PRIMARY_BUTTON}>
+            {checking ? "Checking…" : "Sign in"}
+          </button>
+          <button type="button" className={QUIET_BUTTON} onClick={() => { setWithToken(!withToken); setSecret(""); setProblem(undefined); }}>
+            {withToken ? "Use password" : "Use API token"}
+          </button>
+          <button type="button" className={QUIET_BUTTON} onClick={() => { setOpen(false); setSecret(""); setProblem(undefined); }}>
+            Cancel
+          </button>
+          {problem !== undefined && <p role="alert" className={`${ALERT} w-full text-xs`}>{problem}</p>}
+        </form>
+      ) : (
+        <button type="button" className={BAR_BUTTON} onClick={() => setOpen(true)}>
+          Sign in again
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** After a sign-in that could not keep this device's notifications: turn them back on in one step. */
+function ResumeNotice({ notifications }: { readonly notifications: DeviceNotificationsState }) {
+  const { me } = useSession();
+  const [dismissed, setDismissed] = useState(false);
+  // Read on every render: checking this device's notifications, or turning them on, re-renders this.
+  const record = loadPushResume();
+  const permission = typeof Notification === "undefined" ? undefined : Notification.permission;
+  const { supported, enabled } = notifications;
+  if (dismissed || record === undefined || !offersPushResume(record, { actorId: me.id, supported, enabled, permission })) return null;
+  return (
+    <div role="status" className={BAR}>
+      <span>Notifications on this device turned off when you signed in again.</span>
+      <span className="inline-flex items-center gap-2">
+        <button type="button" disabled={notifications.busy} className={BAR_BUTTON} onClick={() => void notifications.save(false, record.preview)}>
+          Turn back on
+        </button>
+        <button type="button" className={BAR_QUIET} onClick={() => { clearPushResume(); setDismissed(true); }}>
+          Not now
+        </button>
+      </span>
+      {notifications.error !== "" && <p role="alert" className={`${ALERT} w-full text-xs`}>{notifications.error}</p>}
+    </div>
+  );
+}
+
+export interface SignInNoticesProps {
+  readonly notifications: DeviceNotificationsState;
+}
+
+/** Notices about this device's sign-in, shown above the open conversation. */
+export function SignInNotices({ notifications }: SignInNoticesProps) {
+  return (
+    <>
+      <ResumeNotice notifications={notifications} />
+      <RenewalNotice notificationsOn={notifications.enabled} />
+    </>
+  );
+}

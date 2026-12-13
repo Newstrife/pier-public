@@ -3,6 +3,12 @@
  * (docs/DESIGN.md §4.2). A daemon says where one is when a Task's Run asks for
  * it, and what became of it once the Task is closed. Nothing here touches a
  * file: the worktree is on the daemon's machine.
+ *
+ * `task_workspaces` holds one row per repository per Task. When the Task closes, the server asks the daemon to
+ * clean up: a clean worktree is removed and its branch kept, and one with uncommitted changes is kept and reported
+ * in the workroom, counted as unread. Merging back is done by an agent or a person through the branch or a PR;
+ * Pier never merges. A crash or a fence deletes no worktree, so the next Run of the Task continues in place and is
+ * told the path in its `<pier-task>` block (runs/taskBlock.ts).
  */
 
 import { and, asc, eq, inArray, isNull, notExists, sql } from "drizzle-orm";

@@ -47,10 +47,19 @@ export interface PierRefsOptions {
 }
 
 export type PierRefTag =
-  | { readonly kind: "task" | "doc" | "thread" | "channel"; readonly ref: string }
+  | { readonly kind: "task" | "thread" | "channel"; readonly ref: string }
+  /** `section` and `heading` for `D-46 §7「4. 提议」`, whose `ref` is `D-46 §7`. */
+  | { readonly kind: "doc"; readonly ref: string; readonly section?: string | undefined; readonly heading?: string | undefined }
   | { readonly kind: "mention"; readonly ref: string; readonly handle: string };
 
 const MENTION_REF_LABEL = /^@([A-Za-z0-9][A-Za-z0-9_-]{0,31})$/;
+/**
+ * What may follow `D-n` to name a section (T-556): its outline number, then the heading it is under, in 「」 or “”
+ * on the same line. A decimal such as §4.2 is a heading label, not an outline number.
+ */
+const DOC_SECTION_TAIL = /^[ \t]*(§[1-9]\d{0,5})(?!\w|\.\d)(?:[ \t]*(?:「([^」\n]{1,120})」|“([^”\n]{1,120})”))?/;
+/** A tag's label for a section of a Doc: `D-46 §7`, `D-46 §7「4. 提议」`. */
+const DOC_SECTION_LABEL = /^(D-[1-9]\d{0,14})[ \t]*(§[1-9]\d{0,5})(?:[ \t]*(?:「([^」\n]{1,120})」|“([^”\n]{1,120})”))?$/;
 const HAS_ASCII_LOWER = /[a-z]/;
 
 /**
@@ -136,6 +145,7 @@ function resolveMatchedRef(
   knownChannels: ReadonlySet<string> | undefined,
   viewer: string | undefined,
   mentionedHandles: ReadonlySet<string> | ReadonlyMap<string, unknown> | undefined,
+  codeAfter: string | undefined,
 ): { readonly label: string; readonly href: string } | undefined {
   const rawHandle = match[MENTION_GROUP];
   if (rawHandle !== undefined) {
@@ -146,11 +156,17 @@ function resolveMatchedRef(
   }
   const ref = refOfMatch(match);
   if (ref === undefined) return undefined;
-  // Keep the section with its Doc. A decimal such as §4.2 is a heading label, not an outline number.
+  // Keep the section with its Doc, and the heading it names: in quotes after it, or as the code span right after
+  // the text (`D-46 §7 \`4. 提议\``), which stays code so that a handle in the heading calls nobody.
   if (ref.kind === "doc" && ref.seq === undefined && match.input !== undefined && match.index !== undefined) {
     const tail = match.input.slice(match.index + match[0].length);
-    const section = /^[ \t]*(§[1-9]\d*)(?!\w|\.\d)/.exec(tail);
-    if (section) return { label: match[0] + section[0], href: hashForDoc(`D-${ref.number}`, section[1]) };
+    const section = DOC_SECTION_TAIL.exec(tail);
+    if (section?.[1] !== undefined) {
+      const rest = tail.slice(section[0].length);
+      const quoted = section[2] ?? section[3];
+      const heading = quoted ?? (codeAfter !== undefined && /^[ \t]*$/.test(rest) ? codeAfter : undefined);
+      return { label: match[0] + section[0], href: hashForDoc(`D-${ref.number}`, section[1], heading) };
+    }
   }
   // A whole channel links only when the workspace knows it, so `#123` or `#todo` in prose stays text.
   if (ref.kind === "channel" && ref.seq === undefined && (knownChannels === undefined || !knownChannels.has(ref.name))) return undefined;
@@ -164,6 +180,7 @@ function splitTextNode(
   viewer: string | undefined,
   mentionedHandles: ReadonlySet<string> | ReadonlyMap<string, unknown> | undefined,
   mentionsOnly: boolean,
+  codeAfter: string | undefined,
 ): MdastNode[] | undefined {
   PIER_REF_IN_TEXT.lastIndex = 0;
   let cursor = 0;
@@ -172,7 +189,9 @@ function splitTextNode(
     const index = match.index;
     if (index === undefined) continue;
     if (mentionsOnly && match[MENTION_GROUP] === undefined) continue;
-    const resolved = resolveMatchedRef(match, knownChannels, viewer, mentionedHandles);
+    // Inside a label already taken, such as the heading of `D-1 §2「Fix T-2」`.
+    if (index < cursor) continue;
+    const resolved = resolveMatchedRef(match, knownChannels, viewer, mentionedHandles, codeAfter);
     if (resolved === undefined) continue;
     nodes ??= [];
     if (index > cursor) nodes.push({ type: "text", value: text.slice(cursor, index) });
@@ -201,10 +220,12 @@ function transform(
   const activeMentions = node.type === "blockquote" ? undefined : mentionedHandles;
   const next: MdastNode[] = [];
   let changed = false;
-  for (const child of node.children) {
+  for (const [index, child] of node.children.entries()) {
     if (child.type === "text" && typeof child.value === "string") {
+      const after = node.children[index + 1];
+      const codeAfter = after?.type === "inlineCode" && typeof after.value === "string" ? after.value : undefined;
       // Text cut off a bare address (`autolinkEnd`) was inside a link for the server's references, not for its mentions.
-      const split = splitTextNode(child.value, knownChannels, activeViewer, activeMentions, isAutolinkTail(child));
+      const split = splitTextNode(child.value, knownChannels, activeViewer, activeMentions, isAutolinkTail(child), codeAfter);
       if (split !== undefined) {
         next.push(...split);
         changed = true;
@@ -240,6 +261,19 @@ function sameHash(a: string, b: string): boolean {
   return left !== undefined && left === decodedHash(b);
 }
 
+/** A link labelled `D-46 §7` or `D-46 §7「4. 提议」` to that section of that Doc, as `pierRefs` makes them. */
+function docSectionTag(href: string, label: string): PierRefTag | undefined {
+  const [, ref, section, ...quoted] = DOC_SECTION_LABEL.exec(label) ?? [];
+  if (ref === undefined || section === undefined) return undefined;
+  const { path, query } = splitHashQuery(href);
+  if (!sameHash(path, `#/d/${ref}`)) return undefined;
+  const params = new URLSearchParams(query);
+  const heading = params.get("heading") ?? undefined;
+  const named = quoted[0] ?? quoted[1];
+  if (params.get("section") !== section || (named !== undefined && named !== heading)) return undefined;
+  return { kind: "doc", ref: `${ref} ${section}`, section, ...(heading === undefined ? {} : { heading }) };
+}
+
 /**
  * Recognizes a link whose address and visible label name the same reference of the shared grammar (`T-n`,
  * `D-n:k`, `#channel`, `#channel:seq:k`, viewer-resolved `dm:<a>+<b>:<seq>`) or `@handle`, so `Markdown` renders
@@ -251,6 +285,8 @@ export function pierRefTag(
   options?: { readonly myHandle?: string | undefined },
 ): PierRefTag | undefined {
   if (href === undefined) return undefined;
+  const section = docSectionTag(href, label);
+  if (section !== undefined) return section;
   const ref = parseRef(label);
   // Only a label written as the grammar writes it: `t-12` or `#Dev` stays a prose link.
   const expected = ref === undefined || formatRef(ref) !== label ? undefined : hashForRef(ref, normalizeViewerHandle(options?.myHandle));

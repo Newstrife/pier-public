@@ -243,3 +243,253 @@ export interface WorkspaceUsageResponse {
   readonly by_runtime: readonly WorkspaceUsageSeriesDto[];
   readonly by_computer: readonly WorkspaceUsageSeriesDto[];
 }
+
+/** How a Run's runtime session began (`runs.session_start`); null on a Run from before it was kept. */
+export type RunSessionStart = "resumed" | "fresh" | "fresh_cold";
+
+/**
+ * `GET /api/conversations/:id/usage/summary`: what the Runs started for one conversation (a direct conversation, a
+ * thread or a Task's workroom) spent, by every agent, as the header's badge shows it. No Run: `runs` is 0.
+ */
+export interface ConversationUsageSummaryResponse {
+  readonly conversation_id: string;
+  readonly total: UsageSummaryDto;
+}
+
+/** Each Run counted once, by how its session began. `resumed` is what the server asked for: the runtime may have begun anew. */
+export interface ConversationSessionStarts {
+  readonly fresh: number;
+  readonly fresh_cold: number;
+  readonly resumed: number;
+  readonly unknown: number;
+}
+
+/** What led to a Run, or to a delivery into it, from the records of what messages led to (kept for a week). */
+export interface ConversationWakeSourceDto {
+  /** The messages it answered, oldest first; those the caller cannot see are left out. */
+  readonly messages: readonly { readonly id: string; readonly conv_seq: number; readonly author_handle: string | null }[];
+  readonly from_human: boolean | null;
+  /** Set when it was a turn done again after one failed. */
+  readonly retry: string | null;
+}
+
+/** One Run started for the conversation. */
+export interface ConversationRunDto {
+  readonly id: string;
+  readonly agent_handle: string;
+  readonly status: RunStatus;
+  readonly started_at: string;
+  readonly ended_at: string | null;
+  readonly runtime: string | null;
+  readonly model: string | null;
+  readonly runner_name: string;
+  readonly session_start: RunSessionStart | null;
+  /** How many turns its daemon numbered; null when it numbered none. */
+  readonly turns: number | null;
+  /** How large its runtime said the context was when its last turn ended; null when it did not say. */
+  readonly last_context_tokens: number | null;
+  readonly tokens: UsageTokens;
+  readonly cost: UsageCost;
+  /** What started it; null when nothing of it is recorded any more (older than a week) or ever was. */
+  readonly started_by: ConversationWakeSourceDto | null;
+  /**
+   * Deliveries into it after it started, once each, however many messages one carried: `woke` began a turn of an
+   * idle Run, `joined` went into a turn already at work. Null when its start is no longer recorded.
+   */
+  readonly later_deliveries: { readonly woke: number; readonly joined: number } | null;
+}
+
+/** How many Runs `GET /api/conversations/:id/usage` lists at most, newest first. */
+export const CONVERSATION_USAGE_RUNS_LISTED = 50;
+
+/** `GET /api/conversations/:id/usage`: the summary, how the Runs began, and the newest Runs one by one. */
+export interface ConversationUsageResponse {
+  readonly conversation_id: string;
+  readonly estimate: AgentUsageResponse["estimate"];
+  readonly total: UsageSummaryDto;
+  readonly starts: ConversationSessionStarts;
+  /** Turns numbered across the Runs; `partial` when some Runs numbered none. */
+  readonly turns: UsageValue;
+  readonly runs: readonly ConversationRunDto[];
+  readonly more_runs: boolean;
+}
+
+/** The parts of what went into a Run's sessions as its inputs, by where in Pier's input they stand. */
+export const CONTEXT_INPUT_PARTS = ["memory", "release", "guide", "task", "doc", "messages", "other", "unsplit"] as const;
+export type ContextInputPart = (typeof CONTEXT_INPUT_PARTS)[number];
+
+/**
+ * What a Run's transcript records, in characters: what it was given, what its tools returned, and what its agent
+ * wrote. Characters of recorded text, never tokens: a runtime may send a text to its model many times or never.
+ */
+export interface RunContextPartsDto {
+  /** `unsplit`: inputs from a daemon that did not split them. */
+  readonly input: Readonly<Partial<Record<ContextInputPart, number>>>;
+  /** Most first. */
+  readonly tool_output: readonly { readonly tool: string; readonly calls: number; readonly chars: number }[];
+  readonly text: number;
+  readonly reasoning: number;
+  /** Everything its sub-agents' lines hold, together. */
+  readonly sub_agents: number;
+  readonly compactions: number;
+  /** The transcript was longer than what was read of it (`RUN_CONTEXT_LIMITS.bytesPerRun`): these are its first part. */
+  readonly partial: boolean;
+}
+
+/** Calls of one MCP tool in one Run's transcript, its sub-agents' included. */
+export interface RunMcpCall {
+  readonly server: string;
+  readonly tool: string;
+  readonly calls: number;
+  /** When the last of them ended. */
+  readonly last_at: string;
+}
+
+/** What one Run's transcript records of MCP calls. */
+export interface RunMcpReading {
+  readonly run_id: string;
+  /** The most recently called first. */
+  readonly calls: readonly RunMcpCall[];
+  /**
+   * Tool calls written by a daemon older than T-603, which did not keep the MCP server: on a runtime that names
+   * the server apart from the tool (Codex), these may be MCP calls nobody can tell now.
+   */
+  readonly unmarked: number;
+  /** Only part of it was read, or it called more tools than `RUN_MCP_LIMITS.calls`. */
+  readonly partial: boolean;
+}
+
+/**
+ * Why a Run's parts are not given: its machine's daemon is not connected, is older than this (`RUN_CONTEXT_FEATURE`),
+ * did not answer in time, or kept no transcript of it.
+ */
+export const RUN_CONTEXT_MISSING = ["runner_offline", "not_supported", "timeout", "no_transcript"] as const;
+export type RunContextMissing = (typeof RUN_CONTEXT_MISSING)[number];
+
+export type RunContextDto =
+  | { readonly run_id: string; readonly parts: RunContextPartsDto; readonly missing?: undefined }
+  | { readonly run_id: string; readonly parts?: undefined; readonly missing: RunContextMissing };
+
+/**
+ * `GET /api/conversations/:id/usage/context` (the owner and admin agents, as transcripts are): the parts of the
+ * newest `RUN_CONTEXT_LIMITS.runs` Runs started for the conversation, read from their machines.
+ */
+export interface ConversationContextResponse {
+  readonly conversation_id: string;
+  /** All the Runs started for the conversation. */
+  readonly runs_total: number;
+  /** Newest first. */
+  readonly runs: readonly RunContextDto[];
+}
+
+/** How many days `GET /api/conversations/:target/usage/peers` compares, the conversation and its peers alike. */
+export const CONVERSATION_PEERS_DAYS = 30;
+/** Fewer peers than this, and no median is compared against: too few to say what is usual. */
+export const CONVERSATION_PEERS_MIN = 5;
+/** The size classes peers are drawn from, by chat messages in the window: up to 10, up to 50, more. */
+export const CONVERSATION_SIZES = ["small", "medium", "large"] as const;
+export type ConversationSize = (typeof CONVERSATION_SIZES)[number];
+
+/** What one conversation's Runs did in the window. */
+export interface ConversationPeerMetrics {
+  /** Chat messages written in the window. */
+  readonly messages: number;
+  readonly runs: number;
+  /** Input (cache included) and output, as each Run reported them. */
+  readonly tokens: number;
+  /** Runs whose session began anew (`fresh` or `fresh_cold`). */
+  readonly fresh_starts: number;
+}
+
+/**
+ * Each agent's new sessions here in the window, by what came before each: no earlier Run of that agent here
+ * (`first`); the last turn of its previous Run here ending less than an hour before (`within_hour`: what going on
+ * in one session could have saved); an hour or more before, or a start Pier made anew because the old session had
+ * gone cold (`later`); or a previous Run whose last turn is not known (`unknown`).
+ */
+export interface ConversationFreshByAgent {
+  readonly agent_handle: string;
+  readonly fresh_starts: number;
+  readonly first: number;
+  readonly within_hour: number;
+  readonly later: number;
+  readonly unknown: number;
+}
+
+/**
+ * `GET /api/conversations/:target/usage/peers`: the conversation against conversations of its kind and size over the
+ * last `CONVERSATION_PEERS_DAYS` days, itself left out, among those the caller sees and that had a Run in the window.
+ */
+export interface ConversationPeersResponse {
+  readonly conversation_id: string;
+  /** `dm`, `thread` or `task`; null for a kind that is not compared (a channel). */
+  readonly kind: "dm" | "thread" | "task" | null;
+  readonly size: ConversationSize;
+  readonly since: string;
+  readonly current: ConversationPeerMetrics;
+  readonly fresh_by_agent: readonly ConversationFreshByAgent[];
+  /** How many peers the medians are of. */
+  readonly peers: number;
+  /** Null with fewer than `CONVERSATION_PEERS_MIN` peers. */
+  readonly medians: ConversationPeerMetrics | null;
+}
+
+/** How many days of an agent's Runs `GET /api/agents/:handle/mcp` reads, and how many of the newest of them at most. */
+export const AGENT_MCP_WINDOW = { days: 30, runs: 1_000 } as const;
+
+/** One MCP tool an agent called. */
+export interface AgentMcpToolDto {
+  readonly tool: string;
+  readonly calls: number;
+  readonly last_at: string;
+}
+
+/** One MCP server an agent called tools of, as its runtime named the server. */
+export interface AgentMcpServerDto {
+  readonly server: string;
+  readonly calls: number;
+  readonly last_at: string;
+  /** Where the last call was made: the conversation the Run was started for. Null when the caller does not see it. */
+  readonly last_conversation: ConversationDto | null;
+  /** The most recently called first. */
+  readonly tools: readonly AgentMcpToolDto[];
+}
+
+/**
+ * Why some of the Runs read may hold MCP calls that are not listed.
+ * - `unreported_runtime`: the runtime does not say which calls are MCP tools, or which runtime it was is not known.
+ * - `unmarked`: Codex Runs whose transcripts were written before Pier kept the MCP server of a call.
+ * - `partial`: only part of the transcript was read, or the Run called more tools than are listed for one Run.
+ * - `runner_offline`, `not_supported`, `timeout`: the machine's daemon is not connected, is older than T-603, or did
+ *   not answer in time; its Runs were not read.
+ * - `no_transcript`: the machine kept no transcript of them.
+ * - `older_runs`: Runs in the window beyond the newest `AGENT_MCP_WINDOW.runs`, not read.
+ */
+export const AGENT_MCP_GAPS = ["unreported_runtime", "unmarked", "partial", "runner_offline", "not_supported", "timeout", "no_transcript", "older_runs"] as const;
+export type AgentMcpGap = (typeof AGENT_MCP_GAPS)[number];
+
+export interface AgentMcpGapDto {
+  readonly reason: AgentMcpGap;
+  readonly runs: number;
+  /** The runtime, for `unreported_runtime` and `unmarked`; null there when it is not known. */
+  readonly runtime: string | null;
+  /** The machine, for a Run that was not read because of it. */
+  readonly runner: string | null;
+}
+
+/**
+ * `GET /api/agents/:handle/mcp` (the owner and admin agents, as transcripts are): the MCP tools an agent's Runs of
+ * the last `days` called, read from the transcripts on the machines they ran on. Only names, counts and times come
+ * back, never what a call was given or returned.
+ */
+export interface AgentMcpResponse {
+  readonly days: number;
+  /** The agent's Runs in the window. */
+  readonly runs_total: number;
+  /** Those whose transcripts were read, whole or in part. */
+  readonly runs_read: number;
+  /** The most recently called first. */
+  readonly servers: readonly AgentMcpServerDto[];
+  /** Empty when every Run in the window was read whole on a runtime that names its MCP calls. */
+  readonly gaps: readonly AgentMcpGapDto[];
+}

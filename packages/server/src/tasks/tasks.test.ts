@@ -677,6 +677,7 @@ const questions = [
   { text: "Which docs change?", multi: true, options: [{ text: "pier manual" }, { text: "D-2" }, { text: "README" }] },
 ];
 const asks = (asked: unknown) => ({ status: "waiting", waiting_on: "answer", waiting_note: "Two questions before I merge", waiting_questions: asked });
+const draft = (detail: string) => asks([{ ...questions[0], detail }, questions[1]]);
 
 describe("several questions asked at once (T-473)", () => {
   it("are kept with the event that asks them, said in it, and answered with one text", async () => {
@@ -699,6 +700,25 @@ describe("several questions asked at once (T-473)", () => {
     const answered = await api.answerTask(owner, task.ref, { answer, waiting_event_id: asked.waiting_event_id });
     expect([answered.status, answered.body.task?.waiting_questions]).toEqual([200, []]);
     expect((await events(task)).at(-1)).toEqual(["event", `answered: ${answer}; waiting → in progress`]);
+  });
+
+  it("keeps the draft in the workroom and rejects an answer to an earlier draft of the same question", async () => {
+    const { owner, agent } = await seed();
+    const dm = `@${agent.handle}`;
+    const source = (await api.send(owner, dm, "Review a draft.")).body.message;
+    const task = await make(owner, { assignee: agent.handle, from_message: { target: dm, seq: source.conv_seq } });
+    await change(agent, task.ref, { status: "in_progress" });
+    const detail = "    Draft\n\n正文".padEnd(2000, "正文");
+    const first = await change(agent, task.ref, draft(detail));
+    expect((await api.task(owner, task.ref)).body.task.waiting_questions).toEqual(draft(detail).waiting_questions);
+    expect((await events(task)).at(-1)?.[1]).toContain("   |     Draft\n   | \n   | 正文");
+    const projected = (await api.read(owner, dm)).body.messages.at(-1);
+    expect(projected?.content).toBe(`${task.ref} waits for a person's answer: Fix the flaky test\nTwo questions before I merge\nIts conversation is ${task.ref}.`);
+    expect((await change(agent, task.ref, draft(detail))).waiting_event_id).toBe(first.waiting_event_id);
+    const revised = await change(agent, task.ref, draft("Updated draft"));
+    expect(revised.waiting_event_id).not.toBe(first.waiting_event_id);
+    const stale = await api.answerTask(owner, task.ref, { answer: "Yes", waiting_event_id: first.waiting_event_id });
+    expect([stale.status, stale.error?.code]).toEqual([409, "TASK_CONFLICT"]);
   });
 
   it("are asked anew when only a detail or which allow several changes: an answer to the old card is refused", async () => {
@@ -741,6 +761,9 @@ describe("several questions asked at once (T-473)", () => {
       "INVALID_REQUEST",
     ]);
     expect(await refused(agent, task.ref, asks([{ text: "x".repeat(201), options: one!.options }]))).toEqual([400, "INVALID_REQUEST"]);
+    for (const detail of [" \n ", "x".repeat(2001)]) {
+      expect(await refused(agent, task.ref, asks([{ ...one, detail }]))).toEqual([400, "INVALID_REQUEST"]);
+    }
     expect(await refused(agent, task.ref, asks([{ text: "Sure?", multi: false, options: one!.options }]))).toEqual([400, "INVALID_REQUEST"]);
     // A detail goes with an answer's option, not an approval's.
     expect(

@@ -3,8 +3,45 @@
  * T-129): make an agent, change an agent's model, effort or runner, pause a runner or lift its pause. It rides on a
  * Task's approval: the agent asks with `waiting_action`, the server fixes every value and writes them out as the
  * request's note, and keeps them under `waiting_action` in the metadata of the workroom event that asks, as it keeps
- * the options. An owner approves that event (`waiting_event_id`), and the server does what it holds, in the same
+ * the options. An owner approves it naming that event (`waiting_event_id`), and the server does what it holds, in the same
  * transaction as the decision; asked again, it is another event, and approving the old one is refused.
+ *
+ * No separate approval mechanism and no table or column: it reuses `--on approval` (decision records, binding by
+ * `waiting_event_id`, web buttons, push notifications, waking the assignee after the decision). The request is
+ * `PATCH /api/tasks/:ref` with `waiting_action`; `pier agents create|set` and `pier runners pause|resume` all require
+ * `--task T-n`. Only an agent whose role is admin, read fresh each time, may ask, and it waits for the owner. Only
+ * the owner approves or declines; approving must send the `waiting_event_id` seen (declining need not): `pier task
+ * approve` without it is refused
+ * and the person is sent to the web app, where every place that approves directly (Board, Task page, source post)
+ * shows the request's text in full, not collapsed. `TaskDto.waiting_action` exposes only `kind`. Asked again without
+ * an action (by reassignment too), approving only records the decision.
+ *
+ * The note the server writes: for a new agent, the runner and channels by id with their names then; for a changed
+ * agent, its old model, effort and runner; for a move, its Runs then (ids only); for a pause, the runner's agents and
+ * Runs; for lifting one, the id, source and reason of the current pause. The agent's `waiting_note` follows as "Why",
+ * and the server writes the button labels ("Create @x" / "Don't"). The note says truthfully that a move ends no Run
+ * that is working (`moveAgent` refuses that) and that a pause ends no Run; when the asking agent is on the runner to
+ * be paused, it says that agent goes on only once an owner lifts the pause, which an owner can do in the web app.
+ *
+ * Doing it: in a savepoint of the decision's transaction, the event recorded only once it is done. When it cannot be
+ * done (values changed, the agent no longer an admin, the name taken, a channel archived or made private, the runner
+ * gone), the savepoint is rolled back, the decision still recorded, and the workroom says `Not done: <reason>`;
+ * otherwise `Done: …`. What is checked is what was shown: a new agent's channels by id, so a channel of the same name
+ * made after archiving does not count; the old model and effort compared, so an owner's change in between is not
+ * overwritten; a move checks the original runner and ends only the approved Runs that are between turns, and moves
+ * nothing when there is another Run or one is working. A model change and a move together succeed or roll back
+ * together. Pausing and lifting go through the orchestrator's queue (`changePauseInOrder`): the transaction is opened
+ * inside the queue, and the decision, the runner's pause and the workroom's result commit together; memory and the
+ * daemon are told only after the commit, so a rollback or an owner clicking twice never leaves an unapproved pause, and
+ * after a restart the daemon reads the pause from the database. A pause's id is `owner-<event id>`. Lifting lifts only
+ * the pause shown (`liftPause` by id and source): a newer pause in its place is kept and that is said; one lifted
+ * already is reported as the runner running.
+ *
+ * A new agent made this way joins public channels only: the note goes to the workroom and the source post and must
+ * not name private channels. The admin agent adds it to private channels it sees with `pier channels add`. Admin
+ * agents read the runner list (`GET /api/runners`, `pier runners`) and runtime usage (`pier runners --usage`;
+ * spending a limit reset stays the owner's), not the owner's agent list (`GET /api/agents`); they prepare requests
+ * with `pier actors` and `pier channels`. Deleting agents, pairing runners and changing roles stay owner-only.
  *
  * This is no boundary between Runs on one machine: it keeps an agent from spending its owner's limits or ending Runs
  * before an owner has seen the values.

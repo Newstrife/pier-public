@@ -2689,6 +2689,15 @@ describe("the workspace of a Task", () => {
     expect(deliveries()[0]?.text).toContain(`\nWorkspace: /pier/worktrees/${task.ref}/app (branch pier/${task.ref} of /code/app)\n`);
   });
 
+  it("is named to the daemon by the Task's repo label, as the label stands when each Run starts (T-583)", async () => {
+    const task = await give({ labels: { repo: "voyager", area: "ci" } });
+    expect(starts()).toEqual([expect.objectContaining({ task_ref: task.ref, repo: "voyager" })]);
+
+    const unlabelled = await give({ assignee: undefined });
+    await changeTask(workspace.owner, unlabelled, { assignee: agentHandle() });
+    expect(starts().filter((frame) => frame.task_ref === unlabelled.ref)).toEqual([expect.not.objectContaining({ repo: expect.anything() })]);
+  });
+
   it("is left to the daemon to settle once the Task is closed and its Run has ended, asked at each pass until it answers", async () => {
     const task = await give();
     const run = await runFor(task);

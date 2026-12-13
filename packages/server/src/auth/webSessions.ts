@@ -16,12 +16,13 @@
  * port of the same host is the same site.
  */
 
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, lt, sql } from "drizzle-orm";
 
 import { SESSION_COOKIE } from "@pier/shared/protocol";
 
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, webSessions } from "../db/schema.ts";
+import { actors, pushSubscriptions, webSessions } from "../db/schema.ts";
+import { activeSubscription, installedIn } from "../push/subscriptions.ts";
 import { generateToken, hashToken, type Actor } from "./tokens.ts";
 
 /** How long a sign-in lasts. */
@@ -36,12 +37,50 @@ export interface WebSession {
 
 export const sessionHash = ({ cookie, key }: WebSession): string => hashToken(`${cookie}:${key}`);
 
-/** Starts a session for the actor and returns its two halves. Expired sessions of anyone are dropped on the way. */
-export async function startWebSession(tx: DbTx, actorId: string, now = new Date()): Promise<WebSession> {
+/**
+ * This device's sign-in, still valid, that a new sign-in replaces, and the installation whose
+ * notifications it keeps: signing in again before the old sign-in ends keeps them on.
+ */
+export interface RenewedSignIn {
+  readonly previous: WebSession;
+  readonly installation: string;
+}
+
+/** A new sign-in, and whether it kept the notifications of the installation it renewed. */
+export interface StartedWebSession extends WebSession {
+  readonly pushKept: boolean;
+}
+
+/**
+ * Moves one installation's live subscription from the person's still valid previous sign-in on this
+ * device to the new one. Only that installation: up to four can share a sign-in (DESIGN §4.7), and the
+ * others are other installations' to renew. The previous sign-in itself stays until it ends, so its
+ * requests still in flight are not refused.
+ */
+async function keepPushOf(tx: DbTx, actorId: string, sessionId: string, renewed: RenewedSignIn): Promise<boolean> {
+  // The same order as the push settings route: the sign-in's row, then the person's push lock, under which
+  // `subscribe` counts and replaces this person's subscriptions.
+  const [previous] = await tx.select({ id: webSessions.id }).from(webSessions)
+    .where(and(eq(webSessions.tokenHash, sessionHash(renewed.previous)), eq(webSessions.actorId, actorId), gt(webSessions.expiresAt, sql`now()`)))
+    .for("update");
+  if (!previous) return false;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`push:${actorId}`}, 0))`);
+  const moved = await tx.update(pushSubscriptions).set({ sessionId })
+    .where(and(installedIn(previous.id, renewed.installation), activeSubscription())).returning({ id: pushSubscriptions.id });
+  return moved.length > 0;
+}
+
+/**
+ * Starts a session for the actor and returns its two halves. Expired sessions of anyone are dropped on the way.
+ * With `renewed`, the installation's notifications move over when that sign-in is the same person's and still valid.
+ */
+export async function startWebSession(tx: DbTx, actorId: string, now = new Date(), renewed?: RenewedSignIn): Promise<StartedWebSession> {
   const session = { cookie: generateToken("pier_ses"), key: generateToken("pier_sky") };
   await tx.delete(webSessions).where(lt(webSessions.expiresAt, now));
-  await tx.insert(webSessions).values({ actorId, tokenHash: sessionHash(session), expiresAt: new Date(now.getTime() + SESSION_MS) });
-  return session;
+  const [started] = await tx.insert(webSessions)
+    .values({ actorId, tokenHash: sessionHash(session), expiresAt: new Date(now.getTime() + SESSION_MS) }).returning({ id: webSessions.id });
+  const pushKept = renewed === undefined ? false : await keepPushOf(tx, actorId, started!.id, renewed);
+  return { ...session, pushKept };
 }
 
 /**
@@ -51,10 +90,12 @@ export async function startWebSession(tx: DbTx, actorId: string, now = new Date(
  * comes wholly before or wholly after: it never misses the session made here.
  * Undefined when the password changed.
  */
-export async function startPasswordSession(db: DbPool, actorId: string, verifiedHash: string): Promise<WebSession | undefined> {
+export async function startPasswordSession(
+  db: DbPool, actorId: string, verifiedHash: string, renewed?: RenewedSignIn,
+): Promise<StartedWebSession | undefined> {
   return db.transaction(async (tx) => {
     const [person] = await tx.select({ passwordHash: actors.passwordHash }).from(actors).where(eq(actors.id, actorId)).for("update");
-    return person?.passwordHash === verifiedHash ? startWebSession(tx, actorId) : undefined;
+    return person?.passwordHash === verifiedHash ? startWebSession(tx, actorId, new Date(), renewed) : undefined;
   });
 }
 
@@ -66,11 +107,13 @@ export async function endWebSession(db: DbPool, session: WebSession): Promise<vo
 export async function actorOfSession(db: DbPool, cookie: string | undefined, key: string | undefined): Promise<Actor | undefined> {
   if (cookie === undefined || cookie === "" || key === undefined || key === "") return undefined;
   const [actor] = await db
-    .select({ id: actors.id, kind: actors.kind, handle: actors.handle, role: actors.role, avatarSeed: actors.avatarSeed })
+    .select({ id: actors.id, kind: actors.kind, handle: actors.handle, role: actors.role, avatarSeed: actors.avatarSeed, expiresAt: webSessions.expiresAt })
     .from(webSessions)
     .innerJoin(actors, eq(actors.id, webSessions.actorId))
     .where(and(eq(webSessions.tokenHash, sessionHash({ cookie, key })), gt(webSessions.expiresAt, new Date())));
-  return actor === undefined ? undefined : { ...actor, webSession: true };
+  if (actor === undefined) return undefined;
+  const { expiresAt, ...who } = actor;
+  return { ...who, webSession: true, sessionExpiresAt: expiresAt };
 }
 
 /** The session cookie's value in a `Cookie` header, as a WebSocket upgrade request carries it. */

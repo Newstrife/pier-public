@@ -2,6 +2,17 @@
  * How messages look as plain text, wherever Pier shows them: the `pier` command's
  * output and what the server hands to an agent's runtime. One format, so an
  * agent reads a delivered message and a `pier read` page the same way.
+ *
+ * `estimateTokens` is the one estimate behind every limit on what an agent is
+ * shown (docs/DESIGN.md §8, item 12): about 4 bytes per token for ASCII and
+ * about 1.5 bytes per token otherwise. The limits are 4,000 tokens per message
+ * in a delivery and 8,000 per delivery in total (server runs/composeDelivery.ts),
+ * 1,000 for the source message quoted in a Task block (server runs/taskBlock.ts),
+ * and 4,000 for `MEMORY.md` (`MEMORY_TOKEN_LIMIT`, memory.ts), so a Chinese
+ * message is capped at about 2,000 characters. The numbers are estimates, to be
+ * tuned once real usage has been measured. Limits unrelated to context
+ * (attachments, frames, request bodies) stay in bytes, and so do attributes that
+ * report facts about files, such as `bytes` in `<memory-index>`.
  */
 
 import type { CredentialLimitDto, MessageDto, QueuedWakeDto } from "./index.ts";

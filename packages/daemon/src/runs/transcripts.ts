@@ -2,8 +2,16 @@
  * Each Run's transcript, kept on this machine as `<pierHome>/transcripts/<runId>.jsonl`:
  * one `RunLogEntry` per line, in order (docs/DESIGN.md §8, item 11). They outlive
  * their Run, whose own directory goes when it stops, and are sent to the server
- * only when someone asks (`run:logs_request`). One older than `TRANSCRIPT_DAYS` is
- * deleted when a daemon starts.
+ * only when someone asks (`run:logs_request`); they are never uploaded otherwise.
+ * One not written for `TRANSCRIPT_DAYS` (30) is deleted when a daemon starts.
+ *
+ * An entry is an input (mid-turn deliveries included), a text, readable
+ * reasoning, a tool call (one entry at its end: name, input, output, success,
+ * exit code), a turn's end, a compaction, or the runtime's exit; a sub-agent's
+ * entries carry `sub_agent`. Each text is capped at `RUN_LOG_LIMITS.textLength`
+ * (8,000 characters) and each file at `transcriptBytes` (20 MB), after which one
+ * entry says so and nothing more is written. One answer holds at most
+ * `answerBytes` (about 400 KB) of entries.
  */
 
 import { appendFile, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
@@ -12,9 +20,11 @@ import { join } from "node:path";
 import { RUN_LOG_LIMITS, UUID_PATTERN, type RunLogEntry, type RunLogsFrame } from "@pier/shared/protocol";
 
 export const TRANSCRIPT_DAYS = 30;
+/** The last entry of a transcript that reached `RUN_LOG_LIMITS.transcriptBytes`. */
+export const TRANSCRIPT_FULL = "[The transcript reached its size limit; nothing after this was kept.]";
 
 const directoryOf = (pierHome: string): string => join(pierHome, "transcripts");
-const fileOf = (pierHome: string, runId: string): string => {
+export const transcriptFile = (pierHome: string, runId: string): string => {
   if (!UUID_PATTERN.test(runId)) throw new Error(`"${runId}" is not a Run id`);
   return join(directoryOf(pierHome), `${runId}.jsonl`);
 };
@@ -40,7 +50,7 @@ export interface Transcript {
  * `RUN_LOG_LIMITS.transcriptBytes` it writes one entry that says so, and nothing more.
  */
 export async function openTranscript(pierHome: string, runId: string): Promise<Transcript> {
-  const file = fileOf(pierHome, runId);
+  const file = transcriptFile(pierHome, runId);
   await mkdir(directoryOf(pierHome), { recursive: true, mode: 0o700 });
   let bytes = await stat(file).then(
     (found) => found.size,
@@ -57,7 +67,7 @@ export async function openTranscript(pierHome: string, runId: string): Promise<T
       unended = false;
       if (bytes + Buffer.byteLength(line) > RUN_LOG_LIMITS.transcriptBytes) {
         full = true;
-        line = `${JSON.stringify({ at: entry.at, kind: "text", text: "[The transcript reached its size limit; nothing after this was kept.]" } satisfies RunLogEntry)}\n`;
+        line = `${JSON.stringify({ at: entry.at, kind: "text", text: TRANSCRIPT_FULL } satisfies RunLogEntry)}\n`;
       }
       bytes += Buffer.byteLength(line);
       // In order, and a failed write costs only its own entry.
@@ -74,7 +84,7 @@ export async function openTranscript(pierHome: string, runId: string): Promise<T
  * A Run this machine kept no transcript of has none.
  */
 export async function readTranscript(pierHome: string, runId: string, after: number | undefined): Promise<Omit<RunLogsFrame, "type" | "request_id">> {
-  const text = await readFile(fileOf(pierHome, runId), "utf8").catch((error: unknown) => {
+  const text = await readFile(transcriptFile(pierHome, runId), "utf8").catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
     throw error;
   });

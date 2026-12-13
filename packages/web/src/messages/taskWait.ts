@@ -3,6 +3,7 @@ import {
   MAX_TASK_WAITING_OPTIONS,
   MAX_TASK_WAITING_QUESTIONS,
   MIN_TASK_WAITING_QUESTION_OPTIONS,
+  QUESTION_DETAIL_PREFIX,
   type TaskWaitingOption,
   type TaskWaitingQuestion,
   type WaitingQuestionPick,
@@ -43,12 +44,21 @@ function unquote(value: string): string | undefined {
 function readQuestions(list: string): TaskWaitingQuestion[] | undefined {
   const questions: TaskWaitingQuestion[] = [];
   let options: TaskWaitingOption[] = [];
-  for (const line of list.split("\n")) {
+  const lines = list.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     const header = /^(\d+)\. (.+) \(choose (one|any)\)$/.exec(line);
     if (header !== null) {
       if (header[1] !== String(questions.length + 1) || questions.length >= MAX_TASK_WAITING_QUESTIONS) return undefined;
       options = [];
-      questions.push({ text: header[2]!, ...(header[3] === "any" ? { multi: true } : {}), options });
+      const detail: string[] = [];
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1]!;
+        if (!next.startsWith(QUESTION_DETAIL_PREFIX)) break;
+        detail.push(next.slice(QUESTION_DETAIL_PREFIX.length));
+        i++;
+      }
+      questions.push({ text: header[2]!, ...(detail.length ? { detail: detail.join("\n") } : {}), ...(header[3] === "any" ? { multi: true } : {}), options });
       continue;
     }
     const option = OPTION.exec(line);

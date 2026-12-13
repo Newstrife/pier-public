@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -5,11 +7,11 @@ import type { LoginResponse, MeResponse } from "@pier/shared/protocol";
 
 import type { Database, DbTx } from "../db/client.ts";
 import { createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
-import { actors, webSessions } from "../db/schema.ts";
+import { actors, pushSubscriptions, webSessions } from "../db/schema.ts";
 import { createApp } from "../http/app.ts";
 import { InvalidRequestError } from "../errors.ts";
 import { hashPassword, setPassword, verifyPassword } from "./passwords.ts";
-import { isOwnOrigin, isTrustedHost, startPasswordSession, startWebSession, type WebSession } from "./webSessions.ts";
+import { isOwnOrigin, isTrustedHost, sessionHash, startPasswordSession, startWebSession, type WebSession } from "./webSessions.ts";
 
 let database: Database;
 let app: ReturnType<typeof createApp>;
@@ -241,6 +243,90 @@ describe("signing the web page in", () => {
     await inTx((tx) => setPassword(tx, owner.handle, "another long one"));
     expect((await request("GET", "/api/me", { session: current })).status).toBe(401);
     expect(await database.db.select().from(webSessions)).not.toContainEqual(expect.objectContaining({ actorId: owner.id }));
+  });
+});
+
+const DAY = 24 * 60 * 60 * 1_000;
+const sessionIdOf = async (session: WebSession) =>
+  (await database.db.select({ id: webSessions.id }).from(webSessions).where(eq(webSessions.tokenHash, sessionHash(session))))[0]?.id;
+/** A live subscription of `installation` under the sign-in, as the push settings route saves one. */
+async function subscribed(session: WebSession, installation = randomUUID(), expiresAt: Date | null = null) {
+  const sessionId = await sessionIdOf(session);
+  await database.db.insert(pushSubscriptions).values({
+    sessionId: sessionId!, installation, endpoint: `https://web.push.apple.com/${randomUUID()}`, p256dh: "k", auth: "a", subject: OWN, preview: true, expiresAt,
+  });
+  return installation;
+}
+const holderOf = async (installation: string) =>
+  (await database.db.select({ sessionId: pushSubscriptions.sessionId }).from(pushSubscriptions).where(eq(pushSubscriptions.installation, installation))).map((row) => row.sessionId);
+async function again(body: object, previous?: WebSession) {
+  const response = await request("POST", "/auth/login", { body, ...(previous === undefined ? {} : { session: previous }) });
+  const answer = (await response.json()) as LoginResponse;
+  return { status: response.status, answer, session: { cookie: cookieOf(response).header.slice("pier_session=".length), key: answer.session_key } };
+}
+
+describe("signing in again on a device", () => {
+  it("before the sign-in ends keeps this installation's notifications, only this one, and the old sign-in until it ends", async () => {
+    const { owner } = await seedWithPassword();
+    const previous = await inTx((tx) => startWebSession(tx, owner.id, new Date(Date.now() - 25 * DAY)));
+    const [phone, otherTab] = [await subscribed(previous), await subscribed(previous)];
+    const me = (await (await request("GET", "/api/me", { session: previous, origin: null })).json()) as MeResponse;
+    expect(Date.parse(me.session_expires_at!) - Date.now()).toBeLessThan(5 * DAY + 60_000);
+
+    const renewed = await again({ handle: owner.handle, password: PASSWORD, push_installation: phone }, previous);
+
+    expect([renewed.status, renewed.answer.push_kept]).toEqual([200, true]);
+    expect(await holderOf(phone)).toEqual([await sessionIdOf(renewed.session)]);
+    expect(await holderOf(otherTab)).toEqual([await sessionIdOf(previous)]);
+    expect((await request("GET", "/api/me", { session: previous })).status).toBe(200);
+    const after = (await (await request("GET", "/api/me", { session: renewed.session, origin: null })).json()) as MeResponse;
+    expect(Date.parse(after.session_expires_at!) - Date.now()).toBeGreaterThan(29 * DAY);
+  });
+
+  it("keeps them with an API token too, and says nothing about them when the page did not ask", async () => {
+    const { owner } = await inTx(seedWorkspace);
+    const previous = await inTx((tx) => startWebSession(tx, owner.id));
+    const phone = await subscribed(previous);
+
+    expect((await again({ token: owner.token })).answer.push_kept).toBeUndefined();
+    const renewed = await again({ token: owner.token, push_installation: phone }, previous);
+    expect(renewed.answer.push_kept).toBe(true);
+    expect(await holderOf(phone)).toEqual([await sessionIdOf(renewed.session)]);
+  });
+
+  it("does not keep them for an ended sign-in, another person's, a lapsed subscription, or a wrong password", async () => {
+    const { owner } = await seedWithPassword();
+    const other = await inTx(seedWorkspace);
+    const theirs = await inTx((tx) => startWebSession(tx, other.owner.id));
+    const lapsedOn = await inTx((tx) => startWebSession(tx, owner.id));
+    const live = await inTx((tx) => startWebSession(tx, owner.id));
+    // Started last: starting a sign-in drops every ended one.
+    const ended = await inTx((tx) => startWebSession(tx, owner.id, new Date(Date.now() - 31 * DAY)));
+    const [theirPhone, lapsed, phone, endedPhone] = [
+      await subscribed(theirs), await subscribed(lapsedOn, randomUUID(), new Date(Date.now() - 1_000)), await subscribed(live), await subscribed(ended),
+    ];
+
+    const wrong = await request("POST", "/auth/login", { body: { handle: owner.handle, password: "wrong horse battery", push_installation: phone }, session: live });
+    expect(wrong.status).toBe(401);
+    expect(await holderOf(phone)).toEqual([await sessionIdOf(live)]);
+    expect((await request("GET", "/api/me", { session: live })).status).toBe(200);
+
+    const login = { handle: owner.handle, password: PASSWORD };
+    expect((await again({ ...login, push_installation: endedPhone }, ended)).answer.push_kept).toBe(false);
+    expect(await holderOf(endedPhone)).toEqual([]);
+    expect((await again({ ...login, push_installation: theirPhone }, theirs)).answer.push_kept).toBe(false);
+    expect(await holderOf(theirPhone)).toEqual([await sessionIdOf(theirs)]);
+    expect((await again({ ...login, push_installation: lapsed }, lapsedOn)).answer.push_kept).toBe(false);
+    // Without the page's sign-in along there is nothing to renew.
+    expect((await again({ ...login, push_installation: phone })).answer.push_kept).toBeUndefined();
+    expect(await holderOf(phone)).toEqual([await sessionIdOf(live)]);
+    expect((await request("POST", "/auth/login", { body: { ...login, push_installation: "not-a-uuid" } })).status).toBe(400);
+  });
+
+  it("tells a token's request nothing about a sign-in's end", async () => {
+    const { owner } = await inTx(seedWorkspace);
+    const me = await app.request(`${OWN}/api/me`, { headers: { host: HOST, authorization: `Bearer ${owner.token}` } });
+    expect((await me.json()) as MeResponse).not.toHaveProperty("session_expires_at");
   });
 });
 

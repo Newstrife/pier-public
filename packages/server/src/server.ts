@@ -80,7 +80,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     db: options.db,
     onFrame: (runnerId, frame) => {
       if (frame.type === "bg:snapshot") return background.reported(runnerId, frame.processes);
-      if (frame.type === "run:logs") return runLogs.answered(runnerId, frame);
+      if (frame.type === "run:logs" || frame.type === "run:context" || frame.type === "run:mcp") return runLogs.answered(runnerId, frame);
       if (frame.type === "task:prs" || frame.type === "task:pr_watch") return taskPrs.answered(runnerId, frame);
       if (frame.type === "run:side_answer") {
         sideQuestions.answered(runnerId, frame).catch((error: unknown) => {
@@ -105,6 +105,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
       if (frame.type === "runner:ready") {
         background.reported(runnerId, frame.background ?? []);
         taskPrs.ready(runnerId, frame.features);
+        runLogs.ready(runnerId, frame.features);
       }
       orchestrator.handleFrame(runnerId, frame).catch((error: unknown) => {
         console.error(`Handling ${frame.type} from runner ${runnerId} failed:`, error);

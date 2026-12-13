@@ -1,26 +1,63 @@
 /**
- * An agent's own wake at a later time: `pier wake --in 10m "look at the review"`
- * (docs/DESIGN.md §4.5).
+ * An agent's own wake at a later time: `pier wake --in 10m "look at the review"` (docs/DESIGN.md §4.5, item 4). It
+ * is set only inside a Run, and brings the agent back to the conversation that Run is in (for a Task's Run, the
+ * workroom). Setting another agent's wake is not offered.
  *
- * Setting one writes a row and a line in the conversation that people can read:
- * who comes back, when, and what for. When the time has come, a reconcile pass
- * posts an event there in the agent's name and marks the row. That event is a
- * message like any other: the same query that finds a mention finds it, so a
- * time that came while the server was down, the daemon offline or every slot
- * taken is served by whichever pass comes next, and nothing is kept about a
- * wake beyond the time itself.
+ * Setting one writes a row and a line in the conversation that people can read: who comes back, when, and what for
+ * ("will come back here at <time>, in <duration> (wake N): <reason>"). When the time has come, a reconcile pass
+ * posts an event there in the agent's name and marks the row ("is back, as it said at <time it was set> (wake N):
+ * <reason>", the reason given back verbatim); that event wakes only the agent that set it. None of these lines counts
+ * as unread or triggers the Freshness Gate. That event is a message like any other: the same query that finds a
+ * mention finds it, so a time that came while the server was down, the daemon offline or every slot taken is served
+ * by whichever pass comes next, and nothing is kept about a wake beyond the time itself.
  *
- * A wake counts as a hop of agents waking agents, and goes by the limit for
- * changes to Tasks rather than that for chat: it wakes only the agent that set
- * it, so a Run may set one while the wake would be below that limit (four times
- * `depthLimit`), and a chain of returns still ends without a person. One that was
- * allowed to set a wake is woken by it whatever the limit is by then.
+ * None is lost and none doubled: each pass first takes the rows with `due_at <= now` that have neither fired nor
+ * been called off, each in its own transaction: lock the row, check it again, write the event, record `fired_at`.
+ * Wakes that came due while the server was down fire once after it is back, and passes at the same time write one
+ * event. If the Task of the workroom is closed by then, the agent is not woken and the workroom gets "does not come
+ * back as it said (wake N): the Task is closed". If the conversation is archived or the agent no longer sees it, the
+ * wake is void without a word. A Task handed over since still brings back the agent that set the wake.
  *
- * `pier wake --every day@00:20 "..."` sets one that comes back by a rule: when it
- * comes due, its row is not marked but moved on to the next time the rule names.
- * Every return is at the hop at which it was set, one more than the Run that set
- * it, until a person speaks there: the rule decides how often, never what came of
- * the last return.
+ * Limits, from the server's configuration: `--in` at most 24 hours ahead (`PIER_WAKE_MAX_DELAY_HOURS`), at most 5
+ * wakes still to come per agent (`PIER_WAKE_MAX_PENDING`), those with a rule included, and a reason of at most 500
+ * characters. The 5 bound how many an agent has at once; the hops bound how many it sets one after another. The
+ * answer to setting one carries the agent's other wakes still to come in that conversation (`others`), read in the
+ * same transaction, each to be called off with `pier wake cancel <N>`: it informs and never refuses.
+ *
+ * Calling one off (`pier wake cancel <N>`, or Call off above the conversation page's input box) is for the agent that
+ * set it or any person who sees the conversation, never another agent, and leaves a line. `pier wake list [target]`
+ * and `GET /api/wakes` list wakes still to come, with the rule of those that have one (`WakeDto.every`): an agent
+ * sees its own, a person those of every agent in the conversations the person sees. Manage lists every wake with a
+ * rule the owner can see, under Repeating wakes, each with Call off.
+ *
+ * A wake counts as a hop of agents waking agents, and goes by the limit for changes to Tasks rather than that for
+ * chat: it wakes only the agent that set it, so a Run may set one while the wake would be below that limit (four
+ * times `depthLimit`), and a chain of returns still ends without a person. The due event is one hop more than the
+ * Run that set it; a Run at hop 15 by default is refused (`409 WAKE_REFUSED`, saying why and that a person's message
+ * starts the count over; T-468), so after one message from a person a chain of `--in` wakes, each return setting the
+ * next, comes back at most 15 times. One that was allowed to set a wake is woken by it whatever the limit is by
+ * then. Returning on its own and being woken by agents spend the same hops: from hop L on, what a returning Run says
+ * wakes no agent, and its changes to Tasks wake others only below 4L.
+ *
+ * Only people start the hops over: when, after the wake was set (or last came due) and before it comes due, a person
+ * spoke in that conversation or changed the workroom's Task (an approval, a reassignment, a status change, or another
+ * record that wakes the assignee), the due event is hop 1. What counts is that a person sent it, not a depth of 0,
+ * since the notices Pier writes itself are stored with 0 too; the line a person leaves by calling off a wake does
+ * not count.
+ *
+ * `pier wake --every day@00:20 "..."` sets one that comes back by a rule in UTC, stored in `wakes.every`: `6h`
+ * (every so long, from 1 hour to 7 days, counted from when it was last due), `day@00:20`, or `mon,fri@08:30`. When it
+ * comes due, its row is not marked but, in the same transaction as the event, moved on to the first time after now
+ * that the rule names; `fired_at` stays empty, so it keeps its number and stays listed until called off. Times missed
+ * while the server was down are skipped, not made up. While an earlier return is not yet given to the agent nor read
+ * by it (past its `read_states` cursor), a time that comes due only moves `due_at` on, so an agent whose machine was
+ * away three days comes back once. Every return is at the hop at which it was set, one more than the Run that set
+ * it, and moving it on adds none, until a person speaks there: the rule decides how often, never what came of the
+ * last return. So one set at hop 3 comes back at hop 4 every day, from which its chat wakes no agent, until a person
+ * speaks, after which every return is hop 1.
+ *
+ * Not done: cron expressions, time zones, and wakes from webhooks or other events (a Task's pull request is read by
+ * the daemons, tasks/prWatch.ts). They belong to the `triggers` of Phase 2.
  */
 
 import { and, asc, eq, gt, inArray, lte, ne, or, sql, type SQL } from "drizzle-orm";

@@ -6,6 +6,34 @@
  * row lock first and decides everything under it, so versions of one Doc are
  * written one after another and each change is worked out against the version
  * it really lands on.
+ *
+ * Text is located by quoting it. An agent's main path is Quote-Replace (`editDoc`): each `{ old_text, new_text }`
+ * applies when its old text occurs exactly once; otherwise only that edit is refused, and when none applies the
+ * refusal returns the current text. A person's web save, and any whole-Doc submit (`submitDoc`), goes through the
+ * block-level three-way merge (`merge.ts`), which answers 409 only where both sides changed the same block to
+ * different results.
+ *
+ * The overwrite guard: an agent's whole-Doc submit that changes or removes a block someone else wrote last (by
+ * `block_blame`, `blocks.ts`) is refused with `409 OVERWRITES_OTHERS`, showing that text side by side. Sending the
+ * same text again does not help; only `keep_others` (`--keep-others`) or switching to quoting edits gets through.
+ * An agent's quoting edit that copies out another author's current text is allowed. A person's web edit changes
+ * what they see and is not subject to the guard.
+ *
+ * Under the lock, in this order: locate the quotes or merge (the overwrite guard is part of the merge) → refuse on
+ * unread comments on the touched blocks or the whole Doc (`comments.ts`) → refuse once if settled → write the
+ * version, its `block_blame`, its event, and the writer's follow. There is no idempotent replay step yet.
+ *
+ * Settling locks nothing. The first change to a settled Doc is refused once (`DOC_SETTLED`); the same change sent
+ * again with `reopen` writes and puts the Doc back to `working`. Settling does not require resolved comments.
+ *
+ * Folders and archiving are tidying, not writing (D-42). A move (`PATCH /api/docs/:ref {folder}`, the folder as
+ * `normalizeDocFolder` makes it) writes no version and no event, does not touch `updated_at`, read cursors or
+ * following, needs no `reopen` on a settled Doc, and wakes no one. Whoever may see a Doc may move it, as whoever
+ * may see it may edit it. `{archived: true}` archives a working or settled Doc; `{archived: false}` makes an
+ * archived Doc `working` and leaves any other as it is; settling or reopening an archived Doc is refused until it
+ * is unarchived. A real change of status records one event (`Archived D-n`, `D-n is working again`, with
+ * `metadata.doc_status`) that followers count unread and that wakes no agent; asking for the status the Doc
+ * already has records nothing. Edits to an archived Doc are not refused and leave it archived.
  */
 
 import { and, eq, inArray, sql } from "drizzle-orm";

@@ -1,6 +1,11 @@
 /**
+ * Agent review (T-499): `GET /api/agent-review?period=7d|30d`, which only an owner's signed-in web session may read.
+ *
  * The review joins visible evidence with workspace usage. It neither infers acceptance from closing
- * a Task nor uses the collaboration map's special permission to observe other people's DMs.
+ * a Task nor uses the collaboration map's special permission to observe other people's DMs. Each unarchived agent
+ * appears once. Task events, Docs and conversation excerpts follow ordinary membership (`visibleTo`), DMs included.
+ * As in Usage, Runs outside that scope add to the totals without naming their targets. It reads a rolling window
+ * when asked and stores no scores or decisions.
  */
 import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 

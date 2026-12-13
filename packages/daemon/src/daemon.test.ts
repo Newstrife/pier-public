@@ -461,8 +461,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });

@@ -191,7 +191,7 @@ describe("what a session is shown of MEMORY.md", () => {
     await write("MEMORY.md", "- The owner prefers short answers.\n");
     await memory.bringUpToDate();
 
-    expect((await memory.indexBlock()).text).toMatch(/^<memory-index file="MEMORY\.md" [^>]*complete="true"[^>]*>\n- The owner prefers short answers\.\n<\/memory-index>$/);
+    expect((await memory.indexBlock()).text).toMatch(/^<memory-index file="[^"]*\/MEMORY\.md" [^>]*complete="true"[^>]*>\n- The owner prefers short answers\.\n<\/memory-index>$/);
     // A session nothing is known of is not told of changes: it was shown the file, or will be.
     expect((await memory.updateBlockFor("session-1")).text).toBe("");
 
@@ -213,7 +213,7 @@ describe("what a session is shown of MEMORY.md", () => {
     const update = (await memory.updateBlockFor("session-1")).text;
     expect(update).toBe(
       [
-        `<memory-update file="MEMORY.md" format="diff" bytes="${Buffer.byteLength("@@ -1,2 +1,2 @@\n - Reviews: ask @luo.\n-- Deploys: any day.\n+- Deploys: never on Fridays.")}" complete="true">`,
+        `<memory-update file="${join(directory, "MEMORY.md")}" format="diff" bytes="${Buffer.byteLength("@@ -1,2 +1,2 @@\n - Reviews: ask @luo.\n-- Deploys: any day.\n+- Deploys: never on Fridays.")}" complete="true">`,
         "@@ -1,2 +1,2 @@",
         " - Reviews: ask @luo.",
         "-- Deploys: any day.",
@@ -459,7 +459,7 @@ describe("the note about the size of an agent's MEMORY.md", () => {
     await write("MEMORY.md", LONG_MEMORY);
     const [first, second] = await Promise.all([noteFor(memory), noteFor(memory, "session-2")]);
 
-    expect(first).toMatch(/^<memory-reminder file="MEMORY\.md" bytes="94000" shown_bytes="\d+">\n/);
+    expect(first).toMatch(/^<memory-reminder file="[^"]*\/MEMORY\.md" bytes="94000" shown_bytes="\d+">\n/);
     expect(second).toBe("");
     expect(await readdir(directory)).toEqual(["MEMORY.md"]);
     // Kept through a restart of the daemon.
@@ -504,7 +504,7 @@ describe("the periodic tidy of an agent's memory", () => {
     await memory.bringUpToDate();
 
     const [first, second] = await Promise.all([memory.takeMaintenance("session-1"), memory.takeMaintenance("session-2")]);
-    expect(first?.text).toMatch(/^<memory-tidy files="MEMORY\.md notes\/ skills\/">\nThis is the first periodic tidy of your memory\./);
+    expect(first?.text).toMatch(/^<memory-tidy directory="[^"]+" files="MEMORY\.md notes\/ skills\/">\nThis is the first periodic tidy of your memory\./);
     expect(second).toBeUndefined();
 
     await first?.settle("accepted");
@@ -632,7 +632,7 @@ describe("the periodic tidy of an agent's memory", () => {
     // Refused: the retry says it all again.
     await (await memory.takeMaintenance("session-1"))?.settle("refused");
     const text = await tidyTurn(memory, `${LONG_MEMORY}- one more\n`);
-    expect(text).toMatch(/^<memory-tidy files="MEMORY\.md notes\/ skills\/" bytes="94000" shown_bytes="\d+">\n/);
+    expect(text).toMatch(/^<memory-tidy directory="[^"]+" files="MEMORY\.md notes\/ skills\/" bytes="94000" shown_bytes="\d+">\n/);
     expect(text).toContain("MEMORY.md is also longer than what a new session of yours is shown");
     expect(text).not.toContain("<memory-reminder");
 

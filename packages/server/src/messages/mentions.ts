@@ -9,6 +9,12 @@
  * written. So only those three change: the pattern's boundaries stay as they
  * were. The page's copy (packages/web/src/messages/mention.ts) must agree;
  * tests/mentions.test.ts holds both to the same cases.
+ *
+ * An `@handle` in code or a quote does not notify, wake, or pull anyone into a channel, and it is not stored in
+ * `messages.mentions` (which the web page reads to highlight "mentions me"). Other wake rules, such as DMs and
+ * followed threads, are unaffected. Because the parse is Markdown's, a `>` in the middle of a line is not a quote,
+ * text on the line directly after a quote is folded into the quote (leave a blank line after a quote before naming
+ * someone), and an unclosed fence runs to the end of the text. Messages already stored are not recomputed.
  */
 
 import remarkGfm from "remark-gfm";

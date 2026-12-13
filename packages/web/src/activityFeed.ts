@@ -8,9 +8,9 @@
 import {
   isRunAtWork,
   summarizeThreadTopic,
-  type ActorDto,
   type InboxEntry,
   type InboxLastMessage,
+  type InboxNeedsMeMessage,
   type InboxResponse,
   type InboxTaskSummary,
   type RunDto,
@@ -19,13 +19,13 @@ import {
 
 import type { ActivityRequest } from "./activityRequests.ts";
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
+import { withMessage } from "./routeHash.ts";
 import { hashForConversation, hashForDoc, hashForTarget } from "./routes.ts";
 import { statusLabel, waitsOnMe as waitsForViewer } from "./tasks/board.ts";
 import { waitLabel } from "./tasks/liveLabels.ts";
 import { calendarDayKey, formatDayDivider, formatHourMinute } from "./time.ts";
 
 export const ACTIVITY_PAGE_SIZE = 100;
-export const MAX_WATCH_LOG_CRITTERS = 20;
 const MAX_WAITING_PREVIEW_CHARS = 100;
 
 export type ActivityKind = "thread" | "task" | "doc" | "chat";
@@ -51,10 +51,29 @@ export const DEFAULT_ACTIVITY_FILTER: ActivityFilter = {
   onlyAttention: true,
 };
 
+/** The message a mention or message row waits on the reader for (`InboxEntry.needs_me_message`, T-585). */
+export interface ActivityNeeding {
+  /** `@handle`, or `Pier server`. */
+  readonly sender: string;
+  /** The sender's handle, for the avatar; absent for the server. */
+  readonly senderHandle?: string | undefined;
+  readonly text: string;
+  readonly seq: number;
+  readonly at: string;
+  /** In a direct conversation or a thread under one: a message to the reader rather than a mention. */
+  readonly direct: boolean;
+  /** How long it has waited, such as `37m` (`buildActivityRows`). */
+  readonly age?: string | undefined;
+}
+
 export interface ActivityRowView {
   readonly request?: ActivityRequest | undefined;
+  /** For a mention or message waiting on the reader: the newest such message, which the row shows and opens at. */
+  readonly needing?: ActivityNeeding | undefined;
   /** Waits on the reader's answer, approval or review: pinned above the timeline, read or not, until answered. */
   readonly group?: "requests" | undefined;
+  /** A Doc waiting on the reader for a mention in its Discussion, not a comment: the row opens the Discussion. */
+  readonly discussion?: true | undefined;
   readonly id: string;
   readonly kind: ActivityKind;
   readonly target: string;
@@ -157,14 +176,36 @@ export function activityWithRequests(
     seen.add(doc.conversation.id);
     extra.push(doc);
   }
+  // The history pages hold no channels or direct conversations: a mention or a direct message waiting on the reader
+  // comes from the unread inbox, once per conversation.
+  for (const entry of inbox) {
+    if (entry.needs_me !== true || seen.has(entry.conversation.id)) continue;
+    seen.add(entry.conversation.id);
+    extra.push(entry);
+  }
   return [...entries, ...extra];
 }
 
-/** Leave undated Tasks behind timed ones and Docs last. An edit time is not the age of a review. */
+/**
+ * True for a row waiting on the reader for a mention or a message, shown apart from the questions and the Doc
+ * comments for them (T-585). A Task waiting on their answer is a question even when a mention of them is unread in it;
+ * a Doc with a comment for them is the comment's row even when its Discussion mentions them too.
+ */
+export function isMentionRequest(row: ActivityRowView): boolean {
+  return row.group === "requests" && !isQuestion(row) && !(row.kind === "doc" && row.discussion !== true);
+}
+
+const isQuestion = (row: ActivityRowView): boolean => row.request !== undefined || row.waitsOnMe;
+
+/** Questions first, then Doc comments, then mentions and messages: a question holds up an agent. */
+function requestRank(row: ActivityRowView): number {
+  return isQuestion(row) ? 0 : isMentionRequest(row) ? 2 : 1;
+}
+
+/** Oldest first within a rank, undated last. An edit time is not the age of a review. */
 function requestStart(row: ActivityRowView): number {
-  if (row.kind === "doc") return Number.MAX_SAFE_INTEGER;
-  const at = Date.parse(row.request?.since ?? "");
-  return Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER - 1;
+  const at = Date.parse((row.request !== undefined ? row.request.since : row.needing?.at ?? (row.kind === "doc" ? null : row.timestamp)) ?? "");
+  return Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER;
 }
 
 /** Undated rows go last. */
@@ -174,12 +215,15 @@ function rowTime(row: ActivityRowView): number {
 }
 
 /**
- * What waits on the reader comes first, the oldest request on top; everything else follows newest first, by day.
+ * What waits on the reader comes first, questions before Doc comments before mentions and messages, the oldest on top;
+ * everything else follows newest first, by day.
  * A Task's status does not place it: the Board answers where each Task stands (T-547). This order also drives
  * keyboard navigation.
  */
 export function groupActivityRows(rows: readonly ActivityRowView[], now: Date, timeZone?: string): readonly ActivityDayGroup[] {
-  const requests = rows.filter((row) => row.group === "requests").toSorted((a, b) => requestStart(a) - requestStart(b));
+  const requests = rows
+    .filter((row) => row.group === "requests")
+    .toSorted((a, b) => requestRank(a) - requestRank(b) || requestStart(a) - requestStart(b));
   const timeline = rows.filter((row) => row.group === undefined).toSorted((a, b) => rowTime(b) - rowTime(a));
   return [
     ...(requests.length > 0 ? [{ key: "requests", label: "Waiting on you", rows: requests }] : []),
@@ -234,6 +278,32 @@ function formatLastMessage(lastMessage: InboxLastMessage | undefined): Formatted
   };
 }
 
+function needingOf(message: InboxNeedsMeMessage | undefined, target: string): ActivityNeeding | undefined {
+  if (message === undefined) return undefined;
+  const text = message.text.trim();
+  if (text === "") return undefined;
+  return {
+    sender: message.by_server === true ? "Pier server" : `@${message.sender_handle}`,
+    senderHandle: message.by_server === true ? undefined : message.sender_handle,
+    text,
+    seq: message.seq,
+    at: message.created_at,
+    direct: target.startsWith("@"),
+  };
+}
+
+/** The row's own fields for a message waiting on the reader: it shows that message and opens at it. */
+function needingFields(needing: ActivityNeeding | undefined, base: string): Partial<ActivityRowView> {
+  if (needing === undefined) return {};
+  return {
+    needing,
+    href: withMessage(base, needing.seq),
+    preview: `${needing.sender}: ${needing.text}`,
+    previewSender: `${needing.sender}:`,
+    previewBody: needing.text,
+  };
+}
+
 function formatRowTimeLabel(timestamp: string | null, timeZone?: string): string | undefined {
   if (timestamp === null) return undefined;
   const parsed = new Date(timestamp);
@@ -276,10 +346,13 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
     const title = hasTopic ? topic : shortTarget;
     const fullTitle = hasTopic ? `${target} — ${topic}` : target;
     const formatted = formatLastMessage(entry.last_message);
-    const highlighted = unread !== undefined;
+    // A mention of the reader, or a direct message to them (docs/DESIGN.md §4.7): what a push rings for.
+    const needsMyAction = entry.needs_me === true;
+    const highlighted = unread !== undefined || needsMyAction;
     return {
       id: conversation.id,
       kind,
+      group: needsMyAction ? "requests" : undefined,
       target,
       href: hashForTarget(target),
       title,
@@ -295,9 +368,10 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
       workingLabel,
       unread,
       waitsOnMe: false,
-      needsMyAction: false,
+      needsMyAction,
       highlighted,
       selected: false,
+      ...(needsMyAction ? needingFields(needingOf(entry.needs_me_message, target), hashForTarget(target)) : {}),
     };
   }
 
@@ -316,12 +390,15 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
       waitingPreview !== undefined && waitingPreview !== ""
         ? { preview: waitingPreview, previewBody: waitingPreview }
         : formatLastMessage(entry.last_message);
-    const needsMyAction = waitsOnMe;
+    // Waiting on the reader, or an unread mention of them in its workroom.
+    const needsMyAction = waitsOnMe || entry.needs_me === true;
     const highlighted = unread !== undefined || needsMyAction;
+    // A question it waits on outranks a mention in it: the row stays the question's (T-585).
+    const mention = !waitsOnMe && entry.needs_me === true ? needingOf(entry.needs_me_message, target) : undefined;
     return {
       id: conversation.id,
       kind: "task",
-      group: waitsOnMe ? "requests" : undefined,
+      group: needsMyAction ? "requests" : undefined,
       target,
       href: hashForConversation(conversation),
       ref: target,
@@ -341,6 +418,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
       needsMyAction,
       highlighted,
       selected,
+      ...needingFields(mention, hashForConversation(conversation)),
     };
   }
 
@@ -358,14 +436,17 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
     }
   }
   const formatted = formatLastMessage(entry.last_message);
-  const needsMyAction = doc?.needs_me === true;
+  // A comment for the reader opens the Doc's comments; a mention of them in its Discussion, the Discussion.
+  const discussion = doc?.needs_me !== true && entry.needs_me === true;
+  const needsMyAction = doc?.needs_me === true || discussion;
   const highlighted = unread !== undefined || needsMyAction;
   return {
     id: conversation.id,
     kind: "doc",
     group: needsMyAction ? "requests" : undefined,
+    ...(discussion ? { discussion } : {}),
     target,
-    href: hashForDoc(target),
+    href: discussion ? hashForTarget(target) : hashForDoc(target),
     ref: target,
     title,
     fullTitle: `${target} — ${title}`,
@@ -384,6 +465,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
     needsMyAction,
     highlighted,
     selected: false,
+    ...(discussion ? needingFields(needingOf(entry.needs_me_message, target), hashForTarget(target)) : {}),
   };
 }
 
@@ -481,183 +563,6 @@ export function describeActivityHeaderSummary(
     return hasServerSummary ? "Unread or waiting in older activity" : "Caught up in loaded activity";
   }
   return "All caught up";
-}
-
-export type HarbourCritterWatchState = "at_work" | "on_watch" | "asleep";
-
-export interface HarbourWatchCritter {
-  readonly handle: string;
-  readonly avatarSeed: string | null;
-  readonly state: HarbourCritterWatchState;
-  /** Accessible label and hover tooltip describing the agent's current harbour watch state. */
-  readonly label: string;
-}
-
-export interface HarbourWatchCounts {
-  readonly atWorkCount: number;
-  readonly onWatchCount: number;
-  readonly asleepCount: number;
-}
-
-export interface HarbourWatchLog extends HarbourWatchCounts {
-  /** Understated Inbox-Zero harbour watch log sentence derived from live workspace agents and Runs. */
-  readonly line: string;
-  readonly totalAgents: number;
-  /** Workspace agent critters ordered `at_work` first, then `on_watch`, then `asleep`, up to `maxCritters`. */
-  readonly critters: readonly HarbourWatchCritter[];
-  /** Additional workspace agents omitted past `maxCritters`. */
-  readonly overflowCount: number;
-}
-
-export interface BuildHarbourWatchLogOptions {
-  readonly actors: readonly Pick<ActorDto, "handle" | "kind" | "avatar_seed">[];
-  readonly runs: readonly Pick<RunDto, "agent_handle" | "status" | "conversation">[];
-  readonly maxCritters?: number | undefined;
-}
-
-/**
- * Formats the single-sentence Inbox-Zero harbour watch log line from live agent counts:
- * - When any agent is actively running a turn: `Your watch is clear — 3 critters at work.`
- * - Otherwise, when all agents are standing watch (`idle`) or asleep: `All quiet on the pier — 12 critters asleep, 2 on watch.`
- */
-export function formatHarbourWatchLine({ atWorkCount, onWatchCount, asleepCount }: HarbourWatchCounts): string {
-  const total = atWorkCount + onWatchCount + asleepCount;
-  if (total <= 0) {
-    return "All quiet on the pier — nothing waiting on you.";
-  }
-
-  if (atWorkCount > 0) {
-    const parts = [`${atWorkCount} ${atWorkCount === 1 ? "critter" : "critters"} at work`];
-    if (onWatchCount > 0) parts.push(`${onWatchCount} on watch`);
-    if (asleepCount > 0) parts.push(`${asleepCount} asleep`);
-    return `Your watch is clear — ${parts.join(", ")}.`;
-  }
-
-  if (asleepCount > 0) {
-    const parts = [`${asleepCount} ${asleepCount === 1 ? "critter" : "critters"} asleep`];
-    if (onWatchCount > 0) parts.push(`${onWatchCount} on watch`);
-    return `All quiet on the pier — ${parts.join(", ")}.`;
-  }
-
-  return `All quiet on the pier — ${onWatchCount} ${onWatchCount === 1 ? "critter" : "critters"} on watch.`;
-}
-
-const WATCH_STATE_RANK: Readonly<Record<HarbourCritterWatchState, number>> = {
-  at_work: 0,
-  on_watch: 1,
-  asleep: 2,
-};
-
-/**
- * Derives the Inbox-Zero harbour watch log sentence and ordered pixel critter roster from
- * `GET /api/actors` and `GET /api/runs`, distinguishing agents actively running turns (`at_work`),
- * agents with warm between-turn processes (`on_watch`), and sleeping agents without a live Run (`asleep`).
- */
-export function buildHarbourWatchLog({
-  actors,
-  runs,
-  maxCritters = MAX_WATCH_LOG_CRITTERS,
-}: BuildHarbourWatchLogOptions): HarbourWatchLog {
-  const humanHandles = new Set<string>();
-  const agentByHandle = new Map<string, { readonly handle: string; readonly avatarSeed: string | null }>();
-
-  for (const actor of actors) {
-    if (actor.kind === "human") {
-      humanHandles.add(actor.handle);
-      continue;
-    }
-    agentByHandle.set(actor.handle, {
-      handle: actor.handle,
-      avatarSeed: actor.avatar_seed ?? null,
-    });
-  }
-
-  const runSummaryByHandle = new Map<
-    string,
-    {
-      hasAtWork: boolean;
-      hasIdle: boolean;
-      readonly workTargets: string[];
-      readonly watchTargets: string[];
-    }
-  >();
-
-  for (const run of runs) {
-    if (humanHandles.has(run.agent_handle)) continue;
-    if (!agentByHandle.has(run.agent_handle)) {
-      agentByHandle.set(run.agent_handle, { handle: run.agent_handle, avatarSeed: null });
-    }
-    let summary = runSummaryByHandle.get(run.agent_handle);
-    if (summary === undefined) {
-      summary = { hasAtWork: false, hasIdle: false, workTargets: [], watchTargets: [] };
-      runSummaryByHandle.set(run.agent_handle, summary);
-    }
-    const target = run.conversation?.target;
-    if (isRunAtWork(run.status)) {
-      summary.hasAtWork = true;
-      if (target !== undefined && !summary.workTargets.includes(target)) {
-        summary.workTargets.push(target);
-      }
-    } else if (run.status === "idle") {
-      summary.hasIdle = true;
-      if (target !== undefined && !summary.watchTargets.includes(target)) {
-        summary.watchTargets.push(target);
-      }
-    }
-  }
-
-  let atWorkCount = 0;
-  let onWatchCount = 0;
-  let asleepCount = 0;
-  const allCritters: HarbourWatchCritter[] = [];
-
-  for (const agent of agentByHandle.values()) {
-    const summary = runSummaryByHandle.get(agent.handle);
-    let state: HarbourCritterWatchState;
-    let label: string;
-    if (summary?.hasAtWork === true) {
-      state = "at_work";
-      atWorkCount += 1;
-      label =
-        summary.workTargets.length > 0
-          ? `@${agent.handle} — at work in ${summary.workTargets.join(", ")}`
-          : `@${agent.handle} — at work`;
-    } else if (summary?.hasIdle === true) {
-      state = "on_watch";
-      onWatchCount += 1;
-      label =
-        summary.watchTargets.length > 0
-          ? `@${agent.handle} — on watch in ${summary.watchTargets.join(", ")}`
-          : `@${agent.handle} — on watch`;
-    } else {
-      state = "asleep";
-      asleepCount += 1;
-      label = `@${agent.handle} — asleep`;
-    }
-    allCritters.push({
-      handle: agent.handle,
-      avatarSeed: agent.avatarSeed,
-      state,
-      label,
-    });
-  }
-
-  allCritters.sort((a, b) => {
-    const rankDiff = WATCH_STATE_RANK[a.state] - WATCH_STATE_RANK[b.state];
-    return rankDiff !== 0 ? rankDiff : a.handle.localeCompare(b.handle);
-  });
-
-  const cap = Math.max(0, Math.floor(maxCritters));
-  const critters = allCritters.slice(0, cap);
-  return {
-    line: formatHarbourWatchLine({ atWorkCount, onWatchCount, asleepCount }),
-    atWorkCount,
-    onWatchCount,
-    asleepCount,
-    totalAgents: allCritters.length,
-    critters,
-    overflowCount: Math.max(0, allCritters.length - critters.length),
-  };
 }
 
 /** Explains why no loaded rows match a non-default `ActivityFilter`. */

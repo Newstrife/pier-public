@@ -10,6 +10,7 @@
 
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
 import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
+import type { ContextInputPart, RunContextPartsDto, RunMcpReading } from "./usage.ts";
 
 export const DAEMON_CONNECT_PATH = "/daemon/connect";
 
@@ -110,12 +111,22 @@ export interface BackgroundAnswer {
  * for the agent itself.
  */
 export type RunLogEntry = { readonly at: string; readonly sub_agent?: string | undefined } & (
-  | { readonly kind: "input"; readonly text: string }
+  | {
+      readonly kind: "input";
+      readonly text: string;
+      /** Characters of the whole input, before it was cut, by part (`inputParts`); absent from older daemons. */
+      readonly parts?: Readonly<Partial<Record<ContextInputPart, number>>> | undefined;
+    }
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "reasoning"; readonly text: string }
   | {
       readonly kind: "tool";
       readonly tool: string;
+      /**
+       * The MCP server the runtime said the call went to; null when it named none. Written by every daemon from
+       * T-603 on, so a tool entry without it comes from an older daemon, which did not keep the server.
+       */
+      readonly server?: string | null | undefined;
       readonly input?: string | undefined;
       readonly output?: string | undefined;
       /** The runtime's own verdict; absent when it gave none. */
@@ -211,6 +222,11 @@ export interface RunStartFrame {
   readonly resume?: string | undefined;
   /** The Task the Run works on, such as `T-42`. Absent for a Run that is not a Task's. */
   readonly task_ref?: string | undefined;
+  /**
+   * The Task's `repo` label, such as `voyager`: the repository a new session of the Task starts in, when the
+   * daemon knows a repository by that name (`TASK_REPOS_FILE`). Absent when the Task has no such label.
+   */
+  readonly repo?: string | undefined;
 }
 
 export interface RunDeliverFrame {
@@ -288,6 +304,30 @@ export interface RunLogsRequestFrame {
   readonly after?: number | undefined;
 }
 
+/** How many Runs one `run:context_request` asks of at most, and how much of each transcript the daemon reads. */
+export const RUN_CONTEXT_LIMITS = { runs: 20, bytesPerRun: 8_000_000, tools: 30 } as const;
+
+/** Add up what the Runs' transcripts record, by part (`RunContextPartsDto`). Answered by `run:context`. */
+export interface RunContextRequestFrame {
+  readonly type: "run:context_request";
+  readonly request_id: string;
+  readonly run_ids: readonly string[];
+}
+
+/**
+ * How many Runs one `run:mcp_request` asks of at most, how many MCP tools the answer lists for one Run (the most
+ * recently called), and how long a server or tool name in it may be. Together they keep an answer well under what
+ * the server takes in one frame.
+ */
+export const RUN_MCP_LIMITS = { runs: 50, calls: 20, nameLength: 100 } as const;
+
+/** Which MCP tools the Runs' transcripts record calls of (T-603). Answered by `run:mcp`. */
+export interface RunMcpRequestFrame {
+  readonly type: "run:mcp_request";
+  readonly request_id: string;
+  readonly run_ids: readonly string[];
+}
+
 /** How long a side question's text and answer may be, and how long the daemon gives the runtime to answer. */
 export const SIDE_QUESTION_LIMITS = { questionLength: 2_000, answerLength: 8_000, answerTimeoutMs: 90_000 } as const;
 
@@ -349,6 +389,8 @@ export const PR_WATCH_INTERVAL_MS = 2 * 60_000;
 
 export type ServerFrame =
   | RunLogsRequestFrame
+  | RunContextRequestFrame
+  | RunMcpRequestFrame
   | TaskPrsRequestFrame
   | TaskPrWatchRequestFrame
   | RuntimeUsageRequestFrame
@@ -395,6 +437,10 @@ export interface RunnerReadyFrame {
 
 /** A daemon that says this in `runner:ready` answers `task:prs_request`. */
 export const TASK_PRS_FEATURE = "task_prs";
+/** A daemon that answers `run:context_request`. */
+export const RUN_CONTEXT_FEATURE = "run_context";
+/** A daemon that answers `run:mcp_request`, and keeps the MCP server of each tool call in its transcripts (T-603). */
+export const RUN_MCP_FEATURE = "run_mcp";
 
 /** A daemon that says this in `runner:ready` answers `task:pr_watch_request` (T-209). */
 export const TASK_PR_WATCH_FEATURE = "task_pr_watch";
@@ -584,6 +630,20 @@ export interface WorkspaceSettledFrame {
   readonly reason?: string | undefined;
 }
 
+/** The answer to `run:context_request`: a Run this machine kept no transcript of is left out. */
+export interface RunContextFrame {
+  readonly type: "run:context";
+  readonly request_id: string;
+  readonly runs: readonly { readonly run_id: string; readonly parts: RunContextPartsDto }[];
+}
+
+/** The answer to `run:mcp_request`: a Run this machine kept no transcript of is left out. */
+export interface RunMcpFrame {
+  readonly type: "run:mcp";
+  readonly request_id: string;
+  readonly runs: readonly RunMcpReading[];
+}
+
 /** The answer to `run:logs_request`. */
 export interface RunLogsFrame {
   readonly type: "run:logs";
@@ -701,6 +761,8 @@ export interface RunnerDrainingFrame {
 export type DaemonFrame =
   | RunnerReadyFrame
   | RunLogsFrame
+  | RunContextFrame
+  | RunMcpFrame
   | RunSideAnswerFrame
   | RunEventFrame
   | RunTurnStartFrame

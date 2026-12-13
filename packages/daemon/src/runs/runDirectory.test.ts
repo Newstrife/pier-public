@@ -24,7 +24,7 @@ afterAll(async () => {
 });
 
 const environmentFor = (directory: string, base: NodeJS.ProcessEnv = { PATH: process.env.PATH }) =>
-  runEnvironment(base, { runId: RUN_ID, directory, proxyUrl: "http://127.0.0.1:4100", runToken: "pier_run_abc" });
+  runEnvironment(base, { runId: RUN_ID, directory, agentDir: "/home/me/.pier/agents/scout", proxyUrl: "http://127.0.0.1:4100", runToken: "pier_run_abc" });
 
 describe("a Run's pier command", () => {
   it("is the first pier on the Run's PATH and passes its arguments through untouched", async () => {
@@ -76,13 +76,19 @@ describe("a Run's environment", () => {
 
     expect(env).toMatchObject({ HOME: "/home/someone", SSH_AUTH_SOCK: "/tmp/agent.sock", HTTPS_PROXY: base.HTTPS_PROXY });
     expect(Object.keys(env).filter((name) => name.startsWith("PIER_")).toSorted()).toEqual([
+      "PIER_AGENT_DIR",
       "PIER_PROXY_URL",
       "PIER_RUN_ID",
       "PIER_RUN_TOKEN",
       "PIER_STATE_DIR",
     ]);
     expect(Object.values(env).join("\n")).not.toMatch(/the-owners|the-daemons|pier\.example|an-enclosing-run/);
-    expect(env).toMatchObject({ PIER_RUN_ID: RUN_ID, PIER_STATE_DIR: "/pier/runs/x", PATH: "/pier/runs/x/bin:/usr/bin:/bin" });
+    expect(env).toMatchObject({
+      PIER_RUN_ID: RUN_ID,
+      PIER_STATE_DIR: "/pier/runs/x",
+      PIER_AGENT_DIR: "/home/me/.pier/agents/scout",
+      PATH: "/pier/runs/x/bin:/usr/bin:/bin",
+    });
   });
 
   it("keeps loopback traffic away from any HTTP proxy, in both spellings of the variable", () => {

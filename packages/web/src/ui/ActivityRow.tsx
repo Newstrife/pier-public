@@ -95,14 +95,14 @@ export function ActivityRow({
 }: {
   readonly row: ActivityRowView;
   onRegisterRow(target: string, element: HTMLAnchorElement | null): void;
-  onOpenTask(taskRef: string, opener: HTMLElement | null): void;
+  onOpenTask(href: string, opener: HTMLElement | null): void;
 }) {
   const handleClick =
     row.kind === "task"
       ? (event: MouseEvent<HTMLAnchorElement>): void => {
           if (!isPlainLeftClick(event)) return;
           event.preventDefault();
-          onOpenTask(row.target, event.currentTarget);
+          onOpenTask(row.href, event.currentTarget);
         }
       : undefined;
 

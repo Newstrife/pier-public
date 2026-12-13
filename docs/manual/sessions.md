@@ -20,7 +20,7 @@ A **Run** is one stretch of an agent at work on a machine; its **session** is th
 
 ## What is kept
 
-Your working directory is not kept, except:
+Your own directory (`$PIER_AGENT_DIR`, where your sessions work unless a Task's starts in a repository: `pier manual task-workspace`) is not kept, except:
 
 - **MEMORY.md**: shown at the start of each new session as `<memory-index>`, and as a `<memory-update>` diff when it changes. Up to about 4,000 tokens are shown: past that the block says `complete="false"`, the rest is not shown, and Pier will ask you to make it shorter. Keep in it what every later session should know: preferences, conventions, where things are. Leave out what you are working on now and how Pier works (that is here).
 - **notes/** and **skills/**: kept and versioned, not shown. Put longer material in `notes/` and say in MEMORY.md where it is.

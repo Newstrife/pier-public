@@ -16,6 +16,8 @@ export type Actor = Pick<typeof actors.$inferSelect, "id" | "kind" | "handle" | 
   readonly run?: { readonly id: string; readonly runnerId: string };
   /** True only when authenticated through the browser's two-half web session (`actorOfSession`). */
   readonly webSession?: boolean;
+  /** When that web session ends; set with `webSession`. */
+  readonly sessionExpiresAt?: Date;
 };
 
 /** `usr` tokens authenticate an actor's API requests, `rnr` tokens a runner's daemon connection, `ses` tokens a signed-in browser. */

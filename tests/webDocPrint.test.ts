@@ -140,6 +140,8 @@ describeWeb("Public Doc .txt twin discovery and @media print RFC-memo paper styl
       // 1. Publish public preview via UI (excluding the internal attachment appendix) and verify `.txt` discovery on desktop and 375x812 mobile.
       await page.getByRole("button", { name: `More actions for ${docRef}` }).click();
       await page.getByRole("menuitem", { name: "Public preview" }).click();
+      // The menu returns focus to its trigger as it closes; a fill under way at that moment loses its text.
+      await page.locator('[role="menu"]').waitFor({ state: "detached" });
       const bylineInput = page.getByLabel("Public byline");
       await bylineInput.waitFor();
       await page.getByLabel("Public Markdown body").fill(publicMarkdown);

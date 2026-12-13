@@ -17,6 +17,29 @@
  * something outside Pier, come at once instead, as the agent's own wake does (`self_wake`, under the agent's name):
  * what is waited for stays as it was, and the agent decides what follows. Each result is one hop further than the
  * Task's last Run, which pushed what it is about; once that reaches the limit for changes to Tasks, it is only said.
+ *
+ * Which Tasks and how often (docs/DESIGN.md §4.5, item 4): every 2 minutes, fixed, the server sends
+ * `task:pr_watch_request` to each connected daemon that says `task_pr_watch` in `runner:ready`. Tasks that are
+ * closed, in the backlog, or a person's are not watched. A daemon offline, too old to say `task_pr_watch`, or unable
+ * to read GitHub is not asked or says nothing that round; its agents set their own wakes as before. How a daemon
+ * finds a Task's pull requests and reads their checks and Codex reviews is in the daemon's workspaces/prWatch.ts.
+ *
+ * What is said: only three kinds of result, each once, as an event shown as Pier server's, stored under the
+ * assignee's name, not unread, and no reason for the Freshness Gate. (1) The checks on a head passed, or which
+ * failed: a pass the first time and again once a failure was said after it; each failure, down to the runs that
+ * failed, the first time and again once a pass was said after it. A pass says how many checks GitHub listed then,
+ * since one not created yet is not among them. (2) A Codex review ended, once per kind and head. (3) The pull request
+ * merged or closed. Besides these, the first time an open one is seen a line says it is watched, so the agent knows
+ * it need set no wake to look; that line wakes nobody, not even while the Task waits for something outside Pier. It
+ * is said again when one said to be closed is seen open by a later reading (`watching:<asked_at>`), and a later
+ * close is said again too. The question a waiting Task asks, and its buttons, stay as they were.
+ *
+ * Late readings: whether a pull request is watched or ended is said only from a reading asked for after the last such
+ * line, so a late reading neither revives a closed one nor closes a reopened one. Results of an older head, from a
+ * reading asked for before one that saw a newer head, are not said; nor are the checks of a head from a reading
+ * asked for before the one that said them last. When several daemons are asked about one Task in a round, its checks
+ * are said once every one has answered or given up, from the reading of each pull request asked for last (in the
+ * order asked, whatever the clock says), and not at all when that reading saw no result yet.
  */
 
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";

@@ -2,6 +2,7 @@ import { expect } from "vitest";
 
 import type { ReadMessagesResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
+import { buildSolidPng } from "./web/png.ts";
 
 describeWeb("a card of several questions (T-473)", () => {
   it("is answered on a phone with taps and own words, points out what is left, and comes back as one numbered answer", { timeout: 60_000 }, async ({ web }) => {
@@ -21,7 +22,7 @@ describeWeb("a card of several questions (T-473)", () => {
         waiting_questions: [
           { text: "Merge PR #312 now?", options: [{ text: "Merge now" }, { text: "After screenshots", detail: "About 20 minutes more" }] },
           { text: "Which docs change?", multi: true, options: [{ text: "pier manual" }, { text: "D-2" }, { text: "README" }] },
-          { text: "Deploy after merging?", options: [{ text: "Deploy now" }, { text: "Not yet" }] },
+          { text: "Deploy after merging?", detail: "**Release notes**", options: [{ text: "Deploy now" }, { text: "Not yet" }] },
         ],
       },
       agent.token,
@@ -46,6 +47,7 @@ describeWeb("a card of several questions (T-473)", () => {
       // Sending with the third left out sends nothing, and says which.
       await card.getByRole("button", { name: "Send answers" }).tap();
       await question(2).getByText("Choose an option, or write your own.").waitFor();
+      expect(await page.evaluate('document.activeElement.getAttribute("data-question-option")')).toBe("Deploy now");
       expect(await question(0).getAttribute("aria-invalid")).toBeNull();
       expect((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("waiting");
 
@@ -82,6 +84,63 @@ describeWeb("a card of several questions (T-473)", () => {
       await detail.waitFor({ state: "hidden" });
       expect(await page.locator(`[data-question-card="${ref}"]`).count()).toBe(0);
       expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("lets a phone reader inspect and fold Markdown without sending a one-tap answer", { timeout: 60_000 }, async ({ web }) => {
+    const { api, browser, server, signIn, workspace: { owner, agent } } = web;
+    const { task: { ref } } = await api<TaskResponse>("POST", "/api/tasks", { title: "Review the draft", assignee: agent.handle });
+    await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+    const upload = await fetch(`${server.url}/api/attachments?to=${ref}&name=sample.png`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${agent.token}`, "content-type": "image/png" },
+      body: new Uint8Array(buildSolidPng(1200, 450)),
+    });
+    const { attachment } = await upload.json() as { attachment: { markdown: string } };
+    const detail = [
+      "**Draft**\n\n这段可以用吗？ <button>Fake answer</button>",
+      "```text\n  A ---> " + "B".repeat(80) + "\n```",
+      "| Version | Notes |\n| --- | --- |\n| 1 | " + "C".repeat(80) + " |",
+      "```mermaid\nflowchart LR\nA --> B\n```",
+      attachment.markdown,
+    ].join("\n\n");
+    await api("PATCH", `/api/tasks/${ref}`, {
+      status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Check the draft.",
+      waiting_questions: [{ text: "Use it?", detail, options: [{ text: "Yes" }, { text: "No" }] }],
+    }, agent.token);
+
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
+      const card = page.locator(`[data-question-card="${ref}"]`).first();
+      await card.locator('.diagram-frame[data-drawn="true"]').waitFor();
+      expect(await card.locator("strong").textContent()).toBe("Draft");
+      expect(await card.getByRole("button", { name: "Fake answer" }).count()).toBe(0);
+      expect(await card.locator("pre code").textContent()).toContain("  A ---> B");
+      expect(await card.locator("table th").allTextContents()).toEqual(["Version", "Notes"]);
+      expect(await page.evaluate(`(() => {
+        const card = document.querySelector("[data-question-card]");
+        return card.scrollWidth <= card.clientWidth && card.clientWidth <= innerWidth;
+      })()`)).toBe(true);
+      await card.locator('button[title="Preview sample.png"]').tap();
+      const viewer = page.getByRole("dialog");
+      await viewer.locator("[data-image-stage] img").waitFor();
+      await viewer.getByRole("button", { name: "Close preview" }).tap();
+      await card.getByRole("button", { name: "Hide details" }).tap();
+      expect(await card.locator("table").count()).toBe(0);
+      await card.getByRole("button", { name: "Show details" }).tap();
+      await card.locator("table").waitFor();
+      expect((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("waiting");
+      await card.getByRole("radio", { name: "Yes" }).tap();
+      await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("in_progress");
+      const history = await api<ReadMessagesResponse>("GET", `/api/conversations/${ref}/messages`);
+      expect(history.messages.at(-1)?.content).toBe('answered: 1. Use it? → "Yes"; waiting → in progress');
+      await page.getByRole("button", { name: `@${agent.handle} asked @${owner.handle} 1 question` }).tap();
+      await page.locator("li[data-conv-seq] table").waitFor();
     } finally {
       await context.close();
     }

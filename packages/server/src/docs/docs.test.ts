@@ -522,6 +522,9 @@ describe("comments", () => {
     // Expanding Comments (`peek=false` / omitted) advances the Doc seen cursor and clears `unseen_comments`.
     expect((await api.comments(owner, docA.ref, "?peek=false")).body.unseen_comments).toBe(0);
     expect((await api.comments(owner, docA.ref, "?peek=true")).body.unseen_comments).toBe(0);
+    // What still needs `owner` is Doc B's Discussion mention, which only reading that conversation clears.
+    expect((await api.inbox(owner)).body.docs?.needs_me).toBe(1);
+    expect((await api.markAllRead(owner, { kind: "doc" })).status).toBe(200);
     expect((await api.inbox(owner)).body.docs?.needs_me).toBe(0);
   });
 });
@@ -588,5 +591,43 @@ describe("listing Docs of one Home", () => {
 
     // A page of two: the room's two newest, then its older pinned one; the other Home's pinned Doc is not added.
     expect((await listDocs(database.db, owner.id, 2, { homeId: room.id })).map((doc) => doc.ref)).toEqual([newest.ref, middle.ref, oldest.ref]);
+  });
+});
+
+describe("each listed Doc's status line (T-557)", () => {
+  it("is cut from the start of the latest version, for the newest Docs and older pinned ones, and only in the list", async () => {
+    const { owner, agent } = await seed();
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const inRoom = { home: `#${room.name}` };
+    const pinned = await make(owner, { ...inRoom, content: "# Old\n\n**状态**：置顶的旧 Doc\n" });
+    const without = await make(owner, { ...inRoom, content: "# Plain\n\n状态机的设计见下文。\n\n## One\n\n状态：在小节里\n" });
+    const long = await make(owner, { ...inRoom, content: `# Long\n\n> Status: long / Conclusion: read the top\n\n${"Body text. ".repeat(1_000)}\n` });
+    const late = await make(owner, { ...inRoom, content: `${" ".repeat(4_100)}\n状态：past the prefix\n` });
+    const edited = await make(owner, { ...inRoom, content: "# Edited\n\n状态：草案\n" });
+    expect((await api.pin(owner, pinned.ref, true)).status).toBe(200);
+
+    const lineOf = async () =>
+      new Map((await api.docs(owner, `?home=${room.id}`)).body.docs.map((doc) => [doc.ref, doc.status_line]));
+    expect(await lineOf()).toEqual(
+      new Map<string, string | null>([
+        [edited.ref, "状态：草案"],
+        [late.ref, null],
+        [long.ref, "Status: long / Conclusion: read the top"],
+        [without.ref, null],
+        [pinned.ref, "状态：置顶的旧 Doc"],
+      ]),
+    );
+
+    // An edit shows in the next listing; a Doc read on its own carries no line.
+    expect((await api.editDoc(owner, edited.ref, { edits: [{ old_text: "草案", new_text: "已定" }] })).status).toBe(200);
+    expect((await lineOf()).get(edited.ref)).toBe("状态：已定");
+    expect((await read(owner, edited.ref)).doc.status_line).toBeUndefined();
+
+    // Past the newest page, the older pinned Doc keeps its line.
+    const page = await listDocs(database.db, owner.id, 1, { homeId: room.id });
+    expect(page.map((doc) => [doc.ref, doc.status_line])).toEqual([
+      [edited.ref, "状态：已定"],
+      [pinned.ref, "状态：置顶的旧 Doc"],
+    ]);
   });
 });

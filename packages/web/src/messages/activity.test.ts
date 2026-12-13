@@ -11,9 +11,8 @@ import {
   originMessageBatches,
   originTaskChips,
   parseJoinEvent,
-  projectedTaskRefBatches,
   releaseLabel,
-  releaseTaskRefBatches,
+  timelineTaskRefBatches,
   visibleOriginTasks,
 } from "./activity.ts";
 import { firstNewSeq, type Timeline } from "./timeline.ts";
@@ -433,24 +432,23 @@ describe("buildTimelineItems", () => {
       { bucket: 0, ids: ["uuid-49"] },
       { bucket: 1, ids: ["uuid-51"] },
     ]);
-    expect(projectedTaskRefBatches(messages)).toEqual([["T-3", "T-12"]]);
+    expect(timelineTaskRefBatches(messages)).toEqual([["T-3", "T-12"]]);
   });
 
-  it("uses known titles immediately and batches only missing Tasks when a release opens", () => {
+  it("fills release titles from the timeline's Tasks and looks up every Task a release names", () => {
     const message = makeMessage(1, "event", "is live at 45ba7a1, with 4 new pull requests. From Tasks here: T-3 (PRs #2, #4), T-12 (PR #1).", { by_server: true });
     const [item] = buildTimelineItems([message], {
       newFrom: undefined,
       myHandle: "marlow",
       tasksByRef: new Map([["T-3", makeTask({ ref: "T-3", title: "Fix uploads" })]]),
     });
-    expect(projectedTaskRefBatches([message])).toEqual([]);
+    expect(timelineTaskRefBatches([message])).toEqual([["T-3", "T-12"]]);
     if (item?.kind !== "activity" || item.entry.kind !== "event" || !item.entry.release) throw new Error("Expected a release.");
     const { tasks } = item.entry.release;
     expect(tasks).toEqual([
       { ref: "T-3", prs: "PRs #2, #4", title: "Fix uploads" },
       { ref: "T-12", prs: "PR #1", title: undefined },
     ]);
-    expect(releaseTaskRefBatches(tasks)).toEqual([["T-12"]]);
   });
 
   it("keeps the New divider between 2 read and 2 unread consecutive updates, folding each side separately, and keeps Doc review comments in full between folded edit bursts", () => {

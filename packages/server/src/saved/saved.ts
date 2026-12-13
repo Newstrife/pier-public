@@ -6,6 +6,9 @@
  * direct conversation the owner only looks on at is out); listing shows a message only while it still does, and
  * otherwise only the save's id and time, so it can be removed. Removing goes by the save's own id and never reads
  * the message. None of this marks anything read, follows anything, or changes a pin.
+ *
+ * A save outlives its message (`saved_messages.message_id` is set to null) and the saver's sight of it, which is why
+ * it stays removable by its own id.
  */
 
 import { and, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";

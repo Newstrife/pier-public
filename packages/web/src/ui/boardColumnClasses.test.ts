@@ -30,4 +30,18 @@ describe("boardColumnLayout", () => {
     expect(boardColumnClasses("full", "unattended", true).section).toContain("w-full");
     expect(boardColumnClasses("single", "requests", false).section).toContain("w-full");
   });
+
+  it("rounds the first and last card like the list, except under the note that squares Unattended's top", () => {
+    const top = "[&>li:first-child>div]:rounded-t-[calc(var(--radius-lg)-1px)]";
+    const bottom = "[&>li:last-child>div]:rounded-b-[calc(var(--radius-lg)-1px)]";
+    for (const id of ["requests", "running", "waiting"] as const) {
+      const { list } = boardColumnClasses("full", id, false);
+      expect(list).toContain("rounded-lg");
+      expect(list).toContain(top);
+      expect(list).toContain(bottom);
+    }
+    const unattended = boardColumnClasses("full", "unattended", false).list;
+    expect(unattended).toContain(bottom);
+    expect(unattended).not.toContain(top);
+  });
 });

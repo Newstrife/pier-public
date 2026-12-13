@@ -47,7 +47,7 @@ On every `ready`, refresh the inbox and all displayed resources over HTTP. Notif
 
 ## API v1 compatibility policy
 
-Pier adopted this policy on 2026-12-07 (`#dev:131 [6]`). It covers the operations in this contract under their existing `/api` paths.
+Pier adopted this policy on 2026-12-07. It covers the operations in this contract under their existing `/api` paths.
 
 Clients ignore unknown response fields. Within v1, the server may add optional fields. Send a new optional request field only after the server advertises support, since request bodies reject unknown fields. Check that older clients can decode new enum values before shipping them. Removing fields, changing types or changing observable behavior such as read-cursor semantics will require a new major at `/api/v2`. Discovery will advertise both majors during a transition.
 

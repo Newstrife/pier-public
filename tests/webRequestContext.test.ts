@@ -52,7 +52,11 @@ describeWeb("Request context", () => {
       await check(banner);
       await page.goto(`${server.url}/#/activity`);
       await check(row);
+      // On a touch screen the first tap shows the section's card (T-556); its Open link goes there.
       await row.getByRole("link", { name: section }).tap();
+      const preview = page.locator(`[data-ref-preview="${section}"]`);
+      await expect.poll(() => preview.innerText()).toContain("§2 Scope");
+      await preview.getByRole("link", { name: "Open" }).tap();
       const heading = page.locator('[data-doc-heading="scope"]');
       await heading.waitFor();
       await expect.poll(async () => (await heading.boundingBox())?.y).toBeLessThan(350);

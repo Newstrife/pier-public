@@ -85,7 +85,7 @@ describe("an agent's memory", () => {
     await stack.asOwner("send", channel, `${mention} when may we deploy?`);
     await eventually(async () => (inputs.length >= 2 ? true : undefined), "the agent's second turn");
     expect(inputs[1]).toMatch(
-      /^<memory-update file="MEMORY\.md" format="diff" bytes="\d+" complete="true">\n@@ -1,2 \+1,2 @@\n-- Deploys: any day\.\n\+- Deploys: never on Fridays\.\n - The owner prefers short answers\.\n<\/memory-update>\n\nWoken by: a mention\. Hops since a person's message: 0 of 4\.\n\n<pier-messages /,
+      /^<memory-update file="[^"]*\/MEMORY\.md" format="diff" bytes="\d+" complete="true">\n@@ -1,2 \+1,2 @@\n-- Deploys: any day\.\n\+- Deploys: never on Fridays\.\n - The owner prefers short answers\.\n<\/memory-update>\n\nWoken by: a mention\. Hops since a person's message: 0 of 4\.\n\n<pier-messages /,
     );
 
     // Said again, nothing changed since: no block at all.
@@ -99,7 +99,7 @@ describe("an agent's memory", () => {
     await stack.asOwner("send", mention, "what do you know?");
     await eventually(async () => (inputs.length >= 4 ? true : undefined), "the agent's turn in the direct conversation");
     expect(inputs[3]).toMatch(
-      /^<memory-index file="MEMORY\.md" [^>]*complete="true"[^>]*>\n- Deploys: never on Fridays\.\n- The owner prefers short answers\.\n<\/memory-index>\n\n/,
+      /^<memory-index file="[^"]*\/MEMORY\.md" [^>]*complete="true"[^>]*>\n- Deploys: never on Fridays\.\n- The owner prefers short answers\.\n<\/memory-index>\n\n/,
     );
     expect(inputs[3]).not.toContain("<memory-update");
   });
@@ -130,7 +130,7 @@ describe("an agent's memory", () => {
 
     // The whole input of that turn is Pier's note: nobody said anything, and the session knows what it wrote itself.
     expect(inputs[1]).toMatch(
-      new RegExp(`^<memory-reminder file="MEMORY\\.md" bytes="${LONG.length}" shown_bytes="\\d+">\\n[^]*\\n</memory-reminder>$`),
+      new RegExp(`^<memory-reminder file="[^"]*/MEMORY\\.md" bytes="${LONG.length}" shown_bytes="\\d+">\\n[^]*\\n</memory-reminder>$`),
     );
     await eventually(
       async () => ((await onServer("MEMORY.md")) === "- The facts are in notes/facts.md.\n" ? true : undefined),
@@ -172,7 +172,7 @@ describe("an agent's memory", () => {
     await stack.asOwner("send", channel, `@${workspace.agent.handle} remember all of this`);
     await eventually(async () => (inputs.length >= 2 ? true : undefined), "the agent to be given a turn to tidy its memory");
 
-    expect(inputs[1]).toMatch(/^<memory-tidy files="MEMORY\.md notes\/ skills\/">\nThis is the first periodic tidy of your memory\.[^]*\n<\/memory-tidy>$/);
+    expect(inputs[1]).toMatch(/^<memory-tidy directory="[^"]+" files="MEMORY\.md notes\/ skills\/">\nThis is the first periodic tidy of your memory\.[^]*\n<\/memory-tidy>$/);
     await eventually(
       async () => ((await onServer("MEMORY.md")) === "- Deploys: any day. [source: T-7; 2026-12-06]\n" ? true : undefined),
       "the tidied memory to reach the server",

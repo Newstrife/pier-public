@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AttachmentDto } from "@pier/shared/protocol";
-import { SESSION_KEY } from "../session.ts";
+import { SESSION_ACTOR_KEY, SESSION_KEY } from "../session.ts";
 import { createDraftStore, draftStorageKey, EMPTY_DRAFT, type DraftStorage } from "./drafts.ts";
 
 function createMemoryStorage(): DraftStorage & { readonly map: Map<string, string> } {
@@ -166,6 +166,31 @@ describe("drafts in conversation message boxes", () => {
     tabOne.write("#dev", "late keystroke");
     expect(storage.getItem(draftStorageKey("actor-alice"))).toBeNull();
     expect(tabOne.get("#dev")).toBe(EMPTY_DRAFT);
+  });
+
+  it("keep writing, uploads included, when the same person signs in again, and stop when another person does", async () => {
+    const storage = createMemoryStorage();
+    const signIn = (key: string, actorId: string): void => {
+      storage.setItem(SESSION_KEY, key);
+      storage.setItem(SESSION_ACTOR_KEY, JSON.stringify({ sessionKey: key, actor: { id: actorId, handle: actorId, kind: "human", role: "member" } }));
+    };
+    signIn("sk-1", "actor-alice");
+    const store = createDraftStore({ actorId: "actor-alice", sessionKey: "sk-1", storage });
+    store.write("#dev", "before");
+    const uploaded = Promise.withResolvers<AttachmentDto>();
+    const upload = store.attach("#dev", file, () => uploaded.promise);
+
+    signIn("sk-2", "actor-alice");
+    uploaded.resolve(attachment());
+    await upload;
+    store.write("#dev", "after");
+    expect(store.get("#dev").files[0]?.state).toBe("ready");
+    expect(storage.getItem(draftStorageKey("actor-alice"))).toContain("after");
+
+    signIn("sk-3", "actor-bob");
+    store.write("#dev", "not hers");
+    expect(store.get("#dev")).toBe(EMPTY_DRAFT);
+    expect(storage.getItem(draftStorageKey("actor-alice"))).not.toContain("not hers");
   });
 
   it("move to a renamed channel's new name, with a send under way, and never over another draft", () => {

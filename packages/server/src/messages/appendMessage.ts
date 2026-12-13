@@ -1,3 +1,13 @@
+/**
+ * The one way a row enters `messages` (docs/DESIGN.md §4.1 item 2): no message is lost to out-of-order commits.
+ *
+ * Writing takes the transaction-level 64-bit lock on the conversation,
+ * `pg_advisory_xact_lock(hashtextextended('conv:' || conv_id::text, 0))` (`lockConversationsInOrder`), then
+ * increments `conversations.last_seq` for the message's `conv_seq`, so `conv_seq` is strictly ordered by commit
+ * visibility. Only a message with `counts_unread = true` also advances `conversations.last_chat_seq` (and
+ * `last_chat_at`), which the inbox compares with each reader's `last_read_seq`.
+ */
+
 import { eq, sql } from "drizzle-orm";
 
 import type { DbTx } from "../db/client.ts";

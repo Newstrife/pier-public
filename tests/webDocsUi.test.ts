@@ -121,7 +121,7 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
           {
             title: "Dogfooding Guide",
             home: publicChannel,
-            content: "# Dogfooding Guide\n\n> Summary callout.\n\n## Rules\n\nKeep changes reversible.",
+            content: `# Dogfooding Guide\n\n> **Status**: kept up / Conclusion: ${"read this before changing anything, ".repeat(4)}/ Next: nothing\n\n## Rules\n\nKeep changes reversible.`,
           },
           teammate.token,
         )
@@ -151,6 +151,12 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
       await page.waitForSelector('input[aria-label="Search Docs"]');
       expect(await page.locator('input[aria-label="Title of a new Doc"]').count()).toBe(0);
+
+      // T-557: a Doc's status line shows under its title on one line, as plain text; a Doc without one shows none.
+      const d2StatusLine = page.locator(`main a[data-doc-row="${d2.ref}"] [data-doc-row-status-line]`);
+      expect(await d2StatusLine.textContent()).toMatch(/^Status: kept up \/ Conclusion: read this before/);
+      expect((await d2StatusLine.boundingBox())?.height).toBeLessThan(24);
+      expect(await page.locator(`main a[data-doc-row="${d1Ref}"] [data-doc-row-status-line]`).count()).toBe(0);
 
       const newDocBtn = page.getByRole("button", { name: "New Doc" });
       await newDocBtn.click();
@@ -220,6 +226,12 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       expect(Math.abs((mStatusGroupBox?.height ?? 0) - (mUnreadPillBox?.height ?? 99))).toBeLessThanOrEqual(1);
       expect((await mPage.locator(`main a[data-doc-row="${d2.ref}"]`).boundingBox())?.height).toBeGreaterThanOrEqual(44);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
+      // On a phone the status line takes up to two lines, and stays inside its row.
+      const mStatusLine = await mPage.locator(`main a[data-doc-row="${d2.ref}"] [data-doc-row-status-line]`).boundingBox();
+      const mD2Row = await mPage.locator(`main a[data-doc-row="${d2.ref}"]`).boundingBox();
+      expect(mStatusLine?.height).toBeGreaterThan(24);
+      expect(mStatusLine?.height).toBeLessThan(44);
+      expect((mStatusLine?.x ?? 0) + (mStatusLine?.width ?? 0)).toBeLessThanOrEqual((mD2Row?.x ?? 0) + (mD2Row?.width ?? 0));
       // A row's details that wrap start their next line with a detail, not a dot (T-405); the title follows its number closely.
       // Nor is anything else cut: each detail's first character or icon, and the time at the right, show whole.
       const strayDots = await mPage.evaluate(`Array.from(document.querySelectorAll("main [data-doc-row-details]")).flatMap((clip) => {

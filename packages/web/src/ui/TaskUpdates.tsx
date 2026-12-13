@@ -2,7 +2,7 @@ import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } fr
 
 import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 
-import { groupedTaskUpdates, releaseLabel, releaseTaskRefBatches, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
+import { groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { projectionLabel, showsLiveStatus } from "../messages/taskCard.ts";
@@ -12,7 +12,6 @@ import { formatFullDateTime } from "../time.ts";
 import { Icon, PierMark } from "./bits.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { MessageTime } from "./MessageBody.tsx";
-import { useTaskRefQueries } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 
 /** A reader opening a report at the bottom wants to read from its start, even if it is taller than the screen. */
@@ -37,17 +36,12 @@ const REF_TEXT = "font-mono text-xs font-medium text-ink-700 tabular-nums dark:t
 const DONE_TEXT = "text-emerald-800 dark:text-emerald-300";
 const QUIET_TEXT = "text-ink-600 dark:text-ink-300";
 
-/** Look up older Tasks only while the release is open. The event always supplies the original PR numbers. */
+/** The timeline looks up the titles; the event always supplies the original PR numbers. */
 function ReleaseTasks({ tasks }: Pick<ReleaseAnnouncement, "tasks">) {
-  const results = useTaskRefQueries(releaseTaskRefBatches(tasks));
-  const titles = new Map<string, string>();
-  for (const result of results) {
-    for (const task of result.data?.tasks ?? []) titles.set(task.ref, task.title);
-  }
   return (
     <div className="grid grid-cols-[fit-content(26%)_minmax(0,1fr)] gap-x-3 @md:grid-cols-[fit-content(20%)_fit-content(25%)_minmax(0,1fr)]">
       {tasks.map((task) => {
-        const title = task.title ?? titles.get(task.ref);
+        const title = task.title;
         return (
           <TaskLink
             key={task.ref}
@@ -62,6 +56,24 @@ function ReleaseTasks({ tasks }: Pick<ReleaseAnnouncement, "tasks">) {
         );
       })}
     </div>
+  );
+}
+
+/**
+ * The first Task's title on one line, how many more Tasks the release brought here, and the fold's chevron.
+ * It takes the room the build and time leave, and moves under them rather than overflowing a narrow row.
+ */
+function ReleaseTitles({ titles, expanded }: { readonly titles: readonly string[]; readonly expanded: boolean }) {
+  return (
+    <span className="flex min-w-0 flex-[1_1_6rem] items-center gap-1.5">
+      {titles.length > 0 && !expanded && (
+        <>
+          <span className="min-w-0 truncate text-ink-600 dark:text-ink-300">{titles[0]}</span>
+          {titles.length > 1 && <span className="shrink-0 tabular-nums">+{titles.length - 1}</span>}
+        </>
+      )}
+      <Icon name="chevronDown" className={`size-3 shrink-0 ${expanded ? "rotate-180" : ""}`} />
+    </span>
   );
 }
 
@@ -88,6 +100,7 @@ export function ReleaseRow({
   }, [anchor, expanded]);
 
   const count = release.total === "1" ? "1 PR" : `${release.total} PRs`;
+  const titles = release.tasks.map((task) => task.title).filter((title) => title !== undefined);
   return (
     <li
       ref={anchor}
@@ -101,19 +114,18 @@ export function ReleaseRow({
           aria-expanded={expanded}
           aria-label={`Pier server released ${release.version} with ${count} at ${formatFullDateTime(message.created_at)}. ${expanded ? "Hide" : "Show"} Tasks.`}
           onClick={toggle}
-          className="@container flex min-h-6 min-w-0 flex-1 items-center gap-2.5 rounded text-left hover:bg-ink-100 hover:text-ink-800 sm:gap-3 pointer-fine:min-h-5 dark:hover:bg-ink-800 dark:hover:text-ink-100"
+          className="@container flex min-h-6 min-w-0 max-w-[55rem] flex-1 items-center gap-2.5 rounded text-left hover:bg-ink-100 hover:text-ink-800 sm:gap-3 pointer-fine:min-h-5 dark:hover:bg-ink-800 dark:hover:text-ink-100"
         >
           <span data-release-sender className="flex w-9 shrink-0 justify-center">
             <PierMark className="size-3.5 opacity-70 [&>circle]:fill-current" />
           </span>
+          {/* A phone keeps the mark, the build, the first title and the time: the count and the full list are a tap away. */}
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
-            <span data-release-sender className="font-medium">Pier server<span className="hidden @min-[340px]:inline"> release</span></span>
-            <span className="font-mono wrap-anywhere">{release.version}</span>
-            <span className="flex items-center gap-1 whitespace-nowrap tabular-nums">
-              <span className="min-w-9">{count}</span>
-              <Icon name="chevronDown" className={`size-3 ${expanded ? "rotate-180" : ""}`} />
-            </span>
-            <span className="ml-auto whitespace-nowrap sm:ml-2"><MessageTime at={message.created_at} /></span>
+            <span data-release-sender className="hidden font-medium @md:inline">Pier server release</span>
+            <span className="min-w-0 font-mono wrap-anywhere">{release.version}</span>
+            <span className="hidden whitespace-nowrap tabular-nums @md:inline">{count}</span>
+            <ReleaseTitles titles={titles} expanded={expanded} />
+            <span className="ml-auto whitespace-nowrap pl-1"><MessageTime at={message.created_at} /></span>
           </span>
         </button>
         {!coarsePointer && menu}
@@ -301,6 +313,7 @@ function EarlierQuestions({ questions }: { readonly questions: readonly TaskWait
         <li key={index}>
           <strong className={ANSWER_TEXT}>{index + 1}. {question.text}</strong>{" "}
           <span className="text-xs">{question.multi ? "Choose any" : "Choose one"}</span>
+          {question.detail && <div className="request-prose mt-1"><Markdown text={question.detail} /></div>}
           <ul className="mt-1 list-disc space-y-1 pl-5 marker:text-ink-400">
             {question.options.map((option, i) => (
               <li key={i}>

@@ -11,7 +11,8 @@ import type { RefSourceDto } from "@pier/shared/protocol";
 
 import type { RefsView } from "../api/client.ts";
 import { hashForRefSource, messageRefFor, nextRefsOffset } from "../messages/messageRef.ts";
-import { formatTime } from "../time.ts";
+import { excerptPieces } from "../messages/refExcerpt.ts";
+import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
 import { ALERT, Icon, LINK, OUTLINE_BUTTON } from "./bits.tsx";
 import { type MenuAction, ModalDialog, Tip } from "./kit.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
@@ -38,13 +39,41 @@ function useRefs(ref: string, enabled = true, place?: string) {
   return { query, sources, total };
 }
 
+/** The excerpt as read: code spans as code, the reference asked about marked (T-575). */
+function Excerpt({ excerpt, refText }: { readonly excerpt: string; readonly refText: string }) {
+  const pieces = useMemo(() => excerptPieces(excerpt, refText), [excerpt, refText]);
+  return (
+    <p className="mt-1 line-clamp-4 text-sm leading-relaxed break-words text-ink-700 dark:text-ink-200">
+      {pieces.map((piece, at) =>
+        piece.code === true ? (
+          <code
+            key={at}
+            className="rounded bg-ink-100 px-1 py-px font-mono text-[0.85em] text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-900 dark:text-ink-100 dark:ring-ink-700/70"
+          >
+            {piece.text}
+          </code>
+        ) : piece.hit === true ? (
+          <mark key={at} className="rounded bg-amber-100 px-px font-medium text-amber-950 dark:bg-amber-400/20 dark:text-amber-100">
+            {piece.text}
+          </mark>
+        ) : (
+          <span key={at}>{piece.text}</span>
+        ),
+      )}
+    </p>
+  );
+}
+
 function SourceRow({
   source,
   refText,
+  nested,
   onFollow,
 }: {
   readonly source: RefSourceDto;
   readonly refText: string;
+  /** Listed under its place's row, which already names the place. */
+  readonly nested: boolean;
   readonly onFollow?: (() => void) | undefined;
 }) {
   const { me } = useSession();
@@ -54,32 +83,54 @@ function SourceRow({
     source.kind === "task"
       ? "Made from this message"
       : source.kind === "doc"
-        ? `${source.title ?? ""}${source.count === undefined && source.line !== undefined ? ` · line ${source.line}` : ""}`
+        ? nested
+          ? source.line === undefined
+            ? undefined
+            : `Line ${source.line}`
+          : `${source.title ?? ""}${source.count === undefined && source.line !== undefined ? ` · line ${source.line}` : ""}`
         : source.sender_handle === undefined
           ? undefined
           : `@${source.sender_handle}`;
   const place = source.conversation_target;
   const count = source.count ?? 1;
+  const madeFrom = source.made_from === true && source.kind !== "task";
   return (
-    <li data-ref-source={source.ref} className="px-4 py-3">
-      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-        <a href={hashForRefSource(source, me.handle)} onClick={onFollow} className={`font-mono text-[13px] ${LINK}`}>
+    <li
+      data-ref-source={source.ref}
+      className={`relative transition-colors ${opened ? "" : "hover:bg-ink-50 dark:hover:bg-ink-900/50"} ${nested ? "py-2.5 pr-4 pl-3" : "px-4 py-3"}`}
+    >
+      <p className="flex min-w-0 items-baseline gap-2 text-sm">
+        <a
+          href={hashForRefSource(source, me.handle)}
+          onClick={onFollow}
+          className="shrink-0 font-mono text-[12.5px] font-medium text-ink-600 outline-none after:absolute after:inset-0 hover:text-ink-900 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-signal-500 focus-visible:after:outline-solid dark:text-ink-300 dark:hover:text-ink-50"
+        >
           {source.ref}
         </a>
-        {who !== undefined && <span className="min-w-0 truncate text-ink-700 dark:text-ink-200">{who}</span>}
-        <time dateTime={source.at} className="ml-auto text-xs tabular-nums text-ink-500 dark:text-ink-400">
-          {formatTime(source.at, undefined, displayTimeZone)}
+        {who !== undefined && <span className="min-w-0 flex-1 truncate font-medium text-ink-900 dark:text-ink-50">{who}</span>}
+        <time
+          dateTime={source.at}
+          title={formatFullDateTime(source.at, displayTimeZone)}
+          className="ml-auto shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400"
+        >
+          {formatCompactSidebarTime(source.at, undefined, displayTimeZone)}
         </time>
       </p>
-      <p className="mt-1.5 text-sm leading-relaxed break-words text-ink-700 dark:text-ink-200">{source.excerpt}</p>
-      {(count > 1 || (source.made_from === true && source.kind !== "task")) && (
-        <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-ink-500 dark:text-ink-400">
+      <Excerpt excerpt={source.excerpt} refText={refText} />
+      {(count > 1 || madeFrom) && (
+        <p className="relative mt-1.5 flex w-fit flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-ink-500 dark:text-ink-400">
           {count > 1 && (
-            <button type="button" aria-expanded={opened} className={LINK} onClick={() => setOpened((was) => !was)}>
-              {count} times in {place}
+            <button
+              type="button"
+              aria-expanded={opened}
+              className="-my-1 inline-flex items-center gap-0.5 rounded py-1 font-medium text-ink-600 hover:text-ink-900 dark:text-ink-300 dark:hover:text-ink-50"
+              onClick={() => setOpened((was) => !was)}
+            >
+              <Icon name="chevronDown" className={`size-3.5 transition-transform ${opened ? "" : "-rotate-90"}`} />
+              {count} references in {place}
             </button>
           )}
-          {source.made_from === true && source.kind !== "task" && (
+          {madeFrom && (
             <span>
               <a href={hashForRefSource({ ref: place, kind: "task", conversation_target: place }, me.handle)} onClick={onFollow} className={`font-mono ${LINK}`}>
                 {place}
@@ -90,7 +141,7 @@ function SourceRow({
         </p>
       )}
       {opened && (
-        <div className="mt-1.5 border-l-2 border-ink-200 dark:border-ink-700">
+        <div className="relative mt-1.5 -mr-4 -mb-3 border-l border-ink-200 dark:border-ink-700">
           <ReferencesList refText={refText} place={place} onFollow={onFollow} />
         </div>
       )}
@@ -116,15 +167,16 @@ export function ReferencesList({
   readonly enabled?: boolean | undefined;
 }) {
   const { query, sources, total } = useRefs(refText, enabled, place);
+  const pad = place === undefined ? "px-4" : "pr-4 pl-3";
   if (query.error !== null) {
     return (
-      <p role="alert" className={`px-4 py-3 ${ALERT}`}>
+      <p role="alert" className={`${pad} py-3 ${ALERT}`}>
         {messageOf(query.error)}
       </p>
     );
   }
-  if (total === undefined) return <p className="px-4 py-3 text-sm text-ink-500">Loading…</p>;
-  if (total === 0) return <p className="px-4 py-3 text-sm text-ink-500 dark:text-ink-400">Nothing refers to {refText} yet.</p>;
+  if (total === undefined) return <p className={`${pad} py-3 text-sm text-ink-500 dark:text-ink-400`}>Loading…</p>;
+  if (total === 0) return <p className={`${pad} py-3 text-sm text-ink-500 dark:text-ink-400`}>Nothing refers to {refText} yet.</p>;
   return (
     <div>
       <ul
@@ -132,11 +184,17 @@ export function ReferencesList({
         className="divide-y divide-ink-200/80 dark:divide-ink-700/70"
       >
         {sources.map((source) => (
-          <SourceRow key={`${source.kind}:${source.ref}:${source.line ?? ""}`} source={source} refText={refText} onFollow={onFollow} />
+          <SourceRow
+            key={`${source.kind}:${source.ref}:${source.line ?? ""}`}
+            source={source}
+            refText={refText}
+            nested={place !== undefined}
+            onFollow={onFollow}
+          />
         ))}
       </ul>
       {query.hasNextPage && (
-        <div className="flex items-center gap-2 px-4 py-2.5">
+        <div className={`flex items-center gap-2 border-t border-ink-200/80 py-2.5 dark:border-ink-700/70 ${pad}`}>
           <button type="button" className={OUTLINE_BUTTON} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
             {query.isFetchingNextPage ? "Loading…" : `Show more (${total - sources.length} left)`}
           </button>
@@ -165,7 +223,8 @@ export function ReferencedIn({ refText, className = "" }: { readonly refText: st
   );
 }
 
-const placesLabel = (total: number) => `Referenced in ${total === 1 ? "1 place" : `${total} places`}`;
+const placesCount = (total: number) => (total === 1 ? "1 place" : `${total} places`);
+const placesLabel = (total: number) => `Referenced in ${placesCount(total)}`;
 
 /**
  * Where a page shows, without scrolling, how many places refer to `refText` (T-236): a button that opens the
@@ -221,15 +280,24 @@ export function MessageReferencesDialog({
   readonly openerRef: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
+  const { total } = useRefs(refText ?? "", refText !== undefined);
+  // The list takes the focus on opening, not the Close button: a ring there reads as an error (T-575). Tab reaches
+  // the rows, and Escape closes.
+  const listRef = useRef<HTMLDivElement | null>(null);
   return (
     <ModalDialog
       open={refText !== undefined}
       onClose={onClose}
+      initialFocus={listRef}
       finalFocus={() => (openerRef.current?.isConnected === true ? openerRef.current : true)}
       title="References"
-      subtitle={refText === undefined ? undefined : `What refers to ${refText}`}
+      subtitle={refText === undefined ? undefined : total === undefined || total === 0 ? `What refers to ${refText}` : `${placesCount(total)} ${total === 1 ? "refers" : "refer"} to ${refText}`}
     >
-      {refText !== undefined && <ReferencesList refText={refText} onFollow={onClose} />}
+      {refText !== undefined && (
+        <div ref={listRef} tabIndex={-1} className="outline-none">
+          <ReferencesList refText={refText} onFollow={onClose} />
+        </div>
+      )}
     </ModalDialog>
   );
 }

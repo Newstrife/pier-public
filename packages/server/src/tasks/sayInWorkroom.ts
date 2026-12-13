@@ -4,6 +4,7 @@ import type { Actor } from "../auth/tokens.ts";
 import type { DbTx } from "../db/client.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { toMessageDto } from "../messages/queries.ts";
+import { enqueueMessagePush } from "../push/queue.ts";
 import { WAKES_ASSIGNEE } from "../runs/wake.ts";
 
 /**
@@ -29,5 +30,7 @@ export async function sayInWorkroom(
     countsUnread: true,
     breaksFreshness: true,
   });
+  // Callers make those it names follow the workroom first, which decides whether it needs them (docs/DESIGN.md §4.7).
+  await enqueueMessagePush(tx, stored);
   return toMessageDto({ ...stored, senderHandle: speaker.handle });
 }

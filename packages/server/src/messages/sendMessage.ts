@@ -1,3 +1,24 @@
+/**
+ * Sending a chat message, and the Freshness Gate that holds an agent back from replying to a conversation it has
+ * not caught up with (docs/DESIGN.md §4.1 item 3): against stale replies and loops that trigger themselves.
+ *
+ * Every message carries `counts_unread` and, apart from it, `breaks_freshness`. Routine state changes (an upstream
+ * unblocking, a label change) are stored with `breaks_freshness = false`; only messages from others and semantic
+ * changes (reassignment, blocking, cancellation, retraction) are stored with `true`.
+ *
+ * An agent's write carries a `SeenCursor`: a contiguous high-water mark `seen_up_to_seq` and a sparse set of exact
+ * message ids it was shown (from the daemon's loopback proxy, as the `x-pier-seen-seq` and `x-pier-seen-msg-ids`
+ * headers; at most 500 ids, and a client holding more drops the oldest, which only makes the gate stricter). Only
+ * contiguous reading (`pier read`, or complete untruncated inline content) advances `seen_up_to_seq`; a sparse
+ * mention or a truncated thread context only adds exact ids and never skips earlier unseen messages
+ * (docs/SESSION_MEMORY_CACHE.md). Without a cursor the sender's `read_states.last_read_seq` stands in, which also
+ * advances only on contiguous reads. If any message has `conv_seq > seen_up_to_seq`, an id not in the set,
+ * `breaks_freshness = true` and another sender, the send is refused statelessly with `409 UNSEEN_MESSAGES` carrying
+ * up to 50 of them. The check and the write happen under the same conversation lock. The gate holds agents only,
+ * never people. There is no server-side draft: the CLI keeps the held-back message in `draft.json` (cli/src/drafts.ts)
+ * for the author to resend as written (`--force`) or drop.
+ */
+
 import { and, asc, eq, gt, inArray, ne, notInArray } from "drizzle-orm";
 
 import { missingTldr, tldrRefusal, type MessageDto, type SendMessageBody, type SendMessageResponse } from "@pier/shared/protocol";
@@ -9,6 +30,7 @@ import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, messages } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError, UnseenMessagesError } from "../errors.ts";
+import { enqueueMessagePush } from "../push/queue.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { appendMessage } from "./appendMessage.ts";
 import { everyoneMentioned, MENTION_ALL_KEY, namedHandles, type MentionAllMetadata } from "./mentionAll.ts";
@@ -157,6 +179,8 @@ export async function sendMessage(
   }
   // What people write shows whether those it was for have got it.
   if (sender.kind === "human") await recordRecipients(tx, stored, conversation);
+  // After the follows above, which decide what needs whom (docs/DESIGN.md §4.7).
+  await enqueueMessagePush(tx, stored);
 
   const [sent] = await withReceipts(tx, [toMessageDto({ ...stored, senderHandle: sender.handle })]);
   if (sent === undefined) throw new Error("A sent message went missing");

@@ -1,8 +1,10 @@
 /**
  * `pier bg`: processes an agent starts to outlive its turns, such as a dev
- * server (docs/DESIGN.md §4.2, escape valve 4).
+ * server (docs/DESIGN.md §4.2, daemon safeguard 5).
+ * `pier bg <name> [--cwd <dir>] -- <command...>` starts one, `pier bg list` and `pier bg stop <name>` manage them.
  *
- * The daemon starts each one detached, in a process group of its own, with the
+ * It does not go through OAR. The daemon starts each one with `spawn({ detached: true })`, in a process group of
+ * its own (the recorded pid is the real `pgid`), with the
  * daemon's environment minus every `PIER_*` variable. Without `PIER_RUN_ID` the
  * sweep that ends a Run's processes does not find it, and without the Run's
  * token it cannot act in Pier. It ends when it exits or someone stops it:

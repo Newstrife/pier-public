@@ -1,6 +1,6 @@
 # Pier Substrate, OAR Integration, Technology Stack, and Deployment Without Vendor Lock-In
 
-> **Status**: Phase 1 engineering specification (companion to [DESIGN.md](DESIGN.md)).
+How Pier contains OAR, how the daemon and the server talk, the technology stack, and how to deploy without depending on one host. A companion to [DESIGN.md](DESIGN.md).
 
 ---
 
@@ -98,7 +98,7 @@
 
 ---
 
-## 3. Phase 1 technology stack (a TypeScript monorepo)
+## 3. Technology stack (a TypeScript monorepo)
 
 ### 3.1 Monorepo layout
 ```text
@@ -115,7 +115,7 @@ pier/
 ├── tests/                  # Architecture boundary tests, web tests, and end-to-end tests (tests/e2e, pnpm dev:smoke)
 ├── Dockerfile              # Multi-stage build: web/dist plus the server sources (Node runs .ts directly) in one OCI image
 ├── compose.yaml            # Self-hosting on one machine: Postgres + migrations + Pier server; the daemon runs on the host
-└── pnpm-workspace.yaml     # overrides remove OAR's three heavy optional dependencies (see §1.2, rule 1)
+└── pnpm-workspace.yaml     # overrides remove OAR's optional Bottega dependency (see §1.2, rule 1)
 ```
 
 Boundaries enforced by `tests/architecture.test.ts`: `@botiverse/oar` appears only under `packages/daemon/src/runtime/` and never as the root entry; `packages/shared/src/protocol/` imports nothing outside itself; the CLI and the web page import only `@pier/shared/protocol` (the core entry would bring Zod into every CLI start and every browser).
@@ -140,7 +140,7 @@ Boundaries enforced by `tests/architecture.test.ts`: `@botiverse/oar` appears on
 
 ## 4. Deployment without vendor lock-in
 
-> **Status**: Phase 1 is built for a single owner: server, PostgreSQL and daemon can run on one machine, and the documented path is Docker Compose (`compose.yaml`). The same image runs on any container host. The 12-factor rules in §4.1 and the operational contract in §4.3 (`/healthz`, `/readyz`, `SIGTERM` draining, the 15 s heartbeat) apply on a single machine as well.
+> Pier is built for a single owner: server, PostgreSQL and daemon can run on one machine, and the documented path is Docker Compose (`compose.yaml`). The same image runs on any container host. The 12-factor rules in §4.1 and the operational contract in §4.3 (`/healthz`, `/readyz`, `SIGTERM` draining, the 15 s heartbeat) apply on a single machine as well.
 
 ### 4.1 Rules against lock-in
 1. **No platform SDK in the code**: the server follows the 12-factor container model and reads only plain environment variables: `DATABASE_URL`, `PORT` (default 3000), `HOST` (default `127.0.0.1`; the image sets `0.0.0.0`), `PIER_DATA_DIR`, `PIER_ALLOWED_HOSTS`, the optional bucket variables below, and tuning variables such as `PIER_RUN_LEASE_SECONDS` (the server command's usage text, printed by `node packages/server/src/main.ts help`, lists them all). It uses no platform machine API, private-network feature, or storage client of any one host. A request id is taken from `x-request-id` when a proxy sets one, only to correlate logs.

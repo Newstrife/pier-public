@@ -44,10 +44,29 @@ describe("waitingOfferOf", () => {
     });
   });
 
-  it("refuses an --option before the first --question, and --multi or --detail with nothing to belong to", () => {
+  it("keeps Markdown with its question and a short explanation with its option", () => {
+    const detail = "**Draft**\n\n```\nA -> B\n```";
+    expect(offer(
+      "--question", "Use it?", "--detail", detail, "--option", "Yes", "--detail", "I will publish it.", "--option", "No",
+      "--question", "Where?", "--multi", "--detail", "Pick all that apply.", "--option", "README", "--option", "Manual",
+    ).questions).toEqual([
+      { text: "Use it?", detail, options: [{ text: "Yes", detail: "I will publish it." }, { text: "No" }] },
+      { text: "Where?", multi: true, detail: "Pick all that apply.", options: [{ text: "README" }, { text: "Manual" }] },
+    ]);
+  });
+
+  it("rejects misplaced or repeated details", () => {
+    for (const args of [
+      ["--detail", "why"],
+      ["--question", "Which?", "--detail", "why", "--multi", "--detail", "again"],
+      ["--option", "Yes", "--detail", "why", "--detail", "again"],
+      ["--option", "Yes", "--reason", "x", "--detail", "why"],
+      ["--question", "Which?", "--option", "Yes", "--multi", "--detail", "why"],
+    ]) expect(() => offer(...args)).toThrow(/--detail right after the --question or --option/);
+  });
+
+  it("refuses an --option before the first --question and a --multi with nothing to belong to", () => {
     expect(() => offer("--option", "Yes", "--question", "Merge?", "--option", "No")).toThrow(/after the --question it belongs to/);
     expect(() => offer("--multi", "--question", "Which?")).toThrow(/--multi goes after the --question/);
-    expect(() => offer("--question", "Which?", "--detail", "why")).toThrow(/--detail goes right after the --option/);
-    expect(() => offer("--option", "Yes", "--reason", "x", "--detail", "why")).toThrow(/--detail goes right after the --option/);
   });
 });

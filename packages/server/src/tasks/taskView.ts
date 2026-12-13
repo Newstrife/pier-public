@@ -1,6 +1,11 @@
 /**
  * Tasks as the API returns them, and the one place that decides which Tasks an
  * actor may see: those whose workroom it may see.
+ *
+ * A Task's `origin_message_id` is null to a reader who cannot see that message (createTask.ts). Its `watched_prs`
+ * are the pull requests last reported open (prWatch.ts), each with the time of its latest workroom event; the Board
+ * and Activity show their numbers and that age. They can be stale while the daemon is offline, so completing the
+ * Task still requires its own check (taskPrs.ts).
  */
 
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";

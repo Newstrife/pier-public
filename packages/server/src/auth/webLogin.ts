@@ -9,7 +9,7 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 import { loginBodySchema, parseWith } from "@pier/shared/core";
-import { SESSION_COOKIE, SESSION_KEY_HEADER, type ApiErrorResponse, type LoginResponse } from "@pier/shared/protocol";
+import { SESSION_COOKIE, SESSION_KEY_HEADER, type ApiErrorResponse, type LoginBody, type LoginResponse } from "@pier/shared/protocol";
 
 import type { DbPool } from "../db/client.ts";
 import { actors } from "../db/schema.ts";
@@ -51,10 +51,7 @@ export function requireOwnPageRead(c: Context): void {
 type SignedIn = Actor & { readonly verifiedHash?: string };
 
 /** The person the body signs in, undefined when it signs in nobody, or in how many seconds to try a password again. */
-async function personSignedInBy(db: DbPool, throttle: LoginThrottle, body: unknown): Promise<SignedIn | undefined | { readonly retryAfterSeconds: number }> {
-  const parsed = parseWith(loginBodySchema, body);
-  if (!parsed.ok) throw new InvalidRequestError(parsed.message);
-  const login = parsed.value;
+async function personSignedInBy(db: DbPool, throttle: LoginThrottle, login: LoginBody): Promise<SignedIn | undefined | { readonly retryAfterSeconds: number }> {
   if ("token" in login) {
     const actor = await authenticate(db, `Bearer ${login.token}`, undefined);
     return actor?.kind === "human" ? actor : undefined;
@@ -99,7 +96,9 @@ export function serveWebLogin(app: Hono<{ Variables: { actor: Actor } }>, { db }
     const body: unknown = await c.req.json().catch(() => {
       throw new InvalidRequestError("The request body is not valid JSON.");
     });
-    const actor = await personSignedInBy(db, throttle, body);
+    const parsed = parseWith(loginBodySchema, body);
+    if (!parsed.ok) throw new InvalidRequestError(parsed.message);
+    const actor = await personSignedInBy(db, throttle, parsed.value);
     if (actor !== undefined && "retryAfterSeconds" in actor) {
       c.header("retry-after", String(actor.retryAfterSeconds));
       const minutes = Math.ceil(actor.retryAfterSeconds / 60);
@@ -114,10 +113,13 @@ export function serveWebLogin(app: Hono<{ Variables: { actor: Actor } }>, { db }
     if (actor === undefined) {
       return c.json(refused("Wrong handle or password, or a token that is not a person's."), 401);
     }
+    // Signing in again on this device, before its sign-in ends, keeps this installation's notifications on.
+    const [previousCookie, previousKey, installation] = [getCookie(c, SESSION_COOKIE), c.req.header(SESSION_KEY_HEADER), parsed.value.push_installation];
+    const renewed = previousCookie && previousKey && installation ? { previous: { cookie: previousCookie, key: previousKey }, installation } : undefined;
     const session =
       actor.verifiedHash === undefined
-        ? await db.transaction((tx) => startWebSession(tx, actor.id))
-        : await startPasswordSession(db, actor.id, actor.verifiedHash);
+        ? await db.transaction((tx) => startWebSession(tx, actor.id, new Date(), renewed))
+        : await startPasswordSession(db, actor.id, actor.verifiedHash, renewed);
     // The password changed while it was being checked: the old one signs nobody in.
     if (session === undefined) return c.json(refused("Wrong handle or password, or a token that is not a person's."), 401);
     setCookie(c, SESSION_COOKIE, session.cookie, {
@@ -130,6 +132,7 @@ export function serveWebLogin(app: Hono<{ Variables: { actor: Actor } }>, { db }
     const response: LoginResponse = {
       actor: { id: actor.id, handle: actor.handle, kind: actor.kind, role: actor.role, avatar_seed: actor.avatarSeed ?? null },
       session_key: session.key,
+      ...(renewed === undefined ? {} : { push_kept: session.pushKept }),
     };
     return c.json(response);
   });

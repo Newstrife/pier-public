@@ -3,7 +3,16 @@
  * `gh` when the server asks (`task:pr_watch_request`). A pull request is a Task's by the rules `taskPrs.ts` finds
  * them by before a Task is done: its head branch, a `Pier-Task: T-n` trailer, or its head being the Task's branch's
  * commit. Each is found among the repository's pull requests changed since the Task was made, open or not, so
- * one closed without being merged is found too.
+ * one closed without being merged is found too. Only pull requests from the repository's own branches count: a
+ * fork's commit can name any Task.
+ *
+ * The answer says, for each, whether it is open, merged or closed. For an open one it carries the result of the
+ * checks on its head once every check has finished, each check counted by its latest run (a check is a name from
+ * one app and workflow, so a run cancelled by a later one of the same workflow says nothing). Since whoever reports
+ * a check chooses its name, and the agent reads it, only failed jobs of the repository's own GitHub Actions workflows
+ * are named, cut to the characters a workflow's jobs are named with, and the rest are counted. It also carries
+ * Codex's code and security reviews of that head, from Codex's summary comment (which names the full commit) or its
+ * receipts, kept only when read at the head the pull request was listed at.
  *
  * Nothing is kept here: each answer says what is so now, and the server compares it with what it has said.
  */

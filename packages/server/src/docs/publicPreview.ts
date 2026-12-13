@@ -3,14 +3,43 @@
  * publications (shared foundation with D-7 Stage 1), and unauthenticated
  * public preview links (T-68).
  *
+ * What is published is a separate text, not the Doc itself: draft for review → approval → link, one table each.
+ * - Draft (`doc_publication_drafts`, at most one per Doc): the public title, body and byline, stored apart from the
+ *   Doc and not following its new versions. Anyone who can see the Doc may save it (`PUT
+ *   /api/docs/:ref/publication/draft`, `pier doc preview-draft`). Each save increments `draft_revision`, recomputes
+ *   `content_sha256`, and replaces the one-time confirmation code (`approval_nonce`).
+ * - Approval (`doc_publications`): freezes the draft into a row never changed after it is written. It holds only
+ *   title, body and byline: no comments, `block_blame`, Home or attachments.
+ * - Link (`doc_public_links`, at most one active per Doc): issued on approval when there is none; otherwise the
+ *   active one is pointed at the new publication and its address stays the same.
+ * Not implemented: links for named people (the reason publications and links are separate tables), access
+ * statistics, link expiry, and attachments or images on the public page.
+ *
  * Security boundaries:
- * - Only a human workspace owner who can see the source Doc may publish,
- *   update, revoke, or discard a public preview draft.
- * - Approval is bound in one transaction to the exact `draft_revision` and
- *   `content_sha256` reviewed on screen, plus fresh server preflight checks.
+ * - Publishing and updating: a human owner, only from a web-app login session (`requireOwnerWebSession`); API
+ *   tokens and agents cannot. Revoking and discarding a draft: a human owner (`requireOwner`).
+ * - Approval is bound in one transaction to the exact `draft_revision`, `content_sha256` and `approval_nonce`
+ *   reviewed on screen, plus fresh server preflight checks; a draft changed during review fails approval. The
+ *   nonce is replaced once used, and on revoke, so a late retry neither publishes twice nor revives a revoked link.
+ * - Revocation takes effect at once: `share_token` is cleared and the old address answers 404 from then on. It
+ *   runs no preflight, so a preflight error cannot block it.
+ * - The address of an active link is returned only to human owners. Others who can see the Doc see whether it is
+ *   public and the public text, never the address, so the token stays out of agents' transcripts.
+ * - Preflight (`publicPreflight.ts`) runs once each on saving the draft, on viewing it, and on approving. The
+ *   owner's confirmation of the warnings is bound to `warnings_sha256`, a hash of their set; when it changes they
+ *   must be confirmed again. A verbatim private-conversation excerpt is checked against what the saver can see,
+ *   and the saver is recorded in `author_private_excerpt_blocked_by`. The block holds even when the approving
+ *   owner cannot see that conversation; it is lifted only when that person saves a clean version, or an owner
+ *   discards the whole draft.
+ * - Publishing, updating and revoking each leave an event in the Doc's conversation, not counted unread and not
+ *   breaking freshness, naming the publication and the Doc version it was taken from; never the token, the
+ *   address or the public text.
  * - Public GET/HEAD requests at `/p/:token` and `/p/:token.txt` look up only
  *   `doc_public_links` joined to `doc_publications` by SHA-256 token hash, perform
- *   zero writes, never touch workspace tables, and never wake agents or create receipts.
+ *   zero writes, never touch workspace tables, and never wake agents or create receipts. They are mounted before
+ *   the `/api/*` sign-in. `.txt`, or a request preferring `text/plain`, gets the plain-text rendering.
+ * - Any other path or method under `/p` gets the same 404 and never falls through to the web app; an unexpected
+ *   error gets a static 500.
  * - Every `/p/*` response (200 and 404, GET and HEAD, HTML and `.txt`) sends
  *   `Cache-Control: no-store`, `CDN-Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
  *   `X-Robots-Tag: noindex`, `X-Content-Type-Options: nosniff`, and a zero-script,

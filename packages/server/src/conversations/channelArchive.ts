@@ -10,7 +10,42 @@
  * in the channel or its threads are fenced in the same transaction (and stopped by their daemons after
  * commit), failed turns' retries are dropped, and pending wakes there (including already-due ones) are
  * canceled silently to free agents' pending-wake quota. Tasks and Docs whose Home is the channel keep
- * working as before.
+ * working as before; their `home.target`, `ThreadsResponse.threads[].target` and search hits return the immutable
+ * UUID.
+ *
+ * Surface: `POST /api/channels/:id/archive` and `/unarchive`, public or private channels, a human owner only; the
+ * web entry point is Manage → Channels, and there is no CLI command. It adds no table, column or error code.
+ *
+ * An archived channel and its direct threads leave the default `GET /api/channels` (only `?archived=include` lists
+ * them), the sidebar, the inbox and wake computation. History, threads, attachments and search stay readable by
+ * UUID with unchanged visibility (a non-member who reads, lists or searches a private channel by UUID always gets
+ * `404`). Every write is refused with `409 CONVERSATION_ARCHIVED` (`400` for pinning): sending, replying in threads,
+ * uploading attachments, changing watch state, pinning, creating a Task or Doc with this Home or with `--from-msg`,
+ * and scheduling wakes.
+ *
+ * Archiving, in one transaction: take the exclusive lock `channel-archive:<id>` (shared with `startRun` and
+ * `deliverInto`, so no new Run starts meanwhile); fence the active Runs in the channel and its direct threads in
+ * `runs.id` order and clear their `retry_through` (the daemon is told to stop them after commit); cancel every
+ * pending wake there in `wakes.id` order, due ones included; lock the channel row with `lockConversationsInOrder`
+ * without taking `channel-names` (which would deadlock with an admin agent renaming the channel from inside it, which
+ * takes `runs FOR SHARE -> channel-names -> conv`); write `archived_at` and an `archived #name` event (not unread,
+ * does not trip the Freshness Gate, wakes nobody). WebSocket notices go out through `channelsChangedFor` by
+ * visibility.
+ *
+ * Thread writes (messages, attachments, setting or firing a wake, changing follow state) and the Task projection
+ * (`updateTask`) lock both `[threadId, parentChannelId]` and re-check `archived_at` under the lock. Against a
+ * concurrent archive a thread write rolls back with `CONVERSATION_ARCHIVED`; a Task update commits, skips its
+ * projection, and removes the empty thread row it had not yet committed.
+ *
+ * Unarchiving checks under the `channel-names` lock that no other open channel uses the name; if one does, the caller
+ * may pass `{ name }` to restore it under a new name. Former names that other channels took meanwhile are dropped.
+ * It clears `archived_at` and records `unarchived #name` (or `unarchived #old as #new`; not unread, wakes nobody).
+ * Scheduling resumes from the existing unread and delivery cursors, so mentions or watched messages not handled
+ * before the archive may still wake agents; timed wakes the archive cancelled stay cancelled.
+ *
+ * In the web page, open channel and thread tabs address sending, paging, read receipts, attachments and drafts by
+ * the immutable UUID once loaded (a channel draft by `conversation.id`, a thread draft by `<channelId>:<seq>`), so an
+ * old tab cannot mix streams or leak drafts when, say, a private `#ops` is archived and a new public `#ops` is made.
  */
 
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";

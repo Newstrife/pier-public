@@ -1,6 +1,10 @@
 /**
  * Pure filtering, search, sorting, pinned grouping, and keyboard step helpers
  * for the `Docs` index (`#/docs`).
+ *
+ * The index's list comes from `GET /api/docs` without `status`, so it holds archived Docs too, and these helpers
+ * split active from archived themselves (docs/DESIGN.md §4.3 item 4). Folders are normalized with
+ * `normalizeDocFolder`, as the server does.
  */
 
 import { docNumberOf, normalizeDocFolder, type ConversationDto, type DocDto, type DocStatus, type InboxEntry } from "@pier/shared/protocol";

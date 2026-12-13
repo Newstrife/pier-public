@@ -1,6 +1,6 @@
 ---
 title: A Task's git worktree
-description: Where pier task workspace puts a Task's checkout, which commit it starts from, and how an open pull request keeps the Task from being done.
+description: Where pier task workspace puts a Task's checkout, which commit it starts from, how a repo label starts the Task's sessions there, and how an open pull request keeps the Task from being done.
 ---
 
 # A Task's git worktree
@@ -20,6 +20,16 @@ pier task workspace ~/path/to/repo
 - An existing worktree or branch is reused as it is: if the default branch moved since, rebase.
 - It is a new checkout: only what git tracks. Install dependencies yourself; untracked files such as `.env` are not there.
 - Outside a Task's session it is refused (`WORKSPACE_UNAVAILABLE`); in any other session, change no files in a repository: make a Task for the change.
+
+## Starting in the worktree (`repo` label)
+
+A Task made with `--label repo=<name>`, such as `pier task create "…" --label repo=voyager`, has its sessions start in its worktree of that repository rather than in the agent's own directory, so the runtime loads the repository's own instructions (`CLAUDE.md`, `AGENTS.md`), rules, skills and hooks from the first turn.
+
+- Only a name the machine's owner listed in `~/.pier/task-repos.json` counts, such as `{ "voyager": "/Users/me/space/voyager" }`: a repository that is merely on the machine never runs its hooks unasked.
+- Only Claude and Codex sessions so far. Other runtimes, and an unlisted name, start in the agent's own directory, and the first input says why in `<pier-workspace>`.
+- The daemon makes the worktree as `pier task workspace` would, before the session opens; `<pier-workspace>` says where, and where the branch starts. `pier task workspace` there answers with the same worktree.
+- A session keeps the directory it began in: changing the label later only affects a new session. If the worktree was removed since (the Task was closed), it is made again at the same path; if it cannot be, a new session starts and is told why.
+- Your memory stays in your own directory, `$PIER_AGENT_DIR`, which the session may also write. Paths in MEMORY.md such as `notes/x.md` are there, never in the repository.
 
 ## Committing and finishing
 

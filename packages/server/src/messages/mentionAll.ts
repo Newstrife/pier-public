@@ -12,6 +12,16 @@
  *
  * The message's metadata (`mention_all`) keeps how many it reached and whom it named, so that the thread made under
  * it later is followed by those named alone (`followNewThread`) and the page can show the `@all` as a mention.
+ *
+ * Only an `@all` in the body text counts (mentions.ts: not in code or a quote), and only in a channel or a thread
+ * under one: in a DM, a Task's workroom or a Doc it is plain text. `all` is reserved: no actor may take it as a
+ * handle (`isReservedHandle`), and it is left out of the handles that pull someone into a channel, so `@all` adds
+ * nobody. One reached only by `@all` in a thread gets a read state that does not follow it (`notFollowing`, so the
+ * cursor a delivery makes does not default to following), where the inbox counts only what mentions them
+ * (`isNewsWhereFollowedSql`); otherwise twenty agents in one thread would wake each other with every reply up to the
+ * hop limit. The message carries `mention_all.count` as `mentions_all`, which the page shows the `@all` with; the
+ * composer offers `@all` to a person in a channel or its threads, after the people a query matches, until the query
+ * is `all`.
  */
 
 import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";

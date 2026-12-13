@@ -43,6 +43,15 @@ import {
 export interface RunSessionOptions {
   readonly driver: RuntimeDriver;
   readonly cwd: string;
+  /** More directories the session may work in, such as the agent's own beside a Task's worktree. */
+  readonly additionalDirectories?: readonly string[];
+  /** Said once above the first input this Run gives a turn, such as where the session works and why. */
+  readonly startNote?: string;
+  /**
+   * Told the id of each session the Run opens, and again when a runtime gives a session it continues a new one.
+   * Awaited before the session is given input; a failure is logged, not fatal.
+   */
+  readonly onSessionNamed?: (sessionId: string) => Promise<void>;
   readonly env: Readonly<Record<string, string | null>>;
   readonly systemPrompt: string;
   readonly model?: string;
@@ -182,6 +191,10 @@ export class RunSession {
   #open: OpenSession | null = null;
   /** The conversation to resume when a session must be opened: the Run's own once it has one. */
   #resume: string | undefined;
+  /** Whether a turn has been given `startNote`. */
+  #startNoteGiven = false;
+  /** The sessions `onSessionNamed` has been told of. */
+  readonly #namedSessions = new Set<string>();
   #usageOfEarlierSessions: RunUsage = NO_USAGE;
   #usageByModelOfEarlierSessions: readonly ModelUsage[] = [];
   /** The model a session the Run closed last named. */
@@ -450,6 +463,7 @@ ${withAbove}`;
       open.memorySeenAs = open.session.id;
       // As of what the input showed: another session may have taken in more while the runtime was given it.
       await memory?.markSeen(open.session.id, shown?.asOf);
+      await this.#named(open.session.id);
       this.#resume = open.session.id;
     }
     return result;
@@ -462,18 +476,20 @@ ${withAbove}`;
    * they are shown again. A turn about the agent's memory is told no versions.
    */
   async #above(open: OpenSession, delivery: Delivery): Promise<{ readonly text: string; readonly delivery: Delivery }> {
-    const { guides, releases } = this.#options;
+    const { guides, releases, startNote } = this.#options;
     const fresh = open.awaitsFirstInput;
+    const note = startNote === undefined || this.#startNoteGiven || open.maintenanceTurn ? "" : startNote;
     // Under the id the session has had so far: a runtime may give a session it continues a new one once it takes input.
     const seenAs = open.memorySeenAs;
     const release: ReleaseBlock = releases === undefined || open.maintenanceTurn ? { text: "" } : await releases.blockFor(seenAs, { fresh });
     const guide = (await guides?.blockFor(seenAs, delivery.guide, { fresh })) ?? "";
-    if (guides === undefined && releases === undefined) return { text: "", delivery };
+    if (guides === undefined && releases === undefined && note === "") return { text: "", delivery };
     return {
-      text: [release.text, guide].filter((block) => block !== "").join("\n\n"),
+      text: [release.text, guide, note].filter((block) => block !== "").join("\n\n"),
       delivery: {
         ...delivery,
         onGiven: () => {
+          if (note !== "") this.#startNoteGiven = true;
           releases?.markSeen(seenAs, open.session.id, release);
           guides?.markSeen(seenAs, open.session.id, delivery.guide);
           delivery.onGiven?.();
@@ -524,10 +540,19 @@ ${withAbove}`;
     return "refused";
   }
 
+  async #named(sessionId: string): Promise<void> {
+    if (this.#namedSessions.has(sessionId)) return;
+    this.#namedSessions.add(sessionId);
+    await this.#options.onSessionNamed?.(sessionId).catch((error: unknown) => {
+      console.error(`Recording where session ${sessionId} works failed.`, error);
+    });
+  }
+
   async #openSession(): Promise<OpenSession> {
-    const { driver, cwd, env, systemPrompt, model, effort, onLog, worktreesRoot, visibleTarget, taskRef } = this.#options;
+    const { driver, cwd, additionalDirectories, env, systemPrompt, model, effort, onLog, worktreesRoot, visibleTarget, taskRef } = this.#options;
     const base = {
       cwd,
+      ...(additionalDirectories === undefined || additionalDirectories.length === 0 ? {} : { additionalDirectories }),
       env,
       systemPrompt,
       ...(model === undefined ? {} : { model }),
@@ -566,6 +591,8 @@ ${withAbove}`;
       memorySeenAs: resumed ? (this.#resume as string) : session.id,
     };
     this.#open = holder.open;
+    // Known before the session has any input: a Run that ends before its first turn leaves the record behind.
+    await this.#named(session.id);
     return holder.open;
   }
 

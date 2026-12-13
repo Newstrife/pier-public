@@ -3,6 +3,7 @@ import { useCallback, useRef, useState, useSyncExternalStore, type KeyboardEvent
 
 import { MAX_TASK_NOTE_LENGTH, type TaskDto, type TaskResponse, type TaskWaitingQuestion } from "@pier/shared/protocol";
 
+import { Markdown } from "../messages/Markdown.tsx";
 import {
   answerOfDrafts,
   answersOnTap,
@@ -81,8 +82,9 @@ export function QuestionCardForm({
     if (unanswered.length > 0) {
       setTriedFor(request);
       const first = fieldsets.current[unanswered[0] ?? 0];
-      first?.scrollIntoView({ block: "nearest" });
-      first?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+      const control = first?.querySelector<HTMLElement>("input[type=text]") ?? first?.querySelector<HTMLElement>("[data-question-option]");
+      control?.scrollIntoView({ block: "nearest" });
+      control?.focus({ preventScroll: true });
       return;
     }
     void send(drafts);
@@ -114,20 +116,7 @@ export function QuestionCardForm({
             aria-invalid={missing || undefined}
             className="min-w-0"
           >
-            <legend className="w-full text-sm font-medium break-words text-ink-900 dark:text-ink-100">
-              <span className="flex min-w-0 items-baseline gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className={`w-2.5 shrink-0 tabular-nums ${missing ? "text-amber-700 dark:text-amber-300" : "text-ink-400 dark:text-ink-500"}`}
-                >
-                  {index + 1}
-                </span>
-                <span className="min-w-0">
-                  {question.text}
-                  {question.multi === true && <span className="ml-1.5 text-xs font-normal text-ink-500 dark:text-ink-400">choose any</span>}
-                </span>
-              </span>
-            </legend>
+            <QuestionHeading key={request} question={question} index={index} missing={missing} />
             <div className="mt-1.5 flex flex-wrap items-start gap-1.5 pl-4" role={question.multi === true ? "group" : "radiogroup"} aria-label={question.text}>
               {question.options.map((option) => {
                 const on = draft.chosen.includes(option.text);
@@ -220,5 +209,47 @@ export function QuestionCardForm({
         </div>
       )}
     </div>
+  );
+}
+
+/** Keep the material and all its interactive controls outside the buttons that can send an answer. */
+function QuestionHeading({ question, index, missing }: {
+  readonly question: TaskWaitingQuestion;
+  readonly index: number;
+  readonly missing: boolean;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  return (
+    <>
+      <legend className="w-full text-sm font-medium break-words text-ink-900 dark:text-ink-100">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span
+            aria-hidden="true"
+            className={`w-2.5 shrink-0 tabular-nums ${missing ? "text-amber-700 dark:text-amber-300" : "text-ink-400 dark:text-ink-500"}`}
+          >
+            {index + 1}
+          </span>
+          <span className="min-w-0">
+            {question.text}
+            {question.multi === true && <span className="ml-1.5 text-xs font-normal text-ink-500 dark:text-ink-400">choose any</span>}
+          </span>
+          {question.detail && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+              className="ml-auto shrink-0 cursor-pointer text-xs font-medium text-signal-900 underline decoration-signal-400 underline-offset-2 hover:text-signal-950 pointer-coarse:-my-1.5 pointer-coarse:py-1.5 dark:text-signal-200 dark:decoration-signal-600 dark:hover:text-white"
+            >
+              {expanded ? "Hide details" : "Show details"}
+            </button>
+          )}
+        </span>
+      </legend>
+      {question.detail && expanded && (
+        <div className="request-prose mt-1.5 mb-2.5 ml-4">
+          <Markdown text={question.detail} />
+        </div>
+      )}
+    </>
   );
 }

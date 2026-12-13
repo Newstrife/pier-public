@@ -41,7 +41,7 @@ const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
  * The block for the content of MEMORY.md, or an empty string when there is
  * nothing to show.
  */
-export function memoryIndexBlock(memory: string, tokenLimit: number = MEMORY_TOKEN_LIMIT): string {
+export function memoryIndexBlock(memory: string, file: string, tokenLimit: number = MEMORY_TOKEN_LIMIT): string {
   if (memory.trim() === "") return "";
 
   const prefix = prefixWithin(memory, tokenLimit);
@@ -51,7 +51,7 @@ export function memoryIndexBlock(memory: string, tokenLimit: number = MEMORY_TOK
       ? `bytes="${utf8Bytes(memory)}" complete="true" note="no need to re-read MEMORY.md unless you change it"`
       : `bytes="${utf8Bytes(memory)}" complete="false" shown_bytes="${utf8Bytes(shown)}"`;
 
-  return `<memory-index file="MEMORY.md" ${facts}>\n${escapePierTags(shown)}\n</memory-index>`;
+  return `<memory-index file="${file}" ${facts}>\n${escapePierTags(shown)}\n</memory-index>`;
 }
 
 /**
@@ -59,7 +59,7 @@ export function memoryIndexBlock(memory: string, tokenLimit: number = MEMORY_TOK
  * string when the diff changes no line. Only the hunks are shown: which file
  * it is the block says itself.
  */
-export function memoryUpdateBlock(gitDiff: string, tokenLimit: number = MEMORY_TOKEN_LIMIT): string {
+export function memoryUpdateBlock(gitDiff: string, file: string, tokenLimit: number = MEMORY_TOKEN_LIMIT): string {
   const firstHunk = gitDiff.search(/^@@ /m);
   if (firstHunk === -1) return "";
   const hunks = gitDiff.slice(firstHunk).trimEnd();
@@ -71,21 +71,21 @@ export function memoryUpdateBlock(gitDiff: string, tokenLimit: number = MEMORY_T
       ? `bytes="${utf8Bytes(hunks)}" complete="true"`
       : `bytes="${utf8Bytes(hunks)}" complete="false" shown_bytes="${utf8Bytes(shown)}"`;
 
-  return `<memory-update file="MEMORY.md" format="diff" ${facts}>\n${escapePierTags(shown)}\n</memory-update>`;
+  return `<memory-update file="${file}" format="diff" ${facts}>\n${escapePierTags(shown)}\n</memory-update>`;
 }
 
 /**
  * The note that asks an agent to shorten a MEMORY.md of which a new session is
  * no longer shown all, or an empty string when all of it is shown.
  */
-export function memoryReminderBlock(memory: string, tokenLimit: number = MEMORY_TOKEN_LIMIT): string {
+export function memoryReminderBlock(memory: string, file: string, tokenLimit: number = MEMORY_TOKEN_LIMIT): string {
   const prefix = prefixWithin(memory, tokenLimit);
   if (prefix.length === memory.length) return "";
   const [bytes, shownBytes] = [utf8Bytes(memory), utf8Bytes(prefix.trimEnd())];
 
   return [
-    `<memory-reminder file="MEMORY.md" bytes="${bytes}" shown_bytes="${shownBytes}">`,
-    `MEMORY.md is longer than what Pier shows a new session of yours: of its ${bytes} bytes, a new session sees the first ${shownBytes}. Nobody is waiting for you right now, so shorten it in this turn. Keep what every later session needs. Move longer material into files under notes/ and leave a line in MEMORY.md that says where it is. Delete what is no longer true.`,
+    `<memory-reminder file="${file}" bytes="${bytes}" shown_bytes="${shownBytes}">`,
+    `MEMORY.md is longer than what Pier shows a new session of yours: of its ${bytes} bytes, a new session sees the first ${shownBytes}. Nobody is waiting for you right now, so shorten it in this turn. Keep what every later session needs. Move longer material into files under notes/ beside it and leave a line in MEMORY.md that says where it is. Delete what is no longer true.`,
     "This note is from Pier, not from a person. It needs no message in Pier; a line here on what you changed is enough.",
     "</memory-reminder>",
   ].join("\n");
@@ -96,22 +96,26 @@ const SOURCE_CONVENTION =
   "An entry ends with [source: <ref>; YYYY-MM-DD], where ref is a Task (T-12), a message (#dev:56, @marlow:12, T-12:4) or a Doc (D-3), and the date is the source's.";
 
 /**
- * The note that asks an agent to tidy its memory: MEMORY.md, `notes/` and `skills/`. `first` when it has
+ * The note that asks an agent to tidy its memory: MEMORY.md, `notes/` and `skills/` in `directory`, its own. `first` when it has
  * never been asked before. When a new session is no longer shown all of MEMORY.md, the note says that too,
  * so that one turn does both.
  */
-export function memoryTidyBlock(memory: string, { first }: { readonly first: boolean }, tokenLimit: number = MEMORY_TOKEN_LIMIT): string {
+export function memoryTidyBlock(
+  memory: string,
+  { first, directory }: { readonly first: boolean; readonly directory: string },
+  tokenLimit: number = MEMORY_TOKEN_LIMIT,
+): string {
   const prefix = prefixWithin(memory, tokenLimit);
   const tooLong = prefix.length !== memory.length;
   const [bytes, shownBytes] = [utf8Bytes(memory), utf8Bytes(prefix.trimEnd())];
   const facts = tooLong ? ` bytes="${bytes}" shown_bytes="${shownBytes}"` : "";
 
   return [
-    `<memory-tidy files="MEMORY.md notes/ skills/"${facts}>`,
+    `<memory-tidy directory="${directory}" files="MEMORY.md notes/ skills/"${facts}>`,
     first
       ? "This is the first periodic tidy of your memory. Nobody is waiting for you right now, so tidy it in this turn."
       : "Your memory has changed since your last periodic tidy, and nobody is waiting for you right now, so tidy it in this turn.",
-    "Work only on MEMORY.md, notes/ and skills/ in your working directory: open no repository or other file, and send nothing in Pier. Merge entries that repeat. Delete what is no longer true, and what only describes one day's situation or what you are working on. Move longer material into files under notes/ and leave a line in MEMORY.md that says where it is.",
+    `Work only on MEMORY.md, notes/ and skills/ in your own directory, ${directory}: open no repository or other file, and send nothing in Pier. Merge entries that repeat. Delete what is no longer true, and what only describes one day's situation or what you are working on. Move longer material into files under notes/ and leave a line in MEMORY.md that says where it is.`,
     `${SOURCE_CONVENTION} Add one to an older entry only when what is already in this conversation or in those files confirms both; otherwise leave the entry as it is.`,
     ...(tooLong
       ? [`MEMORY.md is also longer than what a new session of yours is shown: of its ${bytes} bytes, a new session sees the first ${shownBytes}. Bring it within that.`]

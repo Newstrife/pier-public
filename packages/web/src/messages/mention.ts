@@ -5,6 +5,10 @@
  * `请@ti` and `(@ti` count while `a@b.com` does not. `#` opens only at line start,
  * after whitespace, or after prose punctuation (so `# Title`, `##`, URLs, `T-12#`,
  * and `见#dev` do not pop up).
+ *
+ * The composer's hints keep a copy of the server's rule that only an `@` in the body text counts: not one in inline
+ * code, a code block or a `>` quote, parsed with the same remark-parse + remark-gfm the page renders with.
+ * tests/mentions.test.ts holds this copy and the server's to the same case table.
  */
 
 import remarkGfm from "remark-gfm";

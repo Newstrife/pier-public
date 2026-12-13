@@ -2,6 +2,13 @@
  * Docs: Markdown documents that people and agents write together, with a
  * number (`D-12`), versions, and a conversation of their own
  * (docs/DESIGN.md §4.3).
+ *
+ * A folder is a name, not a thing (D-42). `docs.folder` is nullable text such as `pier/release`: the folder only,
+ * never a file name; the leaf is the title and the identity stays `D-n`. It is not unique, so a move never fails
+ * because a path is taken, which would give away a Doc the mover cannot see. There is no folder table, so no empty
+ * folder, no folder permission, and no rename of a folder as such; who sees a Doc is decided by its Home alone.
+ * `normalizeDocFolder` runs on every write and every filter; the database checks only the shape
+ * (`docs_folder_check`).
  */
 
 import type { ConversationDto } from "./index.ts";
@@ -108,6 +115,11 @@ export interface DocDto {
    * (`PUT /api/sidebar/order`), when not pinned, or once archived. Absent from an older server.
    */
   readonly sidebar_position?: number | null | undefined;
+  /**
+   * The Doc's line of status, conclusion and next step (`docStatusLine`), cut to 200 characters; null when its
+   * opening does not start with one. Only `GET /api/docs` gives it; absent elsewhere and from an older server.
+   */
+  readonly status_line?: string | null | undefined;
   readonly created_at: string;
   readonly updated_at: string;
 }

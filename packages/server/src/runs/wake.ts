@@ -6,7 +6,13 @@
  * messages and the agent's `read_states` each time it is asked, so a message
  * that arrives while the server is down, the daemon is offline or every slot is
  * taken is found by the next pass like any other. What became of it is recorded for people
- * to look at (wakeTraces.ts), and read by nothing here.
+ * to look at (wakeTraces.ts), and read by nothing here. No wake table exists: the one thing stored is the due time
+ * of a wake the agent set itself (wakes/wakes.ts), and once due that too is only a message in the conversation.
+ *
+ * What wakes an agent (`wouldWake` has the exact rules): a direct message, an `@` mention, a Task it is given and what
+ * is said in that Task's workroom, a reply in a thread it follows, and a person's new top-level message in a channel
+ * it watches (conversations/attention.ts). Any other channel message wakes nobody and only adds to its unread; the
+ * first turn of its next wake states that as one line of fact, "`#x` has N unread messages" (composeDelivery.ts).
  */
 
 import { and, desc, eq, gt, isNotNull, sql, type SQL } from "drizzle-orm";

@@ -9,7 +9,7 @@ import type { TaskStatus } from "@pier/shared/protocol";
 
 import type { DisposeDraftStoreOptions, DraftStorage, DraftStoreOptions } from "../messages/drafts.ts";
 import { readQuestionDrafts, type QuestionDraft } from "./questionCard.ts";
-import { SESSION_KEY } from "../session.ts";
+import { stillSignedIn } from "../session.ts";
 import {
   DEFAULT_BOARD_FILTERS,
   type AssigneeFilterValue,
@@ -169,11 +169,7 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
 
   const sessionStillMatches = (): boolean => {
     if (sessionKey === undefined || storage === undefined) return true;
-    try {
-      return storage.getItem(SESSION_KEY) === sessionKey;
-    } catch {
-      return false;
-    }
+    return stillSignedIn(sessionKey, actorId, storage);
   };
 
   const detachAfterExternalSignOut = (): void => {

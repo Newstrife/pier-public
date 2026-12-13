@@ -1,6 +1,7 @@
 import type { Dialog } from "@base-ui/react/dialog";
 import { useEffect } from "react";
 
+import { reloadFromNetwork } from "../pwa/serviceWorker.ts";
 import {
   formatBuildSummary,
   formatBuiltTimestamp,
@@ -68,7 +69,7 @@ export function StaleReleaseBanner({ onOpenChangelog }: { onOpenChangelog(): voi
         </button>
         <button
           type="button"
-          onClick={() => location.reload()}
+          onClick={() => reloadFromNetwork()}
           className="rounded bg-amber-900 px-2 py-0.5 font-medium text-amber-50 transition-colors hover:bg-amber-800 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-white"
         >
           Reload
@@ -137,7 +138,7 @@ export function ReleaseDialog({
             This tab loaded an older build (<span className="font-mono">{formatVersionLabel(baseline)}</span>). Reload to
             load the latest page.
           </p>
-          <button type="button" onClick={() => location.reload()} className={`${PRIMARY_BUTTON} shrink-0 text-xs`}>
+          <button type="button" onClick={() => reloadFromNetwork()} className={`${PRIMARY_BUTTON} shrink-0 text-xs`}>
             Reload page
           </button>
         </div>

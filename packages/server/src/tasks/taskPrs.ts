@@ -5,6 +5,18 @@
  *
  * The question is asked before the change's transaction, which holds the Task's row and must not wait on a
  * network. The transaction checks that the worktrees read are still all the Task has.
+ *
+ * `pier task done`, `pier task update --status done` and the board all take this path; cancel does not check, and
+ * a Task without worktrees completes as usual. Which pull requests are the Task's is the daemon's to say
+ * (packages/daemon/src/workspaces/taskPrs.ts). Open ones refuse the change with `409 PR_NOT_MERGED`, listing their
+ * links and the command to use, `pier task block T-n --on answer --for @<whoever merges>`; the Task, its worktrees
+ * and its downstream dependencies are left as they were. Merged pull requests and those closed on GitHub do not
+ * block. When the check cannot be made (a daemon offline, `gh` failing, or no answer within
+ * `PR_ANSWER_TIMEOUT_MS`, 45 seconds), the change is refused with `409 PR_CHECK_FAILED` and the caller is asked to
+ * try again later. A daemon declares that it can be asked with `task_prs` (`TASK_PRS_FEATURE`) in the `features`
+ * of `runner:ready`; an older daemon without it lets the Task complete, and the record states that its pull requests
+ * were not checked. The merged ones found are kept in `tasks.merged_prs` for the release announcement
+ * (announceRelease.ts).
  */
 
 import { randomUUID } from "node:crypto";

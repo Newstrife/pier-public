@@ -6,6 +6,29 @@
  * The server keeps the question's row (who asked whom, how it ended, what it spent) and the answer, in memory
  * only, for `SIDE_ANSWER_KEPT_MS`. What it spent is counted here and never in the Run's own totals: the daemon
  * reports those as running totals, and the next one would hide it.
+ *
+ * The rules (docs/DESIGN.md §8, item 14). `pier runs ask <run id> <question...>` and
+ * `POST /api/runs/:id/side-questions` (`202`, with an id), then `GET /api/side-questions/:id?wait=<≤25 s>` long-polls
+ * for the answer. The server forwards the question to the daemon on the Run's machine (`run:side_question` /
+ * `run:side_answer`), which calls OAR's `sideQuestion` (packages/daemon/src/runtime/oarAdapter.ts, from
+ * packages/daemon/src/runs/runSupervisor.ts): `claude --resume <session> --fork-session --no-session-persistence
+ * --tools ""`. The copy has no tools, MCP or hooks and writes nothing to disk; it runs in the daemon's own environment
+ * with every `PIER_*` variable removed and without the Run's `pier` on `PATH`. Answers and failures both report token
+ * usage, and usage from a late answer is still recorded.
+ *
+ * Only active Claude Runs on machines with Claude Code 2.1.326 or later can be asked (the daemon reports
+ * `side_question` with `runner:models`); Codex, Antigravity and older daemons get `409 SIDE_QUESTION_UNAVAILABLE`
+ * with the reason. `GET /api/runs` reports each Run's availability and reason, and whether the caller is `allowed` to
+ * ask. Who may ask is the owner, never an agent, because each question is paid from that machine's account. A question
+ * is at most 2,000 characters (longer gets `400` before dispatch); an answer at most 8,000 (truncated and marked). One
+ * question per Run at a time and two per machine. The daemon gives the runtime 90 seconds; if the server has no answer
+ * `SIDE_QUESTION_GRACE_MS` (30 seconds) after that it records `timed_out`, and a disconnected daemon records `failed`.
+ *
+ * The answer goes only to the person who asked: not into the agent's session, nor any message stream. It is kept in
+ * memory for `SIDE_ANSWER_KEPT_MS` (10 minutes, lost on restart; polling then gets `gone`); the `side_questions` table
+ * stores only ownership, outcome and usage. The Web offers Ask on each active Run in the Runs page, the Task page and
+ * Agent details; before the question field it says that a copy answers, nothing is interrupted, and the cost is
+ * charged to the machine owner's account (the first question may cost close to the whole context in tokens).
  */
 
 import { randomUUID } from "node:crypto";

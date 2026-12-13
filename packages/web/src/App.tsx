@@ -5,6 +5,7 @@ import type { MeResponse } from "@pier/shared/protocol";
 import { ApiError, createApi, signIn, signOut } from "./api/client.ts";
 import { clearPersistedDocEditDrafts } from "./docs/docEditDrafts.ts";
 import { clearPersistedDrafts } from "./messages/drafts.ts";
+import { markBootStage } from "./pwa/bootTiming.ts";
 import { isTransientServerError } from "./pwa/connectivity.ts";
 import { pageReleaseTracker } from "./release.ts";
 import {
@@ -30,7 +31,8 @@ type BootState =
   | { readonly kind: "checking" }
   | { readonly kind: "signed_out"; readonly notice?: string | undefined }
   | { readonly kind: "offline_drafts"; readonly actor: SessionActorHint; readonly sessionKey: string }
-  | { readonly kind: "signed_in"; readonly actor: Actor; readonly sessionKey: string | undefined };
+  // `sessionExpiresAt`: when this sign-in ends, as the boot's `/api/me` said; later answers to `["me"]` keep it current.
+  | { readonly kind: "signed_in"; readonly actor: Actor; readonly sessionKey: string | undefined; readonly sessionExpiresAt?: string | undefined };
 
 /**
  * Resolves who the sign-in cookie says is here. A token an earlier version of
@@ -48,14 +50,15 @@ async function resolveInitialBoot(): Promise<BootState> {
   }
   const previousHint = loadSessionActor();
   try {
-    const { actor } = await createApi(undefined).me();
+    // As the hint's person: refused while another tab renews, it waits and asks again under the new key.
+    const { actor, session_expires_at: sessionExpiresAt } = await createApi(undefined, { actorId: previousHint?.id }).me();
     if (previousHint !== undefined && previousHint.id !== actor.id) {
       clearPersistedDrafts(previousHint.id);
       clearPersistedTaskFormDrafts(previousHint.id);
       clearPersistedDocEditDrafts(previousHint.id);
     }
     saveSessionActor(actor);
-    return { kind: "signed_in", actor, sessionKey: loadSessionKey() };
+    return { kind: "signed_in", actor, sessionKey: loadSessionKey(), sessionExpiresAt };
   } catch (error) {
     if (error instanceof ApiError && error.code === "UNAUTHENTICATED") {
       if (previousHint !== undefined) {
@@ -81,8 +84,10 @@ export function App() {
   const [state, setState] = useState<BootState>({ kind: "checking" });
 
   useEffect(() => {
+    markBootStage("shown");
     let cancelled = false;
     void resolveInitialBoot().then((resolved) => {
+      if (resolved.kind === "signed_in") markBootStage("signedIn");
       if (cancelled) return;
       if (resolved.kind === "signed_out") {
         void createApi(undefined)
@@ -140,6 +145,7 @@ export function App() {
       key={`${state.actor.id}:${state.sessionKey ?? ""}`}
       initialActor={state.actor}
       sessionKey={state.sessionKey}
+      sessionExpiresAt={state.sessionExpiresAt}
       onActorChanged={signedIn}
       onSignOut={signedOut}
     />

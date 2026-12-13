@@ -7,6 +7,17 @@
  * Written after what it tells of took effect, and read by no decision: what needs an agent is still worked out
  * anew from the messages and read states each pass. Writing it never stands in the way of that work: a write that
  * fails is logged and forgotten.
+ *
+ * It holds waits with their reason (`no_slot`, `backoff`, `busy`, `turn_in_flight` and others; one record per agent
+ * and message, only when the reason changes, the last reason read back from the table after a restart), Runs made,
+ * deliveries into a Run, idle Runs stopped for another conversation, inbox notices, wakes held back by the hop limit,
+ * channel broadcasts that only counted as unread, the turn starts and ends a Run reports (numbered by the daemon's
+ * per-Run increasing `turn_seq`; a resent turn number is recorded once), and failures, saying whether the server or
+ * the runtime decided. One delivery is one row, linked through `wake_trace_sources` to every message it answers.
+ * Rows are kept 7 days. The owner reads every record as written: `GET /api/debug/messages/:id/trace`,
+ * `GET /api/debug/traces`, and `trace:new` on `/ws/web` (owners only). Agents read the same two endpoints with
+ * `pier debug trace [<target>:<seq>] [--agent] [--run]`; anyone else gets `FORBIDDEN`. Looking marks nothing read:
+ * the CLI finds the message through `GET /api/refs`.
  */
 
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";

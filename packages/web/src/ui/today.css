@@ -135,6 +135,9 @@
 .td-line b { font-size: 15px; }
 .td-line small { margin-left: auto; }
 .td-task { display: grid; grid-template-columns: 2.5rem auto minmax(0, 1fr) auto minmax(0, 5.5rem); padding: 9px var(--pad); }
+/* A Doc's or decision's line: as a Task's, without the one who has it. */
+.td-record { grid-template-columns: 2.5rem auto minmax(0, 1fr) auto; }
+.td-records { align-items: start; }
 .td-mobile { display: none; }
 @media (forced-colors: active) {
   .td-col i, .td-spark i, .td-cost i i { forced-color-adjust: none; background: CanvasText; }

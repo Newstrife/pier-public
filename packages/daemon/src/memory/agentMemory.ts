@@ -3,10 +3,14 @@
  * directory, kept under git and exchanged with the server's repository for the
  * agent (docs/DESIGN.md §4.4).
  *
- * The agent reads and writes plain files. Around each turn the daemon commits
- * what changed, fetches what a person or another machine pushed, merges, and
- * pushes. A session that goes on is shown what changed in MEMORY.md since it
- * last saw it, as a diff; a new session is shown the file.
+ * The agent reads and writes plain files. Around each turn the daemon, not the
+ * Run, commits what changed, fetches what a person or another machine pushed,
+ * merges (where git cannot decide, the server's side wins), and pushes. A
+ * session that goes on is shown what changed in MEMORY.md since it last saw
+ * it, as a diff; a new session is shown the file. The maintenance notes (a
+ * tidy at most once a week when memory changed, and a reminder to shorten a
+ * MEMORY.md that has outgrown the index) are given only to non-Task sessions,
+ * in a turn of their own while the session rests (`runs/runSupervisor.ts`).
  *
  * git's own directory is kept outside the agent's directory, so that neither
  * the agent nor its runtime takes that directory for a repository of code.
@@ -89,7 +93,7 @@ const readIfThere = (path: string): Promise<string> =>
 export function fileMemory(directory: string): AgentMemory {
   return {
     bringUpToDate: () => Promise.resolve(),
-    indexBlock: async () => ({ text: memoryIndexBlock(await readIfThere(join(directory, MEMORY_FILE))), asOf: undefined }),
+    indexBlock: async () => ({ text: memoryIndexBlock(await readIfThere(join(directory, MEMORY_FILE)), join(directory, MEMORY_FILE)), asOf: undefined }),
     updateBlockFor: () => Promise.resolve({ text: "", asOf: undefined }),
     markSeen: () => Promise.resolve(),
     afterTurn: () => Promise.resolve(),
@@ -355,7 +359,7 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     await attempt("looking at when the memory was last tidied", async () => {
       const due = await periodicTidy.due(await recordedTree());
       if (due === undefined) return;
-      const text = memoryTidyBlock(await readIfThere(join(directory, MEMORY_FILE)), due);
+      const text = memoryTidyBlock(await readIfThere(join(directory, MEMORY_FILE)), { ...due, directory });
       const takeBack = await periodicTidy.claim();
       tidyHandedOut = true;
       note = {
@@ -391,7 +395,7 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     indexBlock: () =>
       inOrder(async () => {
         const asOf = await recordedOrUnknown();
-        return { text: memoryIndexBlock(await readIfThere(join(directory, MEMORY_FILE))), asOf };
+        return { text: memoryIndexBlock(await readIfThere(join(directory, MEMORY_FILE)), join(directory, MEMORY_FILE)), asOf };
       }),
 
     updateBlockFor: (sessionId) =>
@@ -400,7 +404,7 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
         const seen = await seenBy(sessionId);
         if (seen === undefined || asOf === undefined) return { text: "", asOf };
         const diff = await git(["diff", "--no-color", "--no-ext-diff", seen, asOf, "--", MEMORY_FILE]);
-        return { text: diff.code === 0 ? memoryUpdateBlock(diff.stdout) : "", asOf };
+        return { text: diff.code === 0 ? memoryUpdateBlock(diff.stdout, join(directory, MEMORY_FILE)) : "", asOf };
       }),
 
     markSeen: (sessionId, asOf) =>

@@ -1,3 +1,17 @@
+/**
+ * A machine's settings in `runners.config`, which the owner sets in Settings through `PATCH /api/runners/:id`
+ * (docs/DESIGN.md §4.2 item 3).
+ *
+ * Concurrency admission belongs to the server; the daemon holds no semaphore. For each runtime on a machine the
+ * server counts the Runs at work (`starting` or `running`; an `idle` Run uses no slot) and allows 1 slot reserved for
+ * non-Task Runs plus N for Task Runs, where N is `task_slots`, default 4 (`DEFAULT_TASK_SLOTS`). A Task that finds no
+ * free slot stays `ready` until the reconciliation loop reschedules it (orchestrator.ts, §4.5).
+ *
+ * `idle_stop_minutes` (T-494) overrides the machine's default idle timer: whole minutes from 0 to 10080, 0 disables
+ * the timer, and sending null removes the key. A daemon reports its own `default_idle_stop_minutes` on each
+ * `runner:ready`, and only a daemon that reports it gets the override on `run:start`; older daemons use their local
+ * defaults. Existing Runs keep their timers (packages/daemon/src/runs/runSupervisor.ts).
+ */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { AT_WORK_RUN_STATUSES, DEFAULT_TASK_SLOTS, MAX_IDLE_STOP_MINUTES } from "@pier/shared/protocol";
 

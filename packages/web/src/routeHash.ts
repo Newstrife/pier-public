@@ -12,12 +12,16 @@ export function splitHashQuery(hash: string): { readonly path: string; readonly 
   return at === -1 ? { path: hash, query: "" } : { path: hash.slice(0, at), query: hash.slice(at + 1) };
 }
 
-/** The fragment of a Doc's page (`ref` is like `D-12`), optionally scrolled to `section`. */
-export function hashForDoc(ref: string, section?: string): string {
+/**
+ * The fragment of a Doc's page (`ref` is like `D-12`), optionally scrolled to `section`. With `heading`, the
+ * section is the one under that heading and `section` only the fallback (`sectionLanding.ts`, T-556).
+ */
+export function hashForDoc(ref: string, section?: string, heading?: string): string {
   const base = `#/d/${ref.toUpperCase()}`;
   const clean = section?.trim();
   if (clean === undefined || clean === "") return base;
-  return `${base}?${new URLSearchParams({ section: clean }).toString()}`;
+  const named = heading?.trim();
+  return `${base}?${new URLSearchParams({ section: clean, ...(named === undefined || named === "" ? {} : { heading: named }) }).toString()}`;
 }
 
 /** The fragment for a conversation target such as `#general`, `@keel` or a conversation id. */

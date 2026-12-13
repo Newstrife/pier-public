@@ -149,9 +149,12 @@ describe("Board and Docs inbox summaries and batch mark-all-read", () => {
     // Viewing DocPage fetches comments, advancing only `target_kind = 'doc'`.
     expect((await api.comments(owner, doc.ref)).status).toBe(200);
 
+    // The reply to `owner` is seen; the Discussion mention of `owner` still needs them until the conversation is read
+    // (needsMe.ts: a review clears on either cursor, Discussion only on the conversation's).
     const afterDocPage = (await api.inbox(owner)).body;
-    expect(afterDocPage.docs).toEqual({ needs_me: 0, needs_me_capped: false, has_unread: true });
-    expect(afterDocPage.entries.find((entry) => entry.conversation.target === doc.ref)?.unread).toBe(1);
+    expect(afterDocPage.docs).toEqual({ needs_me: 1, needs_me_capped: false, has_unread: true });
+    const docEntry = afterDocPage.entries.find((entry) => entry.conversation.target === doc.ref);
+    expect([docEntry?.unread, docEntry?.needs_me]).toEqual([1, true]);
 
     const receiptsBefore = await api.call<ReceiptsResponse>(
       owner.token,
@@ -177,6 +180,7 @@ describe("Board and Docs inbox summaries and batch mark-all-read", () => {
       `/api/conversations/${encodeURIComponent(doc.ref)}/receipts?from_seq=1&to_seq=${chat.conv_seq + 5}`,
     );
     expect(receiptsAfter.body.receipts[chat.id]).toMatchObject([{ actor_id: owner.id, state: "read" }]);
+    expect((await api.inbox(owner)).body.docs?.needs_me).toBe(0);
 
     const [untouchedDocCursor] = await database.db
       .select({ seq: readStates.lastReadSeq })

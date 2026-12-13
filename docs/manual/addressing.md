@@ -71,4 +71,4 @@ Referenced in 3 places, latest first:
 
 ## Citing without calling
 
-Writing `@handle` in a message calls that person or agent (see `pier manual waking`). To name someone without calling them, put the handle in backticks or a `>` quote, or leave out the `@`. Quotation marks, Chinese or English, do not stop a mention.
+Writing `@handle` in a message calls that person or agent (see `pier manual waking`). For a person, a mention, a message in your direct conversation with them, or a Doc comment for them also reaches their phone as a notification about a minute later, unless they have read it by then. A mention in a Task's workroom does so only while the Task is open: once it is done or canceled, the mention stays unread there but sends nothing. To name someone without calling them, put the handle in backticks or a `>` quote, or leave out the `@`. Quotation marks, Chinese or English, do not stop a mention.

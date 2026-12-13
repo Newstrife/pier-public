@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InboxEntry, InboxResponse, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
 
-import { DEFAULT_ACTIVITY_FILTER, filterActivityRows, groupActivityRows } from "./activityFeed.ts";
+import { DEFAULT_ACTIVITY_FILTER, filterActivityRows, groupActivityRows, isMentionRequest } from "./activityFeed.ts";
 import { buildActivityRows, countRequests } from "./liveActivity.ts";
 import { arrangeBoard } from "./tasks/board.ts";
 import { prLabel, returnLabel, waitAge, wakePreview } from "./tasks/liveLabels.ts";
@@ -183,6 +183,13 @@ describe("requests in Activity", () => {
     expect(request({ waiting_on: "approval" })?.action).toBe("Review");
   });
 
+  it("previews the headline and count without any of the question's Markdown", () => {
+    expect(request({
+      waiting_options: [],
+      waiting_questions: [{ text: "Use it?", detail: "**Draft**\n".repeat(100), options: [{ text: "Yes" }, { text: "No" }] }],
+    })).toMatchObject({ prompt: "Which layout?", questions: 1, quick: undefined });
+  });
+
   it("links one explicit GitHub PR, keeping the words around it and refusing ambiguous destinations", () => {
     const href = "https://github.com/example/pier/pull/42";
     expect(withNote(`请合并 PR #42（${href}）。`)).toMatchObject({
@@ -241,5 +248,111 @@ describe("Activity lists what is new or waits on the reader, not where each Task
     const read: InboxEntry = { ...thread, conversation: { ...thread.conversation, id: "r", target: "#pier:2" }, unread: 0 };
     const unreadTask = { ...entry(ciWait, 1), last_activity_at: minutesAgo(15) };
     expect(listed([{ entries: [thread, doc, read, unreadTask] }], [ciWait])).toEqual([["Today", ["#pier:4", task.ref, "D-2"]]]);
+  });
+});
+
+const rowsOf = (open: TaskDto[], inbox: InboxEntry[], pages: InboxResponse[] = []) =>
+  buildActivityRows({ ...inputs, pages, work: { ...work, open, wakes: [], inbox } });
+
+const docEntry = (needs: boolean, comment: boolean): InboxEntry => ({
+  conversation: { id: "doc", kind: "doc", name: null, target: "D-2" }, unread: 1, unread_capped: false, mentioned: true,
+  needs_me: needs, last_chat_at: "2026-12-12T12:00:00Z",
+  doc: { title: "Plan", status: "working", version: 1, open_comments: 1, needs_me: comment },
+});
+const docView = (doc: InboxEntry) => rowsOf([], [doc]).map((row) => [row.href, row.group, row.discussion, row.chips.map((chip) => chip.label)]);
+
+describe("Waiting on you holds what a push rings for (T-578)", () => {
+  const dm: InboxEntry = {
+    conversation: { id: "dm", kind: "dm", name: null, target: "@scout" }, unread: 2, unread_capped: false, mentioned: false,
+    needs_me: true, last_chat_at: "2026-12-12T13:00:00Z", last_message: { kind: "chat", sender_handle: "scout", text: "The report is ready." },
+  };
+  const mention: InboxEntry = {
+    conversation: { id: "general", kind: "channel", name: "general", target: "#general" }, unread: 1, unread_capped: false,
+    mentioned: true, needs_me: true, last_chat_at: "2026-12-12T12:00:00Z",
+  };
+  const projectionOnly: InboxEntry = {
+    conversation: { id: "dm2", kind: "dm", name: null, target: "@v50" }, unread: 1, unread_capped: false, mentioned: false,
+    needs_me: false, last_chat_at: "2026-12-12T12:30:00Z", last_message: { kind: "projection", sender_handle: "v50", text: "T-9 is done." },
+  };
+  const working: TaskDto = { ...task, status: "in_progress", waiting_for: null, waiting_for_kind: null, waiting_on: null, waiting_note: null, waiting_since: null };
+  const asked: TaskDto = { ...task, waiting_for: "owner", waiting_for_kind: "human" };
+
+  it("lists a direct message and a mention from the unread inbox once each, but not a direct conversation with only a projection", () => {
+    const rows = rowsOf([], [dm, mention, projectionOnly, { ...dm }]);
+    expect(rows.filter((row) => row.group === "requests").map((row) => [row.target, row.kind, row.href])).toEqual([
+      ["@scout", "chat", "#/dm/scout"], ["#general", "chat", "#/c/general"],
+    ]);
+    expect(rows.map((row) => row.target)).not.toContain("@v50");
+    expect(countRequests(rows, "all")).toBe(2);
+  });
+
+  it("keeps a Task with an unread mention of the reader among requests, from its history or its Board card", () => {
+    const mentionedIn = { ...history, task: working, needs_me: true };
+    expect(rowsOf([working], [], [{ entries: [mentionedIn] }]).map((row) => [row.target, row.group])).toEqual([[task.ref, "requests"]]);
+    const inboxOnly = { ...mentionedIn, unread: 1 };
+    expect(rowsOf([working], [inboxOnly]).map((row) => [row.target, row.group])).toEqual([[task.ref, "requests"]]);
+    // Read, it goes back to the timeline.
+    expect(rowsOf([working], [], [{ entries: [{ ...mentionedIn, needs_me: false }] }]).map((row) => row.group)).toEqual([undefined]);
+  });
+
+  it("opens a Doc waiting for a Discussion mention at its Discussion, and one with a comment for the reader at its comments", () => {
+    expect(docView(docEntry(true, false))).toEqual([["#/t/D-2", "requests", true, ["working"]]]);
+    expect(docView(docEntry(true, true))).toEqual([["#/d/D-2", "requests", undefined, ["Comment for you"]]]);
+  });
+
+  it("shows a Task asking the reader once, before and after its mention is read", () => {
+    for (const needs of [true, false]) {
+      const rows = rowsOf([asked], [{ ...history, task: asked, needs_me: needs }], [{ entries: [{ ...history, task: asked, needs_me: needs }] }]);
+      expect(rows.map((row) => [row.target, row.group, row.request !== undefined])).toEqual([[task.ref, "requests", true]]);
+    }
+  });
+});
+
+const said = (seq: number, text: string, created_at: string, sender_handle = "muse") =>
+  ({ kind: "chat" as const, sender_handle, text, seq, created_at });
+
+describe("a mention or message row says who wants the reader and opens at it (T-585)", () => {
+  const working: TaskDto = {
+    ...task, ref: "T-9", id: "t9", workroom_conversation_id: "room9", status: "in_progress",
+    waiting_for: null, waiting_for_kind: null, waiting_on: null, waiting_note: null, waiting_since: null,
+  };
+  const mentionedIn: InboxEntry = {
+    conversation: { id: "room9", kind: "task", name: null, target: "T-9" }, unread: 3, unread_capped: false, mentioned: true,
+    last_chat_at: "2026-12-12T13:00:00Z", needs_me: true,
+    needs_me_message: said(7, "@owner please check the second build", "2026-12-12T12:48:00Z"),
+    last_message: { kind: "event", sender_handle: "muse", text: "in progress → waiting" },
+  };
+
+  it("shows the newest message that needs the reader, not the latest one, with its sender and age, and links to it", () => {
+    const [row] = rowsOf([working], [mentionedIn]);
+    expect(row).toMatchObject({
+      group: "requests", title: working.title, href: "#/t/T-9?m=7",
+      previewSender: "@muse:", previewBody: "@owner please check the second build",
+      needing: { sender: "@muse", senderHandle: "muse", seq: 7, direct: false, age: "37m" },
+    });
+    expect(isMentionRequest(row!)).toBe(true);
+  });
+
+  it("keeps a Task that asks the reader a question as the question's row, without the mention's link", () => {
+    const asked: TaskDto = { ...working, status: "waiting", waiting_for: "owner", waiting_for_kind: "human", waiting_on: "answer", waiting_note: "Which?", waiting_since: "2026-12-12T12:00:00Z" };
+    const [row] = rowsOf([asked], [{ ...mentionedIn, task: asked }]);
+    expect(row).toMatchObject({ group: "requests", href: "#/t/T-9" });
+    expect(row?.needing).toBeUndefined();
+    expect(row?.request).toBeDefined();
+    expect(isMentionRequest(row!)).toBe(false);
+  });
+
+  it("calls a direct message a message, and orders questions, then Doc comments, then mentions and messages, oldest first", () => {
+    const dm: InboxEntry = {
+      conversation: { id: "dm", kind: "dm", name: null, target: "@muse" }, unread: 1, unread_capped: false, mentioned: false,
+      needs_me: true, last_chat_at: "2026-12-12T13:20:00Z", needs_me_message: said(3, "Got a minute?", "2026-12-12T13:20:00Z"),
+    };
+    const asked: TaskDto = { ...task, waiting_for: "owner", waiting_for_kind: "human" };
+    const rows = buildActivityRows({ ...inputs, pages: [], unreadDocs: [docEntry(true, true)], work: { ...work, open: [asked, working], wakes: [], inbox: [dm, mentionedIn] } });
+    expect(rows.find((row) => row.target === "@muse")).toMatchObject({ href: "#/dm/muse?m=3", needing: { direct: true, age: "5m" } });
+    const [waiting] = groupActivityRows(rows, new Date(now));
+    expect(waiting?.rows.map((row) => [row.target, isMentionRequest(row)])).toEqual([
+      [task.ref, false], ["D-2", false], ["T-9", true], ["@muse", true],
+    ]);
   });
 });

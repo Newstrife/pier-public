@@ -7,6 +7,7 @@
  * infinite reload loops if a lazy chunk cannot be fetched after a deploy.
  */
 
+import { NETWORK_SHELL_PARAM, NETWORK_SHELL_VALUE } from "../sw/shellCache.ts";
 import { hasActiveRetryableLoad } from "./lazyChunk.ts";
 
 const PRELOAD_RELOAD_GUARD_KEY = "pier.preloadReloadKey";
@@ -35,6 +36,31 @@ export function recoverFromPreloadError(env: PreloadRecoveryEnvironment): boolea
   return true;
 }
 
+/** `href` with the marker that makes the service worker load the page from the network instead of its cached shell. */
+export function networkShellHref(href: string): string {
+  const url = new URL(href);
+  url.searchParams.set(NETWORK_SHELL_PARAM, NETWORK_SHELL_VALUE);
+  return url.href;
+}
+
+/**
+ * Reloads the page from the network (T-579): a plain reload would get the worker's cached shell again, which
+ * after a deploy is still the previous build until the new worker has installed. The marker goes onto the
+ * current history entry first and the entry is then reloaded, so its state (where Back returns to) survives.
+ */
+export function reloadFromNetwork(win: Window = window): void {
+  win.history.replaceState(win.history.state, "", networkShellHref(win.location.href));
+  win.location.reload();
+}
+
+/** Removes the network-reload marker from the address once the page has loaded, keeping the rest of it. */
+export function stripNetworkShellParam(win: Window = window): void {
+  const url = new URL(win.location.href);
+  if (!url.searchParams.has(NETWORK_SHELL_PARAM)) return;
+  url.searchParams.delete(NETWORK_SHELL_PARAM);
+  win.history.replaceState(win.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
 export function installPreloadErrorRecovery(win: Window = window): () => void {
   const onPreloadError = (event: Event): void => {
     const recovered = recoverFromPreloadError({
@@ -55,7 +81,7 @@ export function installPreloadErrorRecovery(win: Window = window): () => void {
           // Storage blocked: skip reloading rather than risk a loop.
         }
       },
-      reload: () => win.location.reload(),
+      reload: () => reloadFromNetwork(win),
     });
     if (recovered) event.preventDefault();
   };

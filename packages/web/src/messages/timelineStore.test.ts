@@ -680,11 +680,11 @@ describe("what the server announces", () => {
     expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
   });
 
-  it("a change of Runs: only the Runs, and the computers and agents on the Manage page, which a computer's rename changes", async () => {
+  it("a change of Runs: only the Runs, what conversations spent, and the computers and agents on the Manage page, which a computer's rename changes", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
     const stale = invalidated(queries, "inbox", "runs", "wakes");
-    const held = [["manage", "runners"], ["manage", "agents"], ["manage", "channels"], ["runtime-usage", "r-1", "codex"]];
+    const held = [["manage", "runners"], ["manage", "agents"], ["conversation-usage", "c-1", "summary"], ["manage", "channels"], ["runtime-usage", "r-1", "codex"]];
     for (const key of held) queries.setQueryData(key, "fresh");
     asked.length = 0;
 
@@ -692,7 +692,7 @@ describe("what the server announces", () => {
 
     expect([asked, stale()]).toEqual([[], ["runs"]]);
     // A runtime's usage is not asked again (T-424): its card's Refresh flashed with each change of Runs.
-    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, false, false]);
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, false, false]);
   });
 
   it("refreshes PR watches and what the day did only on an open workroom event", async () => {

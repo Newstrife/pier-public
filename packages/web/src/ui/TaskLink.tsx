@@ -1,4 +1,4 @@
-import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, type AnchorHTMLAttributes, type MouseEvent, type ReactNode, type Ref } from "react";
 
 import { PaneContext, widePaneLayout } from "./PaneContext.ts";
 import { hashForTarget, isPlainLeftClick, placeFromHash, taskRefFromHref, threadOf } from "../routes.ts";
@@ -31,7 +31,10 @@ function threadFromHref(href: string | undefined): { readonly channel: string; r
   return threadOf(place.target);
 }
 
-/** An internal fragment link that opens a Task or same-channel Thread in the right sidebar when inside a channel or board. */
+/**
+ * An internal fragment link that opens a Task or same-channel Thread in the right sidebar when inside a channel or board.
+ * Other anchor props (a popup trigger's handlers, `ref`) go on the link; an `onClick` that prevents the default keeps it.
+ */
 export function PlaceLink({
   href,
   className,
@@ -40,7 +43,11 @@ export function PlaceLink({
   "data-pier-mention": dataPierMention,
   "data-origin-task": dataOriginTask,
   children,
-}: {
+  onClick,
+  ref,
+  ...rest
+}: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "className" | "title" | "children"> & {
+  readonly ref?: Ref<HTMLAnchorElement> | undefined;
   readonly href: string;
   readonly className?: string | undefined;
   readonly title?: string | undefined;
@@ -59,8 +66,10 @@ export function PlaceLink({
       ? parsedThread
       : undefined;
 
-  // Explicit section URLs and other standalone deep links keep their full-page destination.
-  const reference = /^#\/(?:d\/D|t\/[TD])-\d+$/i.test(href) || (dataPierRef && href.startsWith("#/t/"));
+  // Hand-written section URLs and other standalone deep links keep their full-page destination; a `D-n §k`
+  // reference opens beside, as `D-n` does (T-556).
+  const reference =
+    /^#\/(?:d\/D|t\/[TD])-\d+$/i.test(href) || (dataPierRef && (href.startsWith("#/t/") || /^#\/d\/D-\d+\?section=/i.test(href)));
   const handleClick =
     taskRef !== undefined && openTask !== undefined
       ? (event: MouseEvent<HTMLAnchorElement>): void => {
@@ -84,13 +93,22 @@ export function PlaceLink({
 
   return (
     <a
+      {...rest}
+      ref={ref}
       href={href}
       data-pier-ref={dataPierRef}
       data-pier-mention={dataPierMention}
       data-origin-task={dataOriginTask}
       title={title}
       className={className}
-      onClick={handleClick}
+      onClick={
+        onClick === undefined
+          ? handleClick
+          : (event) => {
+              onClick(event);
+              handleClick?.(event);
+            }
+      }
     >
       {children}
     </a>

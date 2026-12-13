@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ApiError, createApi } from "./client.ts";
+import { ApiError, createApi, signIn } from "./client.ts";
 
 const answering = (status: number, body: unknown) =>
   vi.fn<typeof fetch>(async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status }));
@@ -449,5 +449,105 @@ describe("a request about the running server's release", () => {
 
     expect(requestOf(fetchMock, 0)).toMatchObject({ path: "/api/wakes", method: "GET" });
     expect(requestOf(fetchMock, 1)).toMatchObject({ path: "/api/wakes?conversation=T-201", method: "GET" });
+  });
+});
+
+const refusal = () => new Response(JSON.stringify({ error: { code: "UNAUTHENTICATED", message: "Sign in." } }), { status: 401 });
+const meAnswer = () => new Response(JSON.stringify({ actor: { id: "a", handle: "a", kind: "human", role: "owner" } }), { status: 200 });
+const sentKey = (init: RequestInit | undefined) => new Headers(init?.headers).get("x-pier-session-key");
+function storageWith(key: string) {
+  const items = new Map([["pier.sessionKey", key]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => items.get(name) ?? null,
+    setItem: (name: string, value: string) => void items.set(name, value),
+    removeItem: (name: string) => void items.delete(name),
+  });
+  return items;
+}
+
+/** What a sign-in stores: its key, and who it is, bound to that key. */
+function renew(items: Map<string, string>, key: string, actorId: string): void {
+  items.set("pier.sessionKey", key);
+  items.set("pier.sessionActor", JSON.stringify({ sessionKey: key, actor: { id: actorId, handle: actorId, kind: "human", role: "owner" } }));
+}
+
+describe("a refusal after this page signed in again", () => {
+
+  it("asks again under the new sign-in when the request went out with the old key, instead of signing the new one out", async () => {
+    const items = storageWith("old");
+    try {
+      const fetchMock = vi.fn<typeof fetch>(async (_path, init) => {
+        if (sentKey(init) !== "old") return meAnswer();
+        renew(items, "new", "a"); // Renewed while this request was on its way.
+        return refusal();
+      });
+      const refused = vi.fn();
+
+      await createApi(undefined, { fetch: fetchMock, onUnauthenticated: refused, actorId: "a" }).me();
+
+      expect(fetchMock.mock.calls.map(([, init]) => sentKey(init))).toEqual(["old", "new"]);
+      expect(refused).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("waits for a sign-in under way, whose cookie may already be in use, then asks again under its key", async () => {
+    renew(storageWith("old"), "old", "a");
+    const tails = new Map<string, Promise<void>>();
+    vi.stubGlobal("navigator", { locks: { request: (name: string, work: () => Promise<unknown>) => {
+      const run = (tails.get(name) ?? Promise.resolve()).then(work);
+      tails.set(name, run.then(() => undefined, () => undefined));
+      return run;
+    } } });
+    try {
+      let answerLogin: ((response: Response) => void) | undefined;
+      const login = vi.fn<typeof fetch>(() => new Promise((resolve) => { answerLogin = resolve; }));
+      const signingIn = signIn({ token: "pier_usr_mine" }, login);
+      await vi.waitFor(() => expect(login).toHaveBeenCalled());
+      const fetchMock = vi.fn<typeof fetch>(async (_path, init) => (sentKey(init) === "new" ? meAnswer() : refusal()));
+      const refused = vi.fn();
+
+      const asking = createApi(undefined, { fetch: fetchMock, onUnauthenticated: refused, actorId: "a" }).me();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      answerLogin?.(new Response(JSON.stringify({ actor: { id: "a", handle: "a", kind: "human", role: "owner" }, session_key: "new" }), { status: 200 }));
+      await Promise.all([signingIn, asking]);
+
+      expect(fetchMock.mock.calls.map(([, init]) => sentKey(init))).toEqual(["old", "new"]);
+      expect(refused).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not ask again as another person who signed in meanwhile, and signs out instead", async () => {
+    const items = storageWith("old");
+    try {
+      const fetchMock = vi.fn<typeof fetch>(async () => {
+        renew(items, "theirs", "b");
+        return refusal();
+      });
+      const refused = vi.fn();
+
+      await expect(createApi(undefined, { fetch: fetchMock, onUnauthenticated: refused, actorId: "a" }).send("#general", "mine", "k")).rejects.toThrow(ApiError);
+
+      expect([fetchMock.mock.calls.length, refused.mock.calls.length]).toEqual([1, 1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("still signs out when the current sign-in itself is refused, asking once only", async () => {
+    storageWith("current");
+    try {
+      const fetchMock = vi.fn<typeof fetch>(async () => refusal());
+      const refused = vi.fn();
+
+      await expect(createApi(undefined, { fetch: fetchMock, onUnauthenticated: refused, actorId: "a" }).me()).rejects.toThrow(ApiError);
+
+      expect([fetchMock.mock.calls.length, refused.mock.calls.length]).toEqual([1, 1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

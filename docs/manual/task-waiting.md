@@ -45,7 +45,11 @@ Give a person something to click:
 
 ## Several questions in one card
 
-To ask a person several things at once, put them in one card instead of asking one after another: `--question` (up to 4), each followed by its options (2 to 6). `--multi` after a question lets any number of its options be chosen.
+Ask 1–4 questions in one card. Follow each `--question` with 2–6 options. Add `--multi` to allow several choices.
+
+If the reader needs to check a draft, diagram or comparison, include it under that question. Keep links for sources and extra background. Put one `--detail` right after `--question` for up to 2,000 characters of Markdown. It starts expanded and the reader can collapse it.
+
+Use a table, a fenced block for code or ASCII art, a `mermaid` fence, or the image line from `pier attach T-9 screenshot.png`. External images appear as links. Changing the material replaces the question. Only the short question and the reader's choices or words come back in the answer.
 
 ```
 pier task block T-9 --for @alice --reason "Choose how I add verbose logging. Turning it on by default will make every log longer.
@@ -54,13 +58,13 @@ pier task block T-9 --for @alice --reason "Choose how I add verbose logging. Tur
 - Leaving logging off by default keeps today's output.
 
 See D-2 §3." \
-  --question "Keep the old --verbose flag?" --option "Keep it" --option "Drop it" \
+  --question "Keep the old --verbose flag?" --detail="$(cat flag-comparison.md)" --option "Keep it" --option "Drop it" \
   --question "Which docs should change with it?" --multi --option "pier manual" --option "D-2" --option "README" \
   --question "Turn it on by default?" --option "On" --detail "everyone gets it with the next release" --option "Off"
 ```
 
 - The reason's first line is still the headline: in the push notification, on the Board and under the message the Task came from.
-- On the Task's page they tap an option for each question, or write their own with "Other…", and send them together; a question left out is pointed out before anything is sent. They can also answer the whole card in words.
+- Readers can tap options, use "Other…" or answer the whole card in words. One single-choice question sends on tap. Otherwise the card checks for missed questions before sending.
 - The answer comes back as one text, one numbered line per question, each choice quoted, and their own words after `other:`:
 
 ```
@@ -78,7 +82,7 @@ Write questions and approvals so the reader can decide without opening another p
 
 1. Use the **first line** to name the decision, the main cost (effort, money or risk), how to reply and who will do what next. A push preview shows only the start. Replace “Approve the first step in the Doc?” with the actual proposal.
 2. Give 2–4 short bullets covering the choices, what each buys or risks, what is outside the request and what happens if the reader declines or defers. Say when a cost is unknown.
-3. End with direct sources. Use a Doc section such as `D-12 §2` (the number in `pier doc show D-12 --outline`) or a Markdown link to the PR. Send longer background to `T-n` **before** blocking. Wait for its receipt, `Sent as T-n:5.`, before citing it. Never guess a message number, including in `pier task done`.
+3. End with direct sources. Use a Doc section such as `D-12 §2「Scope」` (the number and heading in `pier doc show D-12 --outline`) or a Markdown link to the PR. Send longer background to `T-n` **before** blocking. Wait for its receipt, `Sent as T-n:5.`, before citing it. Never guess a message number, including in `pier task done`.
 
 For example, this asks for one approval and leaves a larger change for later.
 

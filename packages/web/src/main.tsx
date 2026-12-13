@@ -1,3 +1,6 @@
+// First import: modules run in import order, so the startup timing starts before most of the app runs.
+import "./pwa/bootStart.ts";
+
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -9,9 +12,10 @@ import "@fontsource/dm-mono/500.css";
 
 import { App } from "./App.tsx";
 import "./index.css";
-import { installPreloadErrorRecovery, registerServiceWorker } from "./pwa/serviceWorker.ts";
+import { installPreloadErrorRecovery, registerServiceWorker, stripNetworkShellParam } from "./pwa/serviceWorker.ts";
 import { installVisualViewportSync } from "./pwa/viewport.ts";
 
+stripNetworkShellParam();
 installVisualViewportSync();
 installPreloadErrorRecovery();
 if (!import.meta.env.DEV) {

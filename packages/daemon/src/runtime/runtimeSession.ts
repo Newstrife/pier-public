@@ -15,6 +15,11 @@ export const isRuntimeKind = (runtime: string): runtime is RuntimeKind => (RUNTI
 export interface OpenSessionOptions {
   /** Directory the agent works in. */
   readonly cwd: string;
+  /**
+   * More directories it may read and write, on a new session and a continued one alike. Only for runtimes that
+   * take them (`PROJECT_CWD_RUNTIMES`): the others refuse to start.
+   */
+  readonly additionalDirectories?: readonly string[];
   /** Changes to the daemon's own environment for the runtime's processes. A string sets a variable; null removes it. */
   readonly env: Readonly<Record<string, string | null>>;
   /**

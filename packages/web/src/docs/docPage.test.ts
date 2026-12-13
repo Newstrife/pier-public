@@ -14,6 +14,7 @@ import {
   formatDocPrintDate,
   hasPendingDocComments,
   hasUnsavedDocDraft,
+  holdsComment,
   isCommentSubmitChord,
   loadDocCommentsCollapsed,
   resolutionsFor,
@@ -52,6 +53,13 @@ describe("the Doc pages", () => {
     expect(threads.map((thread) => [thread.root.number, thread.replies.map((reply) => reply.number)])).toEqual([
       [3, [5, 7]],
       [4, []],
+    ]);
+  });
+
+  it("finds the thread a notified comment is in, by its first comment or a reply", () => {
+    const [first, second] = threadsOf([comment(3, null), comment(5, 3), comment(4, null)]);
+    expect([3, 5, 4, 9].map((number) => [holdsComment(first!, number), holdsComment(second!, number)])).toEqual([
+      [true, false], [true, false], [false, true], [false, false],
     ]);
   });
 

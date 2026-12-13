@@ -201,7 +201,7 @@ export function AvatarPickerDialog({
     setError(null);
     try {
       const updated = await api.updateMe({ avatar_seed: validation.value });
-      queries.setQueryData<MeResponse>(["me"], updated);
+      queries.setQueryData<MeResponse>(["me"], (old) => ({ ...old, ...updated }));
       saveSessionActor(updated.actor);
       void Promise.all([
         queries.invalidateQueries({ queryKey: ["actors"] }),

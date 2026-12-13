@@ -39,7 +39,6 @@ import { channelBareName } from "../sidebar.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import {
   AgentTag,
-  BackLink,
   ChannelIcon,
   CHIP,
   HEADER,
@@ -53,12 +52,14 @@ import {
   Working,
   PAGE_TITLE,
   PAGE_NOTICE,
+  ReturningBackLink,
 } from "./bits.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
+import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { KeepOpenButton, KeepOpenContext, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { toasts } from "./kit.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
-import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskFlowSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
+import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskFlowSlot, LazyTaskLinksSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { type LocateMessageRequest, MessageList, type ThreadControls } from "./MessageList.tsx";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
@@ -476,7 +477,7 @@ function Stream({
       {!(asDetail && openThread !== undefined) && <div className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-ink-900">
           {!asDetail && <header className={`${HEADER} max-sm:min-h-10 max-sm:flex-nowrap max-sm:py-1 max-sm:gap-x-1.5`}>
-            <BackLink />
+            <ReturningBackLink />
             {direct === undefined && !isTask && (isChannel || target.startsWith("#")) && (
               <ChannelIcon kind={channelKind} className="size-4 text-ink-600 sm:size-5 dark:text-ink-300" />
             )}
@@ -501,6 +502,7 @@ function Stream({
             {between !== undefined && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Read-only</span>}
             {direct !== undefined && <span className="min-w-0 truncate text-sm text-ink-500 max-sm:hidden">@{direct.handle}</span>}
             {agent !== undefined && <AgentTag />}
+            {(isDm || isTask || kind === "thread") && <ConversationUsageBadge conversationId={conversationId} />}
             {canOpenChannelDetails && channelInfo?.guide != null && (
               <a
                 data-pane-link
@@ -640,8 +642,9 @@ function Stream({
           </header>}
           {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
           {isTask && taskView === "flow" && <LazyTaskFlowSlot taskRef={target} />}
-          {/* Kept while the Flow is shown, hidden: back on the conversation, it is where it was. */}
-          <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${isTask && taskView === "flow" ? "hidden" : ""}`}>
+          {isTask && taskView === "links" && <LazyTaskLinksSlot center={target.toUpperCase()} />}
+          {/* Kept while the Flow or the Links are shown, hidden: back on the conversation, it is where it was. */}
+          <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${isTask && taskView !== "conversation" ? "hidden" : ""}`}>
             {nobody ? (
               <p className={PAGE_NOTICE}>Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (

@@ -29,6 +29,44 @@ describe("pierRefs remark plugin", () => {
     ]);
   });
 
+  it("keeps the heading written after a section number, in quotes or as the code span right after it (T-556)", () => {
+    const text = [
+      "按 D-46 §7「4. 提议」做，见 D-1 §8 “8. 待”。",
+      "",
+      "D-2 §3 `@max 的看法` and D-2 §4 then `code`, D-5 §2「」, D-6 §2「unclosed",
+    ].join("\n");
+    const html = renderToStaticMarkup(createElement(Markdown, { text }));
+    const links = [...html.matchAll(/<a href="([^"]+)" data-pier-ref="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, url, ref, label]) => [
+      decodeURIComponent(url!.replaceAll("&amp;", "&")).replaceAll("+", " "),
+      ref,
+      label,
+    ]);
+    expect(links).toEqual([
+      ["#/d/D-46?section=§7&heading=4. 提议", "D-46 §7", "D-46 §7「4. 提议」"],
+      ["#/d/D-1?section=§8&heading=8. 待", "D-1 §8", "D-1 §8 “8. 待”"],
+      ["#/d/D-2?section=§3&heading=@max 的看法", "D-2 §3", "D-2 §3"],
+      ["#/d/D-2?section=§4", "D-2 §4", "D-2 §4"],
+      ["#/d/D-5?section=§2", "D-5 §2", "D-5 §2"],
+      ["#/d/D-6?section=§2", "D-6 §2", "D-6 §2"],
+    ]);
+    // A reference inside the heading is part of it, not a second link.
+    const nested = renderToStaticMarkup(createElement(Markdown, { text: "See D-1 §2「Fix T-2」 now." }));
+    expect([...nested.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map(([, label]) => label)).toEqual(["D-1 §2「Fix T-2」"]);
+    expect(nested).toContain("</a> now.");
+    // The heading in backticks stays code: no mention in it.
+    expect(html).toContain("<code>@max 的看法</code>");
+    expect(pierRefTag("#/d/D-46?section=%C2%A77&heading=4.+%E6%8F%90%E8%AE%AE", "D-46 §7「4. 提议」")).toEqual({
+      kind: "doc",
+      ref: "D-46 §7",
+      section: "§7",
+      heading: "4. 提议",
+    });
+    // A label whose heading is not the address's, or whose section is another, stays a prose link.
+    expect(pierRefTag("#/d/D-46?section=%C2%A77&heading=other", "D-46 §7「4. 提议」")).toBeUndefined();
+    expect(pierRefTag("#/d/D-46?section=%C2%A78", "D-46 §7")).toBeUndefined();
+    expect(pierRefTag("#/d/D-47?section=%C2%A77", "D-46 §7")).toBeUndefined();
+  });
+
   it("turns standalone T-n and D-n mentions in plain text and CJK prose into inline tag links", () => {
     const html = renderToStaticMarkup(
       createElement(Markdown, {

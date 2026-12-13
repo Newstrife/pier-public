@@ -47,11 +47,13 @@ import {
   type SendMessageBody,
   type SendMessageResponse,
   type TaskBlockedResponse,
+  type LinksResponse,
   type TaskFlowResponse,
   type AgentReviewResponse,
   type TaskTrendsResponse,
   type CollabResponse,
   type TaskDayResponse,
+  type DayRecordsResponse,
   type CollabItemsResponse,
   type TaskResponse,
   type ThreadsResponse,
@@ -201,6 +203,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<TaskResponse>(caller.token, "PUT", `/api/tasks/${reference}/workspaces`, { body, headers: credentials(caller) }),
     task: (caller: Caller, reference: string) =>
       call<TaskResponse>(caller.token, "GET", `/api/tasks/${reference}`, { headers: credentials(caller) }),
+    links: (caller: Caller, center: string) =>
+      call<LinksResponse>(caller.token, "GET", `/api/links?center=${encodeURIComponent(center)}`, { headers: credentials(caller) }),
     taskFlow: (caller: Caller, reference: string) =>
       call<TaskFlowResponse>(caller.token, "GET", `/api/tasks/${reference}/flow`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?since=…`. */
@@ -208,6 +212,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<TaskTrendsResponse>(bearerOf(caller), "GET", `/api/tasks/day/trends${query}`, { headers: credentials(caller) }),
     taskDay: (caller: PublicationCaller, query: string) =>
       call<TaskDayResponse>(bearerOf(caller), "GET", `/api/tasks/day${query}`, { headers: credentials(caller) }),
+    day: (caller: PublicationCaller, query: string) =>
+      call<DayRecordsResponse>(bearerOf(caller), "GET", `/api/day${query}`, { headers: credentials(caller) }),
     agentReview: (caller: PublicationCaller, query = "") =>
       call<AgentReviewResponse>(bearerOf(caller), "GET", `/api/agent-review${query}`, { headers: credentials(caller) }),
     collab: (caller: PublicationCaller, query: string) =>

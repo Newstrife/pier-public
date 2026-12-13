@@ -1,5 +1,10 @@
 /**
- * How a Task went (T-250): who had its next move, from when to when, read from its workroom's events when asked.
+ * How a Task went (T-250; docs/DESIGN.md §8, item 4): who had its next move, from when to when, read from its
+ * workroom's events when asked (`GET /api/tasks/:ref/flow`, the Flow view of a Task's page, `#/t/T-n?v=flow`). The
+ * next move is the assignee's while the Task is to do or in progress, and whom it waits for while it waits for an
+ * answer or approval. Each node says from which event to which and what each event did; where the Task is now comes
+ * from the Task itself. The flow is seen by whoever sees the Task; the message the Task came from is named only to
+ * whoever may read it.
  *
  * Nothing is stored for it. Every change to a Task is already an event in its workroom, in words `updateTask`,
  * `createTask`, `answerTask` and `decideTask` write in a fixed order (`changes.join("; ")`); a pull request the
@@ -10,7 +15,7 @@
  * event says again who has the Task.
  */
 
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 
 import {
   TASK_STATUSES,
@@ -340,22 +345,45 @@ export function flowOf(
   };
 }
 
+/**
+ * The events of each workroom, in the order they were written, read in one query. The caller has made sure the reader
+ * may read each workroom. What the server said has no `by`.
+ */
+export async function workroomEvents(db: DbPool, workroomIds: readonly string[]): Promise<Map<string, FlowEvent[]>> {
+  const out = new Map<string, FlowEvent[]>();
+  if (workroomIds.length === 0) return out;
+  const rows = await db
+    .select({
+      room: messages.conversationId,
+      seq: messages.convSeq,
+      at: messages.createdAt,
+      by: actors.handle,
+      content: messages.content,
+      metadata: messages.metadata,
+    })
+    .from(messages)
+    .innerJoin(actors, eq(actors.id, messages.senderId))
+    .where(and(inArray(messages.conversationId, [...new Set(workroomIds)]), eq(messages.kind, "event")))
+    .orderBy(asc(messages.conversationId), asc(messages.convSeq));
+  for (const { room, ...event } of rows) {
+    const list = out.get(room) ?? [];
+    list.push({ ...event, by: event.metadata["by_server"] === true ? null : event.by });
+    out.set(room, list);
+  }
+  return out;
+}
+
 /** `GET /api/tasks/:ref/flow`: refused as `GET /api/tasks/:ref` is, for a Task the reader does not see. */
 export async function getTaskFlow(db: DbPool, reader: { readonly id: string; readonly handle: string }, reference: string, now = new Date()): Promise<TaskFlowResponse> {
   const task = await getTask(db, reader.id, reference);
-  const events = await db
-    .select({ seq: messages.convSeq, at: messages.createdAt, by: actors.handle, content: messages.content, metadata: messages.metadata })
-    .from(messages)
-    .innerJoin(actors, eq(actors.id, messages.senderId))
-    .where(and(eq(messages.conversationId, task.workroom_conversation_id), eq(messages.kind, "event")))
-    .orderBy(asc(messages.convSeq));
+  const events = (await workroomEvents(db, [task.workroom_conversation_id])).get(task.workroom_conversation_id) ?? [];
   const decisions = await db
     .select({ decision: taskDecisions.decision, note: taskDecisions.note, at: taskDecisions.decidedAt })
     .from(taskDecisions)
     .where(eq(taskDecisions.taskId, task.id))
     .orderBy(asc(taskDecisions.decidedAt), asc(taskDecisions.id));
   const flow = flowOf(
-    events.map((event) => ({ ...event, by: event.metadata["by_server"] === true ? null : event.by })),
+    events,
     decisions,
     {
       status: task.status,

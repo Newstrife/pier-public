@@ -16,7 +16,8 @@ import {
   type WakeDto,
 } from "@pier/shared/protocol";
 
-import { formatAllRefs, formatDoc, formatDocOutline, formatDocs, formatDocSection, formatRefsFooter, formatSectionNotFound } from "./format.ts";
+import { formatDocs, LISTED_STATUS_LINE_MAX } from "./docList.ts";
+import { formatAllRefs, formatDoc, formatDocOutline, formatDocSection, formatRefsFooter, formatSectionNotFound } from "./format.ts";
 import { audienceOf, formatActors, formatAudience, formatChannels, formatCreatedChannel, formatMembership, formatGuide, formatInbox, formatRenamed, formatMembers, formatMessages, formatRuns, formatSearch, formatTask, formatTaskWorkspace, formatWakeCanceled, formatWakeSet, formatWakes, formatWatch, withJoined, withNotWoken } from "./format.ts";
 
 const answer = (changes: Partial<TaskWorkspaceResponse> = {}): TaskWorkspaceResponse => ({
@@ -123,6 +124,30 @@ describe("threads in what pier prints", () => {
     expect(formatInbox({ entries: [{ conversation: thread, unread: 2, unread_capped: false, mentioned: false, last_chat_at: "2026-12-06T13:42:00.000Z" }] })).toBe(
       "thread #dev:1  2 unread",
     );
+  });
+});
+
+/** The last paragraph of a page of #dev: what it says about going on. */
+const readOnAt = (messages: MessageDto[], lastSeq: number, lastReadSeq: number, wentOn = true): string =>
+  formatMessages({ ...page(DEV, messages), last_seq: lastSeq, last_read_seq: lastReadSeq }, wentOn).split("\n\n").at(-1) ?? "";
+
+describe("how pier read says to go on reading", () => {
+  const at = readOnAt;
+
+  it("goes on with --unread where the page moved the read position, or showed the newest messages", () => {
+    expect(at([message(3)], 5, 3)).toBe("Read up to 3 of 5. `pier read '#dev' --unread` continues from there.");
+    expect(at([message(8), message(9)], 9, 2, false)).toBe("Read up to 2 of 9. `pier read '#dev' --unread` continues from there.");
+  });
+
+  it("goes on after the page where the page went on from somewhere and moved nothing, since --unread would start before it again (T-572)", () => {
+    expect(at([message(3)], 4, 2)).toBe(
+      "Your read position stays at 2 of 4, before this page (`pier manual reading-and-sending`). `pier read '#dev' --after 3` continues after this page.",
+    );
+    // Paging on with --after, the read position further back still.
+    expect(at([message(4)], 6, 0)).toContain("`pier read '#dev' --after 4` continues after this page.");
+    // Moved only part of the way: a wake of the agent's own lies on the page.
+    expect(at([message(3), message(4), message(5)], 6, 3)).toContain("`pier read '#dev' --after 5` continues after this page.");
+    expect(at([message(3), message(4)], 4, 2)).toBe("Your read position stays at 2 of 4, before this page (`pier manual reading-and-sending`).");
   });
 });
 
@@ -859,6 +884,28 @@ describe("what pier doc list prints (T-228)", () => {
       "(no folder)",
       "  D-8  v7  working        Loose note",
     ]);
+  });
+
+  it("prints each Doc's status line under its title, cut short, and nothing for a Doc without one (T-557)", () => {
+    const line = `状态：已定 / 结论：${"做".repeat(120)}`;
+    const plain = [
+      { ...listed("D-3", null, "Three"), status_line: "Status: draft / Conclusion: none yet" },
+      { ...listed("D-2", null, "Two", "settled"), status_line: null },
+      listed("D-1", null, "One"),
+    ];
+    expect(formatDocs({ docs: plain }).split("\n")).toEqual([
+      "D-3  v7  working    Three",
+      "                    Status: draft / Conclusion: none yet",
+      "D-2  v7  settled    Two",
+      "D-1  v7  working    One",
+    ]);
+    const docs = [{ ...listed("D-9", "pier", "Rollback"), status_line: line }, listed("D-8", null, "Loose note")];
+    const lines = formatDocs({ docs }).split("\n");
+    expect(lines.slice(0, 2)).toEqual(["pier/", "  D-9  v7  working  #dev  Rollback"]);
+    expect(lines[2]!.indexOf("状态")).toBe(lines[1]!.indexOf("Rollback"));
+    expect(Array.from(lines[2]!.trim())).toHaveLength(LISTED_STATUS_LINE_MAX);
+    expect(lines[2]!.endsWith("做…")).toBe(true);
+    expect(lines.slice(3)).toEqual(["(no folder)", "  D-8  v7  working        Loose note"]);
   });
 
   it("says what was looked for when nothing is listed", () => {

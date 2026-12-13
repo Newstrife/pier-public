@@ -5,7 +5,8 @@
  * repository `memoryRepositories.ts` keeps for the agent.
  *
  * Who may read it is who may clone it: the agent itself, and the workspace's
- * owner. Every read is checked, the list of files included.
+ * owner. Every read is checked, the list of files included. Memory may hold summaries the agent wrote from
+ * private channels or DMs; the page does not yet show a notice saying so.
  */
 
 import { execFile, spawn } from "node:child_process";

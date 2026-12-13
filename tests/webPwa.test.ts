@@ -19,14 +19,16 @@
  */
 
 import { createECDH, randomBytes } from "node:crypto";
-import { cp, readdir, rm } from "node:fs/promises";
+import { cp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { Page } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 import { expect, inject } from "vitest";
 
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, startRun, type TestActor } from "../packages/server/src/db/testing.ts";
+import type { RuntimeRelease } from "../packages/server/src/release.ts";
+import { injectBuildCommitMeta } from "../packages/web/src/pwa/viewSourceBanner.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 
 import { describeWeb, webTests } from "./web/harness.ts";
@@ -40,6 +42,35 @@ async function replaceDirectoryContents(targetDir: string, sourceDir: string): P
   const incoming = await readdir(sourceDir);
   await Promise.all(incoming.map((entry) => cp(join(sourceDir, entry), join(targetDir, entry), { recursive: true })));
 }
+
+/** Makes a test build look like a packaged release of `commit`, as the deploy's release manifest does. */
+async function stampReleaseCommit(webRoot: string, commit: string): Promise<void> {
+  const index = join(webRoot, "index.html");
+  await writeFile(index, injectBuildCommitMeta(await readFile(index, "utf8"), commit));
+  await Promise.all([rm(`${index}.br`, { force: true }), rm(`${index}.gz`, { force: true })]);
+}
+
+/** Puts an earlier build's worker script back, so the browser keeps that worker however often it checks. */
+async function keepWorkerOf(webRoot: string, earlierBuild: string): Promise<void> {
+  for (const name of await readdir(earlierBuild)) {
+    if (name === "sw.js" || name.startsWith("sw.js.")) await cp(join(earlierBuild, name), join(webRoot, name));
+  }
+}
+
+/** The commit the open page says it was built from. */
+const builtFrom = (page: Page) =>
+  page.evaluate(`document.querySelector('meta[name="pier-build-commit"]')?.getAttribute("content") ?? null`);
+
+const COMMIT_A = "a".repeat(40);
+const COMMIT_B = "b".repeat(40);
+/** What `/api/version` reports; the T-579 case changes it the way a deploy does. */
+const RELEASE: RuntimeRelease = {
+  build: { version: `0.0.0-${COMMIT_A}`, commit: COMMIT_A, built_at: "2026-12-13T10:00:00.000Z" },
+  previous_commit: null,
+  added_pr_count: 0,
+  pull_requests: [],
+  checkpoints: {},
+};
 
 const WAIT_FOR_SW_CONTROLLER_SCRIPT = `(async () => {
   const reg = await Promise.race([
@@ -76,11 +107,40 @@ const UPDATE_SW_AND_GET_CACHES_SCRIPT = `(async () => {
   return keys.filter((key) => key.startsWith("pier-shell-"));
 })()`;
 
+/** WebKit automation cannot authorize an OS push service. Only the browser's permission and subscription are substituted. */
+async function stubBrowserPush(context: BrowserContext, push: { endpoint: string; keys: { auth: string; p256dh: string } }): Promise<void> {
+  await context.addInitScript(({ endpoint, keys }) => {
+    Object.defineProperty(globalThis, "Notification", { value: { permission: "granted" }, configurable: true });
+    Object.defineProperty(globalThis, "PushManager", { value: {}, configurable: true });
+    const existing = () => {
+      const currentEndpoint = localStorage.getItem("test-push-endpoint") ?? endpoint;
+      return localStorage.getItem("test-push")
+        ? {
+            endpoint: currentEndpoint,
+            options: {},
+            expirationTime: null,
+            toJSON: () => ({ endpoint: currentEndpoint, keys }),
+            unsubscribe: async () => {
+              localStorage.removeItem("test-push");
+              return true;
+            },
+          }
+        : null;
+    };
+    Object.defineProperty(Reflect.get(globalThis, "ServiceWorkerRegistration").prototype, "pushManager", { configurable: true, get: () => ({
+      getSubscription: async () => existing(),
+      subscribe: async () => { localStorage.setItem("test-push", "on"); return existing(); },
+    }) });
+  }, push);
+}
+
+const offerBack = (page: Page) => page.getByRole("status").filter({ hasText: "Notifications on this device turned off when you signed in again." });
+
 async function waitForServiceWorkerShellCaches(page: Page): Promise<readonly string[]> {
   return (await page.evaluate(WAIT_FOR_SW_CONTROLLER_SCRIPT)) as readonly string[];
 }
 
-const it = webTests({ writableWebRoot: true });
+const it = webTests({ writableWebRoot: true, release: RELEASE });
 
 describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit", () => {
   let secondHuman: TestActor;
@@ -128,30 +188,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       endpoint: "https://web.push.apple.com/test-installation",
       keys: { auth: randomBytes(16).toString("base64url"), p256dh: createECDH("prime256v1").generateKeys().toString("base64url") },
     };
-    // WebKit automation cannot authorize an OS push service. Only the browser's permission and subscription are substituted.
-    await context.addInitScript(({ endpoint, keys }) => {
-      Object.defineProperty(globalThis, "Notification", { value: { permission: "granted" }, configurable: true });
-      Object.defineProperty(globalThis, "PushManager", { value: {}, configurable: true });
-      const existing = () => {
-        const currentEndpoint = localStorage.getItem("test-push-endpoint") ?? endpoint;
-        return localStorage.getItem("test-push")
-          ? {
-              endpoint: currentEndpoint,
-              options: {},
-              expirationTime: null,
-              toJSON: () => ({ endpoint: currentEndpoint, keys }),
-              unsubscribe: async () => {
-                localStorage.removeItem("test-push");
-                return true;
-              },
-            }
-          : null;
-      };
-      Object.defineProperty(Reflect.get(globalThis, "ServiceWorkerRegistration").prototype, "pushManager", { configurable: true, get: () => ({
-        getSubscription: async () => existing(),
-        subscribe: async () => { localStorage.setItem("test-push", "on"); return existing(); },
-      }) });
-    }, push);
+    await stubBrowserPush(context, push);
     try {
       const page = await context.newPage();
       await page.goto(server.url);
@@ -202,10 +239,115 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await notifications.getByRole("button", { name: "Turn off notifications" }).click();
       await notifications.getByRole("button", { name: "Enable notifications" }).waitFor();
       expect(await database.db.select({ id: schema.pushSubscriptions.id }).from(schema.pushSubscriptions)).toEqual([]);
+      // With them off here, what became of notifications lately on all devices still shows.
+      await expect.poll(() => notifications.locator("[data-push-outcomes]").textContent())
+        .toMatch(/^Last 7 days, all devices: \d+ notifications? accepted by the push service, /);
     } finally {
       await context.close();
     }
   }, 30_000);
+
+  it("keeps notifications when signing in again before the sign-in ends, and offers them back in one step otherwise", async ({ web }) => {
+    const { browser, database, server, workspace } = web;
+    const context = await browser.newContext();
+    await stubBrowserPush(context, {
+      endpoint: "https://web.push.apple.com/test-renewal",
+      keys: { auth: randomBytes(16).toString("base64url"), p256dh: createECDH("prime256v1").generateKeys().toString("base64url") },
+    });
+    const subscriptions = () =>
+      database.db.select({ session: schema.pushSubscriptions.sessionId, preview: schema.pushSubscriptions.preview }).from(schema.pushSubscriptions);
+    const signInWithToken = async (page: Page) => {
+      await page.getByRole("button", { name: /API token/i }).click();
+      await page.locator("input#token").fill(workspace.owner.token);
+      await page.getByRole("button", { name: /^Sign in$/i }).click();
+    };
+    const signOut = async (page: Page) => {
+      await page.locator('nav[aria-label="Conversations"]').getByRole("button", { name: `@${workspace.owner.handle}` }).click();
+      await page.getByRole("menuitem", { name: "Sign out" }).click();
+    };
+    // Every sign-in ends in three days, or has ended: what the clock would do.
+    const endAllSignInsIn = (ms: number) => database.db.update(schema.webSessions).set({ expiresAt: new Date(Date.now() + ms) });
+    try {
+      await database.db.delete(schema.pushSubscriptions);
+      const page = await context.newPage();
+      await page.goto(server.url);
+      await signInWithToken(page);
+      await page.locator('nav[aria-label="Conversations"]').getByRole("button", { name: `@${workspace.owner.handle}` }).click();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
+      const notifications = page.getByRole("region", { name: "Device notifications" });
+      await waitForServiceWorkerShellCaches(page);
+      await notifications.getByLabel("Notification preview").selectOption("show");
+      await notifications.getByRole("button", { name: "Enable notifications" }).click();
+      await notifications.getByRole("button", { name: "Turn off notifications" }).waitFor();
+      const [before] = await subscriptions();
+
+      // Drafts in this tab and another one survive the new sign-in.
+      const composer = (tab: Page) => tab.locator(`textarea[aria-label="Message ${channel}"]`);
+      await page.goto(`${server.url}/${hashForTarget(channel)}`);
+      await composer(page).fill("draft kept across signing in again");
+      // Signing in again keeps this page as it is (uploads under way go on): the same composer, not a new one.
+      await page.evaluate(`document.querySelector('textarea[aria-label="Message ${channel}"]').dataset.before = "renewal"`);
+      const other = await context.newPage();
+      await other.goto(`${server.url}/${hashForTarget(threadTarget)}`);
+      const threadComposer = other.locator('textarea[aria-label="Reply…"]');
+      await threadComposer.fill("draft in the other tab");
+
+      await endAllSignInsIn(3 * 24 * 60 * 60 * 1_000 - 60_000);
+      // Back in view, the page asks again when its sign-in ends (at most every 5 seconds).
+      const notice = page.getByRole("status").filter({ hasText: "Your sign-in on this device ends in 3 days. Notifications here stop then." });
+      await expect.poll(async () => {
+        await page.evaluate(`document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))`);
+        return notice.count();
+      }, { timeout: 15_000, interval: 1_000 }).toBe(1);
+      await notice.getByRole("button", { name: "Sign in again" }).click();
+      await notice.getByRole("button", { name: "Use API token" }).click();
+      await notice.getByPlaceholder("pier_usr_…").fill("pier_usr_wrong");
+      await notice.getByRole("button", { name: /^Sign in$/ }).click();
+      await notice.getByText("The server knows no person with this token.").waitFor();
+      expect(await subscriptions()).toEqual([before]);
+      await notice.getByPlaceholder("pier_usr_…").fill(workspace.owner.token);
+      await notice.getByRole("button", { name: /^Sign in$/ }).click();
+      await notice.waitFor({ state: "detached" });
+
+      const [after] = await subscriptions();
+      expect(after).toEqual({ session: expect.any(String), preview: true });
+      expect(after!.session).not.toBe(before!.session);
+      expect(await composer(page).inputValue()).toBe("draft kept across signing in again");
+      expect(await composer(page).getAttribute("data-before")).toBe("renewal");
+      await expect.poll(() => threadComposer.inputValue()).toBe("draft in the other tab");
+      await other.close();
+      // Due again on the same page: the notice is back as it first was, ready to sign in again.
+      await endAllSignInsIn(3 * 24 * 60 * 60 * 1_000 - 60_000);
+      await expect.poll(async () => {
+        await page.evaluate(`document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))`);
+        return notice.getByRole("button", { name: "Sign in again" }).count();
+      }, { timeout: 15_000, interval: 1_000 }).toBe(1);
+      await page.goto(`${server.url}/#/settings`);
+      await notifications.getByRole("button", { name: "Turn off notifications" }).waitFor();
+      expect(await offerBack(page).count()).toBe(0);
+
+      // Signing out ends them; signing in again offers them back with the same preview.
+      await signOut(page);
+      await signInWithToken(page);
+      await offerBack(page).getByRole("button", { name: "Turn back on" }).click();
+      await offerBack(page).waitFor({ state: "detached" });
+      await expect.poll(subscriptions).toEqual([{ session: expect.any(String), preview: true }]);
+
+      // A sign-in that ended while the app was closed: the same offer after signing in.
+      await page.close();
+      await endAllSignInsIn(-60_000);
+      const cold = await context.newPage();
+      await cold.goto(server.url);
+      await signInWithToken(cold);
+      await offerBack(cold).waitFor();
+      await offerBack(cold).getByRole("button", { name: "Not now" }).click();
+      await cold.reload();
+      await cold.locator('nav[aria-label="Conversations"]').waitFor();
+      expect(await offerBack(cold).count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 
   it("authenticates a notification target after cold start and opens the inbox for another account", async ({ web }) => {
     const { api: apiCall, browser, server, workspace } = web;
@@ -237,6 +379,52 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       } finally {
         await context.close();
       }
+    }
+  }, 30_000);
+
+  it("opens a notified message by its conversation's id after its channel is renamed", async ({ web }) => {
+    const { api: apiCall, browser, server, workspace } = web;
+    await apiCall("POST", "/api/channels", { name: "push-target", private: false });
+    const sent = await apiCall<{ message: { conv_seq: number } }>("POST", `/api/conversations/${encodeURIComponent("#push-target")}/messages`, {
+      content: "A message a notification points at.",
+    });
+    const { channels } = await apiCall<{ channels: { id: string; target: string }[] }>("GET", "/api/channels");
+    const id = channels.find((row) => row.target === "#push-target")?.id;
+    expect(id).toBeDefined();
+    await apiCall("PATCH", `/api/channels/${encodeURIComponent("push-target")}`, { name: "push-renamed" });
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await page.goto(`${server.url}/#/push/${workspace.owner.id}/m/${id}/${sent.message.conv_seq}`);
+      await page.getByRole("button", { name: /API token/i }).click();
+      await page.locator("input#token").fill(workspace.owner.token);
+      await page.getByRole("button", { name: /^Sign in$/i }).click();
+      await page.waitForURL(`**/${hashForTarget("#push-renamed")}?m=${sent.message.conv_seq}`);
+      await page.getByText("A message a notification points at.").first().waitFor();
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  it("opens a notified reply in a thread resolved since, on the Doc page", async ({ web }) => {
+    const { api: apiCall, browser, server, workspace } = web;
+    const { doc } = await apiCall<{ doc: { ref: string } }>("POST", "/api/docs", { title: "Notified reply", home: channel, content: "Step one." });
+    const root = await apiCall<{ comment: { number: number } }>("POST", `/api/docs/${doc.ref}/comments`, { quote: "Step one.", body: "Is this clear?" });
+    const reply = await apiCall<{ comment: { number: number } }>("POST", `/api/docs/${doc.ref}/comments`, {
+      reply_to: root.comment.number, body: "The reply a notification points at.",
+    });
+    await apiCall("PATCH", `/api/docs/${doc.ref}/comments/${root.comment.number}`, { resolved: true });
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await page.goto(`${server.url}/#/push/${workspace.owner.id}/${doc.ref}/c/${reply.comment.number}`);
+      await page.getByRole("button", { name: /API token/i }).click();
+      await page.locator("input#token").fill(workspace.owner.token);
+      await page.getByRole("button", { name: /^Sign in$/i }).click();
+      await page.waitForURL(`**/#/d/${doc.ref}`);
+      await page.locator(`#doc-comment-${reply.comment.number}`).getByText("The reply a notification points at.").waitFor();
+    } finally {
+      await context.close();
     }
   }, 30_000);
 
@@ -1067,6 +1255,58 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
     }
   }, 45_000);
 
+  it("opens from the worker's cached page, says when a deploy made it old, and its Reload gets the new build before the new worker is in (T-579)", async ({ web }) => {
+    const { browser, server, signIn, webRoot } = web;
+    await replaceDirectoryContents(webRoot, inject("webBuild"));
+    await stampReleaseCommit(webRoot, COMMIT_A);
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      userAgent: IPHONE_USER_AGENT,
+    });
+
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await waitForServiceWorkerShellCaches(page);
+      await page.close();
+
+      // Deploy build 2 and its server; the browser has not installed build 2's worker yet.
+      await replaceDirectoryContents(webRoot, inject("webUpgradeBuild"));
+      await stampReleaseCommit(webRoot, COMMIT_B);
+      await keepWorkerOf(webRoot, inject("webBuild"));
+      RELEASE.build = { version: "0.0.0-b", commit: COMMIT_B, built_at: "2026-12-13T11:00:00.000Z" };
+
+      // Reopening shows the cached build-1 page at once, and it knows it is older than the server.
+      const reopened = await context.newPage();
+      const target = `${server.url}/${hashForTarget(channel)}`;
+      await reopened.goto(target, { waitUntil: "networkidle" });
+      expect(await builtFrom(reopened)).toBe(COMMIT_A);
+      const banner = reopened.locator('main [role="status"]', { hasText: "Server updated to Pier 0.0.0-b" });
+      await banner.waitFor();
+
+      // A plain reload would get the same cached page; the banner's Reload asks the network.
+      await reopened.reload({ waitUntil: "networkidle" });
+      expect(await builtFrom(reopened)).toBe(COMMIT_A);
+      await banner.waitFor();
+      // The entry's state (where Back returns to) survives the reload.
+      await reopened.evaluate(`history.replaceState({ ...history.state, t579: "kept" }, "")`);
+      await Promise.all([
+        reopened.waitForNavigation({ waitUntil: "networkidle" }),
+        banner.getByRole("button", { name: "Reload" }).click(),
+      ]);
+      expect(await builtFrom(reopened)).toBe(COMMIT_B);
+      expect(await reopened.evaluate(`history.state?.t579 ?? null`)).toBe("kept");
+      await reopened.locator(`textarea[aria-label="Message ${channel}"]`).waitFor();
+      expect(reopened.url()).toBe(target);
+      expect(await banner.count()).toBe(0);
+    } finally {
+      RELEASE.build = { version: `0.0.0-${COMMIT_A}`, commit: COMMIT_A, built_at: "2026-12-13T10:00:00.000Z" };
+      await context.close();
+    }
+  }, 45_000);
+
   it("recovers from a silently dead WebSocket on foreground resume via 3s ping/pong probe and /api/me check without waiting 45s", async ({ web: { api: apiCall, browser, signIn } }) => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
@@ -1138,6 +1378,31 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await expect.poll(() => clientPingsSeen).toBe(2);
       expect(wsConnections).toBe(2);
     } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  it("shows nothing when the sign-in notices fail to load, and shows them once the network comes back", async ({ web: { browser, database, server, signIn } }) => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const setEnds = (ms: number) => database.db.update(schema.webSessions).set({ expiresAt: new Date(Date.now() + ms) });
+    try {
+      const page = await context.newPage();
+      let block = true;
+      await page.route("**/assets/SignInNotices-*.js", async (route) => {
+        await (block ? route.abort("failed") : route.continue());
+      });
+      await signIn(page);
+      await setEnds(3 * 24 * 60 * 60 * 1_000 - 60_000);
+      await page.goto(`${server.url}/${hashForTarget(channel)}`);
+      await page.reload({ waitUntil: "networkidle" });
+      await page.locator(`textarea[aria-label="Message ${channel}"]`).waitFor();
+      expect(await page.getByText(/Could not load|Your sign-in on this device ends/).count()).toBe(0);
+
+      block = false;
+      await page.evaluate(`window.dispatchEvent(new Event("online"))`);
+      await page.getByRole("status").filter({ hasText: "Your sign-in on this device ends in 3 days." }).waitFor({ timeout: 10_000 });
+    } finally {
+      await setEnds(30 * 24 * 60 * 60 * 1_000);
       await context.close();
     }
   }, 30_000);
