@@ -69,7 +69,7 @@ describe("the Doc pages", () => {
 
   it("take a selection as a quote only when it occurs once in the text as written", () => {
     const content = "Ship **on** Monday.\n\nShip later.\n";
-    expect(checkQuote("  Monday. ", content)).toEqual({ ok: true, quote: "Monday." });
+    expect(checkQuote("  Monday. ", content)).toEqual({ ok: true, quote: "Monday.", start: content.indexOf("Monday.") });
     expect(checkQuote("Ship on Monday", content).ok).toBe(false);
     expect(checkQuote("Ship", content).ok).toBe(false);
     expect(checkQuote(" ", content).ok).toBe(false);

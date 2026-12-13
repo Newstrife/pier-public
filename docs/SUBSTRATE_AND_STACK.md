@@ -4,12 +4,12 @@
 
 ---
 
-## 1. Runtime host: `@botiverse/oar@0.150.0`, used as is
+## 1. Runtime host: `@botiverse/oar@0.151.0`, used as is
 
 ### 1.1 Why Pier builds on OAR, and how it is contained
-- **License**: the npm package `@botiverse/oar@0.150.0` ships a `LICENSE` and `NOTICE` under plain **Apache-2.0**. Only the icons in `assets/brands/` carry third-party trademark notices; Pier draws its own icons or attributes them as required.
+- **License**: the npm package `@botiverse/oar@0.151.0` ships a `LICENSE` and `NOTICE` under plain **Apache-2.0**. Only the icons in `assets/brands/` carry third-party trademark notices; Pier draws its own icons or attributes them as required.
 - **Engineering return**: Pier does not write a driver for each agent CLI. One adapter file drives the runtimes Pier supports, Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`), Pi (`pi`), Kimi Code (`kimi`), DeepSeek Harness (`dsh`) and MiniMax Code (`mcode`, runtime `minimax-code`, one of OAR's community runtimes), out of the many OAR implements. OAR brings installation detection, model listing, refusal of unsupported session options (`refusedSessionOptions`), a typed event stream, and `@botiverse/oar/testing` (`scriptedRuntime`), with which the daemon's state machine is tested with no real CLI and no tokens.
-- **Isolation**: the version is pinned exactly (`"@botiverse/oar": "0.150.0"` in `packages/daemon/package.json`). **No OAR type or value may leave `packages/daemon/src/runtime/oarAdapter.ts`.** The rest of the daemon and the server protocol see only Pier's own types in `packages/daemon/src/runtime/runtimeSession.ts` (`RuntimeDriver`, `RuntimeSession`, `RuntimeEvent`). `tests/architecture.test.ts` enforces that `@botiverse/oar` appears only under `packages/daemon/src/runtime/` (the adapter, and the test helper `testing.ts` that wraps `scriptedRuntime`).
+- **Isolation**: the version is pinned exactly (`"@botiverse/oar": "0.151.0"` in `packages/daemon/package.json`). **No OAR type or value may leave `packages/daemon/src/runtime/oarAdapter.ts`.** The rest of the daemon and the server protocol see only Pier's own types in `packages/daemon/src/runtime/runtimeSession.ts` (`RuntimeDriver`, `RuntimeSession`, `RuntimeEvent`). `tests/architecture.test.ts` enforces that `@botiverse/oar` appears only under `packages/daemon/src/runtime/` (the adapter, and the test helper `testing.ts` that wraps `scriptedRuntime`).
 
 ### 1.2 Six rules for using OAR
 1. **Import adapter subpaths on demand, and remove the heavy optional dependencies**:
@@ -19,7 +19,7 @@
      overrides:
        "@botiverse/oar>@botiverse/bottega": "-"
      ```
-     OAR's two other optional dependencies, `@earendil-works/pi-coding-agent` and `@earendil-works/pi-ai`, stay since the Pi runtime was added: the daemon drives the `pi` CLI the machine's owner installed, and OAR still reads Pi's session files in the daemon with these packages. They add 115 packages and 165 MB to a checkout; with all three removed OAR installed as about 25 packages and 33 MB. The npm package in `packages/runner` leaves them out (unbundled and uninstalled, with `undici`, which only the Pi runtime loads): its daemon imports them from the npm installation of the `pi` on its PATH (`packages/daemon/src/runtime/piPackages.ts`), which holds them at the version that writes the sessions, rather than adding 165 MB to every machine's install. `ignoredOptionalDependencies` does not work for this on pnpm 12.0.0 (the setting is written to the lockfile and the packages are still installed). The same file lists `@botiverse/oar@0.150.0` under `minimumReleaseAgeExclude`, so that pnpm does not hold back the pinned version.
+     OAR's two other optional dependencies, `@earendil-works/pi-coding-agent` and `@earendil-works/pi-ai`, stay since the Pi runtime was added: the daemon drives the `pi` CLI the machine's owner installed, and OAR still reads Pi's session files in the daemon with these packages. They add 115 packages and 165 MB to a checkout; with all three removed OAR installed as about 25 packages and 33 MB. The npm package in `packages/runner` leaves them out (unbundled and uninstalled, with `undici`, which only the Pi runtime loads): its daemon imports them from the npm installation of the `pi` on its PATH (`packages/daemon/src/runtime/piPackages.ts`), which holds them at the version that writes the sessions, rather than adding 165 MB to every machine's install. `ignoredOptionalDependencies` does not work for this on pnpm 12.0.0 (the setting is written to the lockfile and the packages are still installed). The same file lists `@botiverse/oar@0.151.0` under `minimumReleaseAgeExclude`, so that pnpm does not hold back the pinned version.
 2. **Never build the daemon as a Node SEA or a Bun single-file executable**:
    - OAR's process watchdog (`host-watchdog.js`) starts a small guard process with `process.execPath -e`, manages the runtime in its own process group (`detached: true`), and kills the whole group when the daemon dies (even by `kill -9`), because the guard's stdin pipe reaches EOF.
    - In a single-file executable, `nodeEvalExecutable()` returns `null` and the watchdog is **silently disabled**, which leaks orphan processes. **The Pier daemon must run on standard Node.js 24 or later.** Bundling the daemon into JavaScript files that standard `node` runs is fine: the npm package in `packages/runner` does this, and its build keeps OAR out of npm's dependency list so that the optional dependencies are not installed.
@@ -106,7 +106,7 @@ pier/
 ├── packages/
 │   ├── shared/     # Two entries: @pier/shared/protocol (plain types and constants, no dependencies; for the CLI and the web page) and @pier/shared/core (Zod schemas)
 │   ├── server/     # Hono + ws + Drizzle/pg + Git Smart HTTP (agent memory) + static hosting of web/dist; Node runs the .ts sources directly
-│   ├── daemon/     # Standard Node 24 process + @botiverse/oar@0.150.0 adapter (src/runtime/) + 127.0.0.1 proxy + Run supervision
+│   ├── daemon/     # Standard Node 24 process + @botiverse/oar@0.151.0 adapter (src/runtime/) + 127.0.0.1 proxy + Run supervision
 │   ├── cli/        # Node's parseArgs + native fetch; tsdown builds one dependency-free ESM file (cold start < 50 ms)
 │   ├── runner/     # The npm package for a machine: the pier command and the daemon, built with tsdown
 │   └── web/        # React 19 + Vite SPA + Tailwind v4 + CodeMirror 6

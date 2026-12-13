@@ -15,13 +15,12 @@ import {
   describeEmptyActivityFilter,
   filterActivityRows,
   groupActivityRows,
-  isDefaultActivityFilter,
   stepActivityTarget,
   type ActivityFilter,
   type ActivityKindFilter,
   type HarbourWatchLog,
 } from "../activityFeed.ts";
-import { activityOverview, buildActivityRows } from "../liveActivity.ts";
+import { buildActivityRows, countRequests } from "../liveActivity.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { ACTIVITY_HASH, hashForTarget, INBOX_HASH } from "../routes.ts";
@@ -39,7 +38,7 @@ import {
 } from "./bits.tsx";
 import { ActivityRequestRow } from "./ActivityRequestRow.tsx";
 import { ActivityRow } from "./ActivityRow.tsx";
-import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useDocs, useNow } from "./session.ts";
+import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow } from "./session.ts";
 import { usePane } from "./PaneContext.ts";
 
 export interface ActivityProps {
@@ -81,13 +80,12 @@ function WorkingAgents({ log }: { readonly log: HarbourWatchLog }) {
 }
 
 /**
- * Live work comes first. Only the remaining history is grouped by calendar day.
+ * What waits on the reader comes first; below it, what is new, by calendar day. Where each Task stands is the
+ * Board's to show (T-547).
  */
 export function Activity({ taskRef }: ActivityProps) {
   const activity = useActivity();
   const { sources, actors: actorsQuery, runs: runsQuery, open, waiting, wakes } = useLiveWork();
-  const docs = useDocs().data?.docs;
-  const [backlogOpen, setBacklogOpen] = useState(false);
   const checkOlderDocs = activity.hasNextPage && (activity.data?.pages[0]?.docs?.needs_me ?? 0) > 0;
   const olderDocs = useDocInbox(checkOlderDocs);
   const unreadDocs = olderDocs.data;
@@ -136,24 +134,18 @@ export function Activity({ taskRef }: ActivityProps) {
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const rows = useMemo(
     () => buildActivityRows({
-      pages: activity.data?.pages ?? [], work: sources, docs,
+      pages: activity.data?.pages ?? [], work: sources,
       unreadDocs: checkOlderDocs ? unreadDocs?.entries : undefined,
-      openTaskRef: taskRef, now: nowMs, zone: displayTimeZone,
+      openTaskRef: taskRef, selected, now: nowMs, zone: displayTimeZone,
     }).map((row) => row.target === selected ? { ...row, selected: true } : row),
-    [activity.data, sources, docs, checkOlderDocs, unreadDocs, taskRef, selected, nowMs, displayTimeZone],
+    [activity.data, sources, checkOlderDocs, unreadDocs, taskRef, selected, nowMs, displayTimeZone],
   );
-  const overview = activityOverview(rows, filter.kind);
-  const requestCount = overview.find(({ id }) => id === "requests")!.count;
+  const requestCount = countRequests(rows, filter.kind);
   const requestError = waiting.isError || waiting.data?.truncated === true || (checkOlderDocs && olderDocs.isError);
   const requestsReady = !requestError && !activity.isError && activity.data !== undefined &&
     waiting.data !== undefined && (!checkOlderDocs || unreadDocs !== undefined);
   const incomplete = requestError || open.isError || runsQuery.isError || wakes.isError || actorsQuery.isError || open.data?.truncated === true;
   const ready = open.data !== undefined && sources.runs !== undefined && sources.wakes !== undefined && sources.agents !== undefined;
-  const selectedBacklog = rows.some((row) => row.group === "backlog" && row.selected);
-  useLayoutEffect(() => {
-    if (selectedBacklog) setBacklogOpen(true);
-  }, [selectedBacklog, selected]);
-  const showBacklog = backlogOpen || filter.onlyAttention;
   const latestPage = activity.data?.pages[activity.data.pages.length - 1];
   const headerSummary = useMemo(
     () =>
@@ -180,8 +172,8 @@ export function Activity({ taskRef }: ActivityProps) {
     [filteredRows, nowMs, displayTimeZone],
   );
   const visibleTargets = useMemo(
-    () => dayGroups.flatMap((group) => group.key === "backlog" && !showBacklog ? [] : group.rows.map((row) => row.target)),
-    [dayGroups, showBacklog],
+    () => dayGroups.flatMap((group) => group.rows.map((row) => row.target)),
+    [dayGroups],
   );
 
   const openRowVisible = selected !== undefined && visibleTargets.includes(selected);
@@ -243,14 +235,12 @@ export function Activity({ taskRef }: ActivityProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [focusRow, selected, visibleTargets, show, hasRightPane]);
 
-  const hasActiveFilter = !isDefaultActivityFilter(filter);
-  const hasOlder = activity.hasNextPage && !filter.focus;
+  const onlyRequests = filter.onlyRequests === true;
+  const hasOlder = activity.hasNextPage && !onlyRequests;
   const requests = dayGroups.find((group) => group.key === "requests")?.rows ?? [];
-  const onlyRequests = filter.focus === "requests";
+  const timeline = dayGroups.filter((group) => group.key !== "requests");
   const compact = !requestsReady || requestCount > 3;
   const countText = requestsReady ? String(requestCount) : requestCount > 0 ? `${requestCount}+` : "…";
-  const toggleFocus = (focus: ActivityFilter["focus"]) =>
-    setFilter((current) => ({ ...current, onlyAttention: false, focus: current.focus === focus ? undefined : focus }));
 
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -296,8 +286,8 @@ export function Activity({ taskRef }: ActivityProps) {
                 <button
                   type="button"
                   aria-pressed={filter.onlyAttention}
-                  title="Show unread items and items waiting on your answer, approval, or review"
-                  onClick={() => setFilter((current) => ({ ...current, focus: undefined, onlyAttention: !current.onlyAttention }))}
+                  title={filter.onlyAttention ? "Also show what you have read" : "Show only unread items and items waiting on your answer, approval, or review"}
+                  onClick={() => setFilter((current) => ({ ...current, onlyRequests: false, onlyAttention: !current.onlyAttention }))}
                   className={`inline-flex h-6 items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-xs font-medium transition-colors ${
                     filter.onlyAttention
                       ? "bg-ink-900 text-white shadow-xs hover:bg-ink-800 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white"
@@ -330,9 +320,9 @@ export function Activity({ taskRef }: ActivityProps) {
                 </span>
                 <button
                   type="button"
-                  aria-label={onlyRequests ? "Show all groups" : `Show only Waiting on you (${countText})`}
+                  aria-label={onlyRequests ? "Show all activity" : `Show only Waiting on you (${countText})`}
                   className={`${OUTLINE_BUTTON} max-[360px]:ml-auto`}
-                  onClick={() => toggleFocus("requests")}
+                  onClick={() => setFilter((current) => ({ ...current, onlyRequests: !onlyRequests }))}
                 >
                   {onlyRequests ? "Show all" : "Show only"}
                 </button>
@@ -346,58 +336,36 @@ export function Activity({ taskRef }: ActivityProps) {
               )}
             </section>
             {!onlyRequests && (
-              <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="px-0.5 text-[15px] font-semibold text-ink-800 dark:text-ink-200">Other activity</h2>
-                <div role="group" aria-label="Filter live activity" className="flex flex-wrap gap-1.5 @max-[34rem]:w-full">
-                  {overview.map(({ id, title, count }) => id === "requests" ? null : (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-label={`${title} (${ready ? count : "…"})`}
-                      aria-pressed={filter.focus === id}
-                      title={id === "running" ? "Counts conversations with active Runs, including Tasks still waiting for a reply." : undefined}
-                      onClick={() => toggleFocus(id)}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-ink-100 px-2 py-1 text-xs font-medium whitespace-nowrap text-ink-600 transition-colors hover:bg-ink-200 aria-pressed:bg-ink-900 aria-pressed:text-white dark:bg-ink-800 dark:text-ink-200 dark:hover:bg-ink-700 dark:aria-pressed:bg-ink-100 dark:aria-pressed:text-ink-900"
-                    >
-                      {title} <span className="font-semibold tabular-nums">{ready ? count : "–"}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <h2 className="mt-5 mb-3 px-0.5 text-[15px] font-semibold text-ink-800 dark:text-ink-200">
+                {filter.onlyAttention ? "Unread" : "Other activity"}
+              </h2>
             )}
-            {dayGroups.length === 0 && !activity.isError && (
+            {!onlyRequests && timeline.length === 0 && !activity.isError && (
               <div className={EMPTY_LIST}>
                 {requestError ? "Some requests could not be loaded." : activity.isPending || !requestsReady || (!ready && !incomplete)
                   ? "Loading…" : describeEmptyActivityFilter(filter)}
-                {hasActiveFilter && (!onlyRequests || filter.kind !== "all") && (
+                {(filter.onlyAttention || filter.kind !== "all") && (
                   <div className="mt-3">
-                    <button type="button" className={OUTLINE_BUTTON} onClick={() => setFilter(DEFAULT_ACTIVITY_FILTER)}>Show all activity</button>
+                    <button
+                      type="button"
+                      className={OUTLINE_BUTTON}
+                      onClick={() => setFilter((current) => current.onlyAttention ? { ...current, onlyAttention: false } : { ...current, kind: "all" })}
+                    >
+                      {filter.onlyAttention ? "Show read" : "Show all types"}
+                    </button>
                   </div>
                 )}
               </div>
             )}
             <div className="space-y-4">
-              {dayGroups.map((group) => group.key === "requests" ? null : (
+              {timeline.map((group) => (
                 <section key={group.key} aria-label={group.label} data-activity-day={group.label}>
-                  <h2 className="px-1 text-sm font-semibold text-ink-800 select-none dark:text-ink-200">
-                    {group.key === "backlog" && !filter.onlyAttention ? (
-                      <button
-                        type="button"
-                        aria-expanded={showBacklog}
-                        className="flex w-full items-center gap-2 rounded-md py-1 text-left tabular-nums hover:text-ink-950 dark:hover:text-white"
-                        onClick={() => setBacklogOpen(!showBacklog)}
-                      >
-                        <span aria-hidden>{showBacklog ? "▾" : "▸"}</span> Backlog {group.rows.length}
-                      </button>
-                    ) : group.label}
-                  </h2>
-                  {(group.key !== "backlog" || showBacklog) && (
-                    <ul className={`mt-2 ${LIST_PANEL}`}>
-                      {group.rows.map((row) => (
-                        <ActivityRow key={row.id} row={row} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
-                      ))}
-                    </ul>
-                  )}
+                  <h2 className="px-1 text-sm font-semibold text-ink-800 select-none dark:text-ink-200">{group.label}</h2>
+                  <ul className={`mt-2 ${LIST_PANEL}`}>
+                    {group.rows.map((row) => (
+                      <ActivityRow key={row.id} row={row} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
+                    ))}
+                  </ul>
                 </section>
               ))}
             </div>

@@ -192,13 +192,13 @@ process.exit(1);
     expect(typeof driver.listModels).toBe("function");
   });
 
-  it("loads the MiniMax Code adapter, a community runtime the runner package bundles, which cannot list its models", async () => {
+  it("loads the MiniMax Code adapter, a community runtime the runner package bundles, which lists its models", async () => {
+    // Not called here: listing starts the machine's own mcode.
     const driver = await loadRuntimeDriver("minimax-code");
     expect(typeof driver.open).toBe("function");
-    // Installed or not, it has no list to give: its agents use mcode's own default.
+    expect(typeof driver.listModels).toBe("function");
     const { createMiniMaxCodeRuntime } = await import("@botiverse/oar/community/minimax-code");
-    expect(createMiniMaxCodeRuntime().listModels).toBeUndefined();
-    expect((await driver.listModels?.(process.cwd()))?.status).toBe("unavailable");
+    expect(typeof createMiniMaxCodeRuntime().listModels).toBe("function");
   });
 
   it("opens MiniMax Code, new or resumed, with Pier's prompt and none of the options it refuses", async () => {

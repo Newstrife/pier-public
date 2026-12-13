@@ -14,9 +14,11 @@ import { unified } from "unified";
 
 import { docStructure, type DocCommentAnchorDto } from "@pier/shared/protocol";
 
+import { indexDocText, type DocText } from "./docText.ts";
+
 const parser = unified().use(remarkParse).use(remarkGfm);
 
-interface MdastNode {
+export interface MdastNode {
   readonly type: string;
   readonly depth?: number;
   readonly value?: string;
@@ -67,6 +69,7 @@ export interface DocTocItem {
 }
 
 export interface DocOutline {
+  readonly text: DocText;
   /** Every top-level `h1`–`h6` heading in reading order. */
   readonly headings: readonly DocHeading[];
   /** Filtered `h1`–`h3` entries for the Table of Contents. */
@@ -133,10 +136,8 @@ const ATX_HEADING_SLICE = /^#{1,6}[ \t]+(.+?)[ \t#]*$/m;
 
 /** Extracts top-level headings and builds the Table of Contents for a Doc's Markdown. */
 export function extractDocOutline(content: string): DocOutline {
-  if (content.trim() === "") {
-    return { headings: [], toc: [], showToc: false, omittedLeadingH1Slug: null };
-  }
   const root = parser.parse(content) as unknown as MdastNode;
+  const text = indexDocText(content, root);
   const usedSlugs = new Set<string>();
   const headings: DocHeading[] = [];
 
@@ -170,7 +171,7 @@ export function extractDocOutline(content: string): DocOutline {
   const filtered = omitFirstH1 ? topH1To3.slice(1) : topH1To3;
 
   if (filtered.length === 0) {
-    return { headings, toc: [], showToc: false, omittedLeadingH1Slug };
+    return { text, headings, toc: [], showToc: false, omittedLeadingH1Slug };
   }
 
   const minDepth = filtered.reduce((min, h) => Math.min(min, h.depth), 3);
@@ -184,6 +185,7 @@ export function extractDocOutline(content: string): DocOutline {
   }));
 
   return {
+    text,
     headings,
     toc,
     showToc: toc.length >= 3,
@@ -478,6 +480,8 @@ export function indexDocHastTree(
 }
 
 export interface DocReadingScope {
+  readonly text: DocText;
+  blockById(id: string | undefined): IndexedDocBlock | undefined;
   readonly plugin: () => (tree: DocHastNode) => void;
   headingFor(node: object | undefined): DocHeading | undefined;
   blockFor(node: object | undefined): IndexedDocBlock | undefined;
@@ -495,6 +499,8 @@ export function createDocReadingScope(
     blocks: [],
   };
   return {
+    text: outline.text,
+    blockById: (id) => id === undefined ? undefined : latest.blocks.find((block) => block.blockId === id),
     plugin: () => (tree: DocHastNode) => {
       latest = indexDocHastTree(tree, outline, openComments);
     },

@@ -3070,7 +3070,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
     }
   }, 45_000);
 
-  it("lists participated threads, Tasks, and Docs in Activity (keeping read discussions reachable in 2 clicks and grading the sidebar badge per T-43) (T-112)", async ({ web }) => {
+  it("lists participated threads, Tasks, and Docs in Activity (keeping read discussions reachable in 3 clicks and grading the sidebar badge per T-43) (T-112)", async ({ web }) => {
     const { api: callApi, browser, database, server, signIn, workspace } = web;
     // Clear pre-existing unread noise from earlier tests in this file so the Activity badge starts from a clean slate.
     await callApi("POST", "/api/inbox/read", { kind: "task" });
@@ -3221,7 +3221,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
       await page.locator('section[data-activity-day="Today"]').first().waitFor();
       expect(await page.locator(`a[data-activity-target="${browsedThread}"]`).count()).toBe(0);
-      expect(await page.locator(`a[data-activity-target="${readThread}"]`).count()).toBe(1);
+      // Only what is new or waits on the reader by default (T-547).
+      expect(await page.locator(`a[data-activity-target="${readThread}"]`).count()).toBe(0);
       expect(await page.locator(`a[data-activity-target="${activeThread}"]`).count()).toBe(1);
       expect(await page.locator(`a[data-activity-target="${approvalTaskRef}"]`).count()).toBe(1);
       expect(await page.locator(`a[data-activity-target="${editedDocRef}"]`).count()).toBe(1);
@@ -3241,12 +3242,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await page.locator(`a[data-activity-target="${activeThread}"]`).count()).toBe(0);
       await filterGroup.getByRole("button", { name: "All", exact: true }).click();
 
-      await unreadToggle.click();
-      expect(await page.locator(`a[data-activity-target="${readThread}"]`).count()).toBe(0);
-      expect(await page.locator(`a[data-activity-target="${activeThread}"]`).count()).toBe(1);
-      expect(await page.locator(`a[data-activity-target="${approvalTaskRef}"]`).count()).toBe(1);
-      expect(await page.locator(`a[data-activity-target="${editedDocRef}"]`).count()).toBe(1);
-
+      expect(await unreadToggle.getAttribute("aria-pressed")).toBe("true");
       await page.keyboard.press("j");
       expect(await page.evaluate("document.activeElement?.getAttribute('data-activity-target')")).toBeTruthy();
       const firstFocused = await page.evaluate("document.activeElement?.getAttribute('data-activity-target')");
@@ -3258,12 +3254,15 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
       await unreadToggle.click();
       expect(await page.locator(`a[data-activity-target="${readThread}"]`).count()).toBe(1);
+      expect(await page.locator(`a[data-activity-target="${activeThread}"]`).count()).toBe(1);
+      expect(await page.locator(`a[data-activity-target="${approvalTaskRef}"]`).count()).toBe(1);
+      expect(await page.locator(`a[data-activity-target="${editedDocRef}"]`).count()).toBe(1);
 
       const desktopCheck = (await page.evaluate(INSPECT_VIEWPORT_SCRIPT)) as ViewportCheckResult;
       expect(desktopCheck.docScrollWidth).toBeLessThanOrEqual(1280);
       expect(desktopCheck.overflowingContainers).toEqual([]);
 
-      // Click 2: return to yesterday's already-read thread in 2 clicks from anywhere.
+      // Click 3: return to yesterday's already-read thread in 3 clicks from anywhere (Activity, show read, the row).
       await page.locator(`a[data-activity-target="${readThread}"]`).click();
       await page.locator('section[aria-label^="Thread"]').getByText("已确认并归档。").waitFor();
 
@@ -3291,17 +3290,20 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.keyboard.press("Escape");
       await taskPane.waitFor({ state: "detached" });
 
-      // Filtering to unread threads now renders the tailored empty state with a one-click reset to All.
+      // Filtering to unread threads now renders the tailored empty state with a one-click way to what was read.
       await page.getByRole("group", { name: "Filter activity by type" }).getByRole("button", { name: "Threads", exact: true }).click();
-      await page.getByRole("button", { name: /Unread & waiting/ }).click();
+      // Showing what was read lasts while the page stays open; switch back to only what is new.
+      const unreadOnly = page.getByRole("button", { name: /Unread & waiting/ });
+      expect(await unreadOnly.getAttribute("aria-pressed")).toBe("false");
+      await unreadOnly.click();
       await page.getByText("No unread threads in loaded activity.").waitFor();
-      await page.getByRole("button", { name: "Show all activity" }).click();
+      await page.getByRole("button", { name: "Show read" }).click();
       expect(await page.locator(`a[data-activity-target="${readThread}"]`).count()).toBe(1);
     } finally {
       await desktopContext.close();
     }
 
-    // Mobile 375x812: 2 taps from drawer `#/` -> `Activity` -> yesterday's already-read discussion, zero horizontal overflow.
+    // Mobile 375x812: 3 taps from drawer `#/` -> `Activity` -> `Unread & waiting` off -> yesterday's already-read discussion, zero horizontal overflow.
     const mobileContext = await browser.newContext({
       serviceWorkers: "block",
       viewport: { width: 375, height: 812 },
@@ -3328,6 +3330,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(mFilterGroupBox!.height).toBeLessThanOrEqual(28);
       expect(Math.abs(mFilterGroupBox!.height - mUnreadBtnBox!.height)).toBeLessThanOrEqual(1);
       const mReadRow = mPage.locator(`a[data-activity-target="${readThread}"]`);
+      await mUnreadBtn.tap();
       await mReadRow.waitFor();
       expect((await mReadRow.boundingBox())?.height).toBeGreaterThanOrEqual(44);
       const mCheck = (await mPage.evaluate(INSPECT_VIEWPORT_SCRIPT)) as ViewportCheckResult;

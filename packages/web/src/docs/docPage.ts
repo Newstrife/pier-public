@@ -1,6 +1,14 @@
 /** What the Doc pages decide without touching the page: comment threads, quotes, and conflict choices. */
 
-import type { DocBlockDto, DocCommentDto, DocCommentsResponse, DocConflict, DocConflictResolution, DocDto } from "@pier/shared/protocol";
+import {
+  MAX_DOC_COMMENT_LENGTH,
+  type DocBlockDto,
+  type DocCommentDto,
+  type DocCommentsResponse,
+  type DocConflict,
+  type DocConflictResolution,
+  type DocDto,
+} from "@pier/shared/protocol";
 
 import { isImeComposing, type KeyEventLike } from "../keyboard.ts";
 import type { DocEditDraft } from "./docEditDrafts.ts";
@@ -37,22 +45,19 @@ export function hasPendingDocComments({ comments, unseen_comments }: DocComments
   );
 }
 
-export type QuoteCheck = { readonly ok: true; readonly quote: string } | { readonly ok: false; readonly reason: string };
+export type QuoteCheck = { readonly ok: true; readonly quote: string; readonly start: number } | { readonly ok: false; readonly reason: string };
 
-/**
- * Whether text selected on the page can be quoted from the Doc's Markdown: the
- * server takes a quote only when it occurs exactly once there. What the page
- * shows is rendered, so a selection across formatting may not be in the text as written.
- */
+/** Check the exact Markdown slice again at submission in case a collaborator changed the Doc. */
 export function checkQuote(selected: string, content: string): QuoteCheck {
   const quote = selected.trim();
   if (quote === "") return { ok: false, reason: "Select the text the comment is about." };
+  if (quote.length > MAX_DOC_COMMENT_LENGTH) return { ok: false, reason: "The quote is too long. Select a shorter passage." };
   const at = content.indexOf(quote);
   if (at === -1) {
-    return { ok: false, reason: "The selection is not in the Doc as written, perhaps because of formatting. Select less, within one paragraph." };
+    return { ok: false, reason: "The quoted text has changed. Select the passage again." };
   }
   if (content.indexOf(quote, at + 1) !== -1) return { ok: false, reason: "The selection occurs more than once in the Doc. Select more of the text around it." };
-  return { ok: true, quote };
+  return { ok: true, quote, start: at };
 }
 
 export type ConflictChoice = "theirs" | "yours";

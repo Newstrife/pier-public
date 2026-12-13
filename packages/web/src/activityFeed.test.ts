@@ -17,7 +17,6 @@ import {
   groupActivityRows,
   groupActivityRowsByDay,
   isActivityCaughtUp,
-  isDefaultActivityFilter,
   stepActivityTarget,
   summarizeActivityRows,
   type ActivityRowView,
@@ -345,6 +344,7 @@ describe("filterActivityRows, summarizeActivityRows, and header/empty copy", () 
       id: "3",
       kind: "task",
       target: "T-109",
+      group: "requests",
       waitsOnMe: true,
       needsMyAction: true,
       highlighted: true,
@@ -360,20 +360,20 @@ describe("filterActivityRows, summarizeActivityRows, and header/empty copy", () 
 
     const rows = [unreadThread, readThread, waitingTask, openReadTask, readDoc];
 
-    expect(isDefaultActivityFilter(DEFAULT_ACTIVITY_FILTER)).toBe(true);
+    // By default Activity lists only what is new or waits on the reader (T-547); one switch brings back the rest.
     expect(filterActivityRows(rows, DEFAULT_ACTIVITY_FILTER).map((row) => row.target)).toEqual([
+      "#dev:10",
+      "T-109",
+      "T-108",
+    ]);
+    expect(filterActivityRows(rows, { kind: "all", onlyAttention: false }).map((row) => row.target)).toEqual([
       "#dev:10",
       "#dev:8",
       "T-109",
       "T-108",
       "D-2",
     ]);
-
-    expect(filterActivityRows(rows, { kind: "all", onlyAttention: true }).map((row) => row.target)).toEqual([
-      "#dev:10",
-      "T-109",
-      "T-108",
-    ]);
+    expect(filterActivityRows(rows, { ...DEFAULT_ACTIVITY_FILTER, onlyRequests: true }).map((row) => row.target)).toEqual(["T-109"]);
     expect(filterActivityRows(rows, { kind: "task", onlyAttention: true }).map((row) => row.target)).toEqual([
       "T-109",
       "T-108",
@@ -425,10 +425,10 @@ describe("filterActivityRows, summarizeActivityRows, and header/empty copy", () 
     expect(describeActivityHeaderSummary([])).toBeUndefined();
 
     expect(describeEmptyActivityFilter({ kind: "all", onlyAttention: true })).toBe(
-      "Nothing unread or waiting on you in loaded activity.",
+      "Nothing unread in loaded activity.",
     );
     expect(describeEmptyActivityFilter({ kind: "task", onlyAttention: true })).toBe(
-      "No unread or waiting Tasks in loaded activity.",
+      "No unread Tasks in loaded activity.",
     );
     expect(describeEmptyActivityFilter({ kind: "doc", onlyAttention: false })).toBe(
       "No Docs in loaded activity yet.",
@@ -705,9 +705,13 @@ describe("requests in Activity", () => {
     const entries = activityWithRequests([], [request], "ada", [], [review, review]);
     const rows = entries.map((entry) => describeActivityRow(entry, { myHandle: "ada", workingByConversationId: new Map() }));
     const thread = sampleRow({ id: "thread", kind: "thread", target: "#general:4" });
-    const groups = groupActivityRows([thread, ...rows], new Date(thread.timestamp!), "UTC");
+    // The rest is one timeline, newest first, whatever order the rows came in (Tasks come from the Board's list).
+    const older = sampleRow({ id: "older", kind: "task", target: "T-3", timestamp: "2026-12-08T09:00:00.000Z" });
+    const newer = sampleRow({ id: "newer", kind: "doc", target: "D-5", timestamp: "2026-12-08T15:00:00.000Z" });
+    const undated = sampleRow({ id: "undated", kind: "thread", target: "#general:1", timestamp: null });
+    const groups = groupActivityRows([undated, older, thread, ...rows, newer], new Date(thread.timestamp!), "UTC");
     expect(groups.map((group) => [group.label, group.rows.map((row) => row.target)])).toEqual([
-      ["Waiting on you", ["T-7", "D-4"]], ["Today", ["#general:4"]],
+      ["Waiting on you", ["T-7", "D-4"]], ["Today", ["D-5", "#general:4", "T-3"]], ["Earlier", ["#general:1"]],
     ]);
     expect(summarizeActivityRows(rows).actionable).toBe(2);
   });

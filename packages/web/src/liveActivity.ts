@@ -1,19 +1,18 @@
 /** Combine the current work with the paginated history without reading any conversation. */
-import type { DocDto, InboxEntry, InboxResponse, QueuedWakeDto } from "@pier/shared/protocol";
+import type { InboxEntry, InboxResponse, QueuedWakeDto } from "@pier/shared/protocol";
 
 import {
   activeRunsByConversationId,
   activityWithRequests,
   describeActivityRow,
   flattenActivityPages,
-  matchesLiveGroup,
   type ActivityChip,
   type ActivityKindFilter,
   type ActivityRowView,
 } from "./activityFeed.ts";
 import { describeRequest } from "./activityRequests.ts";
 import { WAKE_WAIT_LABEL } from "./runs/activity.ts";
-import { arrangeBoard, LIVE_GROUPS, type BoardSources, type TaskCard } from "./tasks/board.ts";
+import { arrangeBoard, type BoardSources, type TaskCard } from "./tasks/board.ts";
 import { prLabel, returnLabel, waitAge } from "./tasks/liveLabels.ts";
 
 type Work = Omit<BoardSources, "closed" | "me"> & { readonly me: string };
@@ -21,9 +20,10 @@ type Work = Omit<BoardSources, "closed" | "me"> & { readonly me: string };
 interface ActivitySources {
   readonly pages: readonly InboxResponse[];
   readonly work: Work;
-  readonly docs?: readonly DocDto[] | undefined;
   readonly unreadDocs?: readonly InboxEntry[] | undefined;
   readonly openTaskRef?: string | undefined;
+  /** The conversation open beside the list (a Task's reference, a thread's target): its row stays while it is open. */
+  readonly selected?: string | undefined;
   readonly now: number;
   readonly zone: string;
 }
@@ -35,7 +35,8 @@ const queuedChip = (wake: Pick<QueuedWakeDto, "reason" | "agent_handle">): Activ
 
 function taskChips(card: TaskCard, row: ActivityRowView, now: number, zone: string): ActivityChip[] {
   const { task, queued, heldUpBy, scheduledWakes, unattended } = card;
-  const chips = task.status === "waiting" ? [...row.chips] : [];
+  // A Task's status shows as a chip now that no group names it; in progress goes without saying.
+  const chips = task.status === "in_progress" ? [] : [...row.chips];
   const age = waitAge(task, now);
   if (age && chips[0]) chips[0] = { ...chips[0], label: `${chips[0].label} · ${age}` };
   if (heldUpBy.length) chips.push({ label: `Needs ${heldUpBy.join(", ")} first`, tone: "sea" });
@@ -54,7 +55,7 @@ function taskChips(card: TaskCard, row: ActivityRowView, now: number, zone: stri
   return chips;
 }
 
-export function buildActivityRows({ pages, work, docs, unreadDocs, openTaskRef, now, zone }: ActivitySources): ActivityRowView[] {
+export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, selected, now, zone }: ActivitySources): ActivityRowView[] {
   const history = activityWithRequests(flattenActivityPages(pages), work.open, work.me, work.inbox, unreadDocs);
   // A Task in the Task list stands as the Board shows it, even when a history page is older or newer (T-416):
   // the history adds only its preview, read state and time. A Task outside the list keeps what the history says.
@@ -63,7 +64,6 @@ export function buildActivityRows({ pages, work, docs, unreadDocs, openTaskRef, 
     const task = entry.conversation.kind === "task" ? open.get(entry.conversation.id) : undefined;
     return [entry.conversation.id, task ? { ...entry, task } : entry];
   }));
-  const unread = new Map(work.inbox.map((entry) => [entry.conversation.id, entry]));
   const working = new Map(activeRunsByConversationId(work.runs ?? []));
   const queued = new Map<string, QueuedWakeDto>();
   const rows = new Map<string, ActivityRowView>();
@@ -71,13 +71,17 @@ export function buildActivityRows({ pages, work, docs, unreadDocs, openTaskRef, 
     myHandle: work.me, workingByConversationId: working, openTaskRef, timeZone: zone,
   });
 
-  // Start with the Board's order. Loading older pages fills in previews without moving a live row.
+  // The Board's cards lend a Task its live chips. Only a request is listed whatever its read state; any other
+  // Task comes in through the history, or by being unread when it is older than the loaded pages (T-547). One
+  // still open beside the list stays, so answering an old request does not pull its row out from under the reader.
   for (const { id: group, cards } of arrangeBoard({ ...work, closed: [] })) {
-    if (group === "closed" || group === "todo" || group === "in_progress") continue;
+    if (group === "closed") continue;
     for (const card of cards) {
       const { task } = card;
       const id = task.workroom_conversation_id;
       const loaded = entries.get(id);
+      const beside = task.ref.toUpperCase() === selected?.toUpperCase();
+      if (group !== "requests" && !loaded && !card.inbox?.unread && !beside) continue;
       if (card.working && !working.has(id) && task.active_run) working.set(id, `@${task.active_run.agent_handle} is working`);
       const row = describe(loaded ?? {
         conversation: { id, kind: "task", name: null, target: task.ref },
@@ -86,41 +90,25 @@ export function buildActivityRows({ pages, work, docs, unreadDocs, openTaskRef, 
         unread: card.inbox?.unread ?? 0, unread_capped: card.inbox?.unread_capped ?? false, mentioned: card.inbox?.mentioned ?? false,
       });
       const request = group === "requests" ? describeRequest(task, work.me, now) : undefined;
-      rows.set(id, { ...row, group, request, chips: taskChips(card, row, now, zone) });
+      rows.set(id, { ...row, group: group === "requests" ? group : undefined, request, chips: taskChips(card, row, now, zone) });
     }
   }
 
-  // A Run can be in an already-read thread or Doc, or outside the viewer's followed history.
-  // Hidden conversations have no target. An idle process alone contributes nothing.
-  for (const item of [...(work.runs ?? []), ...(work.queued ?? [])]) {
-    const conversation = item.conversation;
-    if (!conversation || ("status" in item && item.status === "idle")) continue;
-    const { id, kind } = conversation;
-    if ("reason" in item && !working.has(id) && !queued.has(id)) queued.set(id, item);
-    if (rows.has(id) || entries.has(id)) continue;
-    const badge = unread.get(id);
-    const doc = kind === "doc" ? docs?.find((candidate) => candidate.conversation_id === id) : undefined;
-    entries.set(id, {
-      conversation, last_chat_at: null, unread: 0, unread_capped: false, mentioned: false,
-      ...badge,
-      ...(doc && !badge?.doc ? { doc: { ...doc, needs_me: false }, home: doc.home?.target, private: doc.home?.kind === "private" } : {}),
-    });
+  // A queued wake marks the row it belongs to. A Run or wake alone adds no row: Activity lists what is new.
+  for (const wake of work.queued ?? []) {
+    const id = wake.conversation?.id;
+    if (id !== undefined && !working.has(id) && !queued.has(id)) queued.set(id, wake);
   }
   for (const [id, entry] of entries) {
     if (rows.has(id)) continue;
     const row = describe(entry);
     const wake = queued.get(id);
-    rows.set(id, wake ? {
-      ...row, group: row.needsMyAction ? "requests" : "waiting", chips: [...row.chips, queuedChip(wake)],
-    } : row);
+    rows.set(id, wake ? { ...row, chips: [...row.chips, queuedChip(wake)] } : row);
   }
   return [...rows.values()];
 }
 
-/** Count conversations, including a running check-in even if its row belongs to a question. */
-export function activityOverview(rows: readonly ActivityRowView[], kind: ActivityKindFilter) {
-  const scoped = kind === "all" ? rows : rows.filter((row) => row.kind === kind);
-  return LIVE_GROUPS.map((group) => ({
-    ...group, count: scoped.filter((row) => matchesLiveGroup(row, group.id)).length,
-  }));
+/** How many wait on the reader within the selected type. */
+export function countRequests(rows: readonly ActivityRowView[], kind: ActivityKindFilter): number {
+  return rows.filter((row) => row.group === "requests" && (kind === "all" || row.kind === kind)).length;
 }

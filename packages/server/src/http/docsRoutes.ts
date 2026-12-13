@@ -42,7 +42,7 @@ import { requireOwnerWebSession } from "../auth/permissions.ts";
 import { findListedHome } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { createDoc, editDoc, submitDoc, updateDoc } from "../docs/changeDoc.ts";
-import { createComment, listComments, markDocRead, publishReview, updateComment } from "../docs/comments.ts";
+import { createComment, getCommentChange, listComments, markDocRead, publishReview, updateComment } from "../docs/comments.ts";
 import { getDocContent, listDocs } from "../docs/docView.ts";
 import {
   discardDocPublicationDraft,
@@ -190,6 +190,13 @@ export function serveDocs(
     onDocChanged?.();
     const response: PublishDocReviewResponse = { comments: review.comments, ...notWoken };
     return c.json(response);
+  });
+
+  app.get("/api/docs/:ref/comments/:number/change", async (c) => {
+    requireOwnerWebSession(c.var.actor, "Only the signed-in owner can compare earlier passages in a Doc.");
+    const number = Number(c.req.param("number"));
+    if (!Number.isSafeInteger(number) || number < 1) throw new InvalidRequestError("Name a comment by its number.");
+    return c.json(await getCommentChange(db, c.var.actor.id, c.req.param("ref"), number));
   });
 
   app.patch("/api/docs/:ref/comments/:number", async (c) => {

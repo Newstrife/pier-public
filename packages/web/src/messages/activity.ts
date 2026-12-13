@@ -20,6 +20,7 @@ import {
   formatHourMinute,
   sameCalendarDay,
 } from "../time.ts";
+import { parseReleaseAnnouncement, type ReleaseAnnouncement } from "./releaseAnnouncement.ts";
 import { parseProjection, type ParsedProjection } from "./taskCard.ts";
 import { parseTaskWait, type TaskWait } from "./taskWait.ts";
 
@@ -59,6 +60,7 @@ export interface ProjectionEntry {
 export interface EventEntry {
   readonly kind: "event";
   readonly message: MessageDto;
+  readonly release?: ReleaseAnnouncement | undefined;
   readonly wait?: TaskWait | undefined;
   readonly failure?: "retrying" | "stopped" | undefined;
 }
@@ -229,6 +231,16 @@ export function projectedTaskRefBatches(messages: readonly MessageDto[]): (reado
     const ref = message.task_ref ?? parseProjection(message.content, undefined).ref;
     if (ref !== undefined) refs.add(ref.toUpperCase());
   }
+  return taskRefBatches(refs);
+}
+
+/** An expanded release only needs titles for Tasks missing from the timeline's existing queries. */
+export function releaseTaskRefBatches(tasks: ReleaseAnnouncement["tasks"]): (readonly string[])[] {
+  return taskRefBatches(new Set(tasks.filter((task) => task.title === undefined).map((task) => task.ref)));
+}
+
+/** Projections and expanded releases share the same query for the same set of Tasks. */
+function taskRefBatches(refs: ReadonlySet<string>): (readonly string[])[] {
   const all = [...refs].toSorted((a, b) => (taskNumberOf(a) ?? 0) - (taskNumberOf(b) ?? 0));
   const batches: string[][] = [];
   for (let index = 0; index < all.length; index += MAX_TASK_REFS_QUERIED) {
@@ -500,7 +512,8 @@ export function buildTimelineItems(
       ? last.entry.wait
       : undefined;
     const wait = message.by_server ? undefined : parseTaskWait(message.content, adjacent);
-    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content), wait };
+    const release = parseReleaseAnnouncement(message, options.tasksByRef);
+    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content), wait, release };
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
     // and so does what the server said went live: it is news, and opening the conversation reads it. Keep Task requests and
     // replies visible too, including answers from older servers that we can only show verbatim.

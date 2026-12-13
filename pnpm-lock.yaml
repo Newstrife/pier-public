@@ -143,8 +143,8 @@ importers:
   packages/daemon:
     dependencies:
       '@botiverse/oar':
-        specifier: 0.150.0
-        version: 0.150.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        specifier: 0.151.0
+        version: 0.151.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@pier/shared':
         specifier: workspace:*
         version: link:../shared
@@ -277,6 +277,9 @@ importers:
       codemirror:
         specifier: ^6.0.2
         version: 6.0.2
+      diff:
+        specifier: 8.0.4
+        version: 8.0.4
       hast-util-to-jsx-runtime:
         specifier: ^2.3.7
         version: 2.3.7
@@ -286,6 +289,9 @@ importers:
       lowlight:
         specifier: ^3.3.0
         version: 3.3.0
+      micromark-util-decode-string:
+        specifier: ^2.0.1
+        version: 2.0.1
       pele:
         specifier: ^1.13.0
         version: 1.13.0
@@ -482,8 +488,8 @@ packages:
       '@types/react':
         optional: true
 
-  '@botiverse/oar@0.150.0':
-    resolution: {integrity: sha512-oDvSopbO98ValbOz2yH4Yts7dj4XPoyApJ8PmWU0ebwMXnkda8NStdHIVSK20WTKD1Ul1TvyfQpHyvOQphftVg==}
+  '@botiverse/oar@0.151.0':
+    resolution: {integrity: sha512-QWhKDO1sIQn/N+LxKAg6w4ApqXOuTTIL4yK8RSn+yrg3H+Du3mrlAwc0veQT2VE609vbOKD33h2kIhELMV5IdA==}
     engines: {node: '>=24.0.0'}
     peerDependencies:
       '@cursor/sdk': 1.5.3
@@ -3654,7 +3660,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@botiverse/oar@0.150.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
+  '@botiverse/oar@0.151.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@agentclientprotocol/sdk': 1.9.0(zod@4.6.7)
       cross-spawn: 7.1.2
@@ -4893,8 +4899,7 @@ snapshots:
 
   diff@8.0.2: {}
 
-  diff@8.0.4:
-    optional: true
+  diff@8.0.4: {}
 
   dotenv@17.4.2: {}
 

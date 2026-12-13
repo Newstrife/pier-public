@@ -1,0 +1,46 @@
+import { checkQuote, type QuoteCheck } from "./docPage.ts";
+import type { DocReadingScope } from "./toc.ts";
+
+/** A selection boundary may sit between elements or on a badge. Find the first and last selected prose characters. */
+function boundary(range: Range, edge: "start" | "end", scope: DocReadingScope): number | undefined {
+  const root = range.commonAncestorContainer;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!range.intersectsNode(node) || node instanceof HTMLButtonElement) return NodeFilter.FILTER_REJECT;
+      return node instanceof Text ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+    },
+  });
+  const first = edge === "start";
+  const next = () => first ? walker.nextNode() : walker.previousSibling();
+  let node = root instanceof Text ? root : first ? walker.firstChild() : walker.lastChild();
+  while (node instanceof Text) {
+    const from = node === range.startContainer ? range.startOffset : 0;
+    const to = node === range.endContainer ? range.endOffset : node.length;
+    const text = node.data.slice(from, to);
+    if (text.trim() && !node.parentElement?.closest("button")) {
+      const host = node.parentElement?.closest<HTMLElement>("[data-doc-block]");
+      const block = scope.blockById(host?.dataset.docBlock);
+      if (!host || !block) return undefined;
+      const prefix = document.createRange();
+      prefix.selectNodeContents(host);
+      prefix.setEnd(node, from + (first ? text.search(/\S/) + 1 : text.trimEnd().length));
+      return scope.text.offset(block, prefix.toString(), edge);
+    }
+    node = next();
+  }
+  return undefined;
+}
+
+/** Quote the source between the selected characters, never a coincidental match of Selection.toString() elsewhere. */
+export function selectedQuote(prose: HTMLElement, selection: Selection | null, scope: DocReadingScope, content: string): QuoteCheck | undefined {
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return undefined;
+  const range = selection.getRangeAt(0);
+  if (!prose.contains(range.commonAncestorContainer)) return undefined;
+  const start = boundary(range, "start", scope);
+  const end = boundary(range, "end", scope);
+  if (start === undefined || end === undefined || end <= start) {
+    if (!selection.toString().trim()) return undefined;
+    return { ok: false, reason: "This selection could not be matched to the Doc. Try selecting the passage again." };
+  }
+  return checkQuote(content.slice(start, end), content);
+}

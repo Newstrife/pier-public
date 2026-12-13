@@ -301,6 +301,18 @@ export function useTaskFlow(ref: string, enabled = true) {
     refetchInterval: 60_000,
   });
 }
+
+export function useTaskRefQueries(batches: readonly (readonly string[])[]) {
+  const { api } = useSession();
+  return useQueries({
+    queries: batches.map((refs) => ({
+      queryKey: ["tasks", "refs", refs.join(",")] as const,
+      queryFn: () => api.tasksByRefs(refs),
+      placeholderData: (previousData: Awaited<ReturnType<Api["tasksByRefs"]>> | undefined) => previousData,
+    })),
+  });
+}
+
 /**
  * Visible Tasks tied to `messages` — both those created from a message in the
  * list (`tasksByOrigin`) and those named by projections in it (`tasksByRef`).
@@ -325,13 +337,7 @@ export function useTimelineTasks(messages: readonly MessageDto[]): {
       placeholderData: (previousData: Awaited<ReturnType<Api["tasksByOrigin"]>> | undefined) => previousData,
     })),
   });
-  const refResults = useQueries({
-    queries: refBatches.map((refs) => ({
-      queryKey: ["tasks", "refs", refs.join(",")] as const,
-      queryFn: () => api.tasksByRefs(refs),
-      placeholderData: (previousData: Awaited<ReturnType<Api["tasksByRefs"]>> | undefined) => previousData,
-    })),
-  });
+  const refResults = useTaskRefQueries(refBatches);
 
   const originStamp = originResults.map((result) => `${result.status}:${result.dataUpdatedAt}`).join(",");
   const refStamp = refResults.map((result) => `${result.status}:${result.dataUpdatedAt}`).join(",");

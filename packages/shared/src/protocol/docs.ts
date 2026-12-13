@@ -333,6 +333,16 @@ export type DocCommentAnchorDto =
       readonly changed_in_version: number;
     };
 
+/** GET /api/docs/:ref/comments/:number/change returns the passage around a quote when it first changed. */
+export interface DocCommentChangeResponse {
+  readonly version: number;
+  /** The handle of the person or agent who made that change. */
+  readonly author: string;
+  /** These are Markdown blocks from consecutive versions. An empty after means the passage was removed. */
+  readonly before: string;
+  readonly after: string;
+}
+
 export interface DocCommentDto {
   /** Comments are numbered across all Docs; `pier doc resolve D-12 7`. */
   readonly number: number;

@@ -41,7 +41,6 @@ import {
 } from "../messages/listEnd.ts";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
-import { parseReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { formatFullDateTime } from "../time.ts";
 import {
   buildReceiptDetails,
@@ -449,7 +448,7 @@ function EventRow({
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
   // What the system says about a conversation: a mention joining someone, a Task transition, a Doc version, a due pier wake, a Run that failed.
-  const { message, failure, wait } = entry;
+  const { message, failure, wait, release } = entry;
   const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize);
   const menu = (
     <MessageMoreMenu
@@ -459,7 +458,6 @@ function EventRow({
       variant={coarsePointer ? "touchBar" : "compact"}
     />
   );
-  const release = parseReleaseAnnouncement(message);
   if (release) {
     return (
       <ReleaseRow

@@ -42,7 +42,6 @@ describeWeb("Reading and responding", () => {
       await filters.getByRole("button", { name: "Docs" }).click();
       expect(await request.count()).toBe(0);
       await filters.getByRole("button", { name: "Tasks" }).click();
-      await page.getByRole("button", { name: /Unread & waiting/ }).click();
       await page.getByRole("button", { name: "Load older activity" }).click();
       await page.getByRole("button", { name: /Load(ing)? older activity/ }).waitFor({ state: "hidden" });
       expect(await request.count()).toBe(1);

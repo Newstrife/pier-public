@@ -20,7 +20,7 @@ import {
 import type { ActivityRequest } from "./activityRequests.ts";
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
 import { hashForConversation, hashForDoc, hashForTarget } from "./routes.ts";
-import { LIVE_GROUPS, statusLabel, waitsOnMe as waitsForViewer, type LiveGroup } from "./tasks/board.ts";
+import { statusLabel, waitsOnMe as waitsForViewer } from "./tasks/board.ts";
 import { waitLabel } from "./tasks/liveLabels.ts";
 import { calendarDayKey, formatDayDivider, formatHourMinute } from "./time.ts";
 
@@ -40,22 +40,21 @@ export interface ActivityChip {
 
 export interface ActivityFilter {
   readonly kind: ActivityKindFilter;
+  /** On by default: Activity lists what is new or waits on the reader; turning it off brings back what was read. */
   readonly onlyAttention: boolean;
-  readonly focus?: LiveGroup | undefined;
+  /** Only what waits on the reader. */
+  readonly onlyRequests?: boolean | undefined;
 }
 
 export const DEFAULT_ACTIVITY_FILTER: ActivityFilter = {
   kind: "all",
-  onlyAttention: false,
+  onlyAttention: true,
 };
-
-export function isDefaultActivityFilter(filter: ActivityFilter): boolean {
-  return filter.kind === "all" && !filter.onlyAttention && filter.focus === undefined;
-}
 
 export interface ActivityRowView {
   readonly request?: ActivityRequest | undefined;
-  readonly group?: LiveGroup | "backlog" | undefined;
+  /** Waits on the reader's answer, approval or review: pinned above the timeline, read or not, until answered. */
+  readonly group?: "requests" | undefined;
   readonly id: string;
   readonly kind: ActivityKind;
   readonly target: string;
@@ -161,11 +160,6 @@ export function activityWithRequests(
   return [...entries, ...extra];
 }
 
-/** Running is a cross-section. A question being checked on still belongs to its original group. */
-export function matchesLiveGroup(row: ActivityRowView, group: LiveGroup): boolean {
-  return group === "running" ? row.workingLabel !== undefined : row.group === group;
-}
-
 /** Leave undated Tasks behind timed ones and Docs last. An edit time is not the age of a review. */
 function requestStart(row: ActivityRowView): number {
   if (row.kind === "doc") return Number.MAX_SAFE_INTEGER;
@@ -173,15 +167,24 @@ function requestStart(row: ActivityRowView): number {
   return Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER - 1;
 }
 
-/** Each row has just one home. This order also drives keyboard navigation. */
+/** Undated rows go last. */
+function rowTime(row: ActivityRowView): number {
+  const at = Date.parse(row.timestamp ?? "");
+  return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+}
+
+/**
+ * What waits on the reader comes first, the oldest request on top; everything else follows newest first, by day.
+ * A Task's status does not place it: the Board answers where each Task stands (T-547). This order also drives
+ * keyboard navigation.
+ */
 export function groupActivityRows(rows: readonly ActivityRowView[], now: Date, timeZone?: string): readonly ActivityDayGroup[] {
-  const groups: ActivityDayGroup[] = [];
-  for (const { id, title } of [...LIVE_GROUPS, { id: "backlog", title: "Backlog" }]) {
-    const members = rows.filter((row) => row.group === id);
-    if (id === "requests") members.sort((a, b) => requestStart(a) - requestStart(b));
-    if (members.length > 0) groups.push({ key: id, label: title, rows: members });
-  }
-  return [...groups, ...groupActivityRowsByDay(rows.filter((row) => row.group === undefined), now, timeZone)];
+  const requests = rows.filter((row) => row.group === "requests").toSorted((a, b) => requestStart(a) - requestStart(b));
+  const timeline = rows.filter((row) => row.group === undefined).toSorted((a, b) => rowTime(b) - rowTime(a));
+  return [
+    ...(requests.length > 0 ? [{ key: "requests", label: "Waiting on you", rows: requests }] : []),
+    ...groupActivityRowsByDay(timeline, now, timeZone),
+  ];
 }
 
 /**
@@ -277,7 +280,6 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
     return {
       id: conversation.id,
       kind,
-      group: workingLabel ? "running" : undefined,
       target,
       href: hashForTarget(target),
       title,
@@ -319,7 +321,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
     return {
       id: conversation.id,
       kind: "task",
-      group: waitsOnMe ? "requests" : task?.status === "waiting" ? "waiting" : workingLabel ? "running" : task?.status === "backlog" ? "backlog" : undefined,
+      group: waitsOnMe ? "requests" : undefined,
       target,
       href: hashForConversation(conversation),
       ref: target,
@@ -361,7 +363,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
   return {
     id: conversation.id,
     kind: "doc",
-    group: needsMyAction ? "requests" : workingLabel ? "running" : undefined,
+    group: needsMyAction ? "requests" : undefined,
     target,
     href: hashForDoc(target),
     ref: target,
@@ -387,12 +389,12 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
 
 /**
  * True when `row` passes `filter`. A Task currently open in `TaskPane` (`row.selected`)
- * stays visible under `onlyAttention` so opening an unread Task never yanks the active
- * row out from under the reader's focus.
+ * stays visible under `onlyAttention` so reading it, or answering it, never yanks the active
+ * row out from under the reader's focus; it goes once the pane moves on or closes.
  */
 export function matchesActivityFilter(row: ActivityRowView, filter: ActivityFilter): boolean {
   if (filter.kind !== "all" && row.kind !== filter.kind) return false;
-  if (filter.focus && !matchesLiveGroup(row, filter.focus)) return false;
+  if (filter.onlyRequests === true && row.group !== "requests") return false;
   if (filter.onlyAttention && !row.highlighted && !row.selected) return false;
   return true;
 }
@@ -401,7 +403,6 @@ export function filterActivityRows(
   rows: readonly ActivityRowView[],
   filter: ActivityFilter,
 ): readonly ActivityRowView[] {
-  if (isDefaultActivityFilter(filter)) return rows;
   return rows.filter((row) => matchesActivityFilter(row, filter));
 }
 
@@ -661,17 +662,16 @@ export function buildHarbourWatchLog({
 
 /** Explains why no loaded rows match a non-default `ActivityFilter`. */
 export function describeEmptyActivityFilter(filter: ActivityFilter): string {
-  if (filter.focus) return "No activity matches this group.";
   if (filter.onlyAttention) {
     switch (filter.kind) {
       case "thread":
         return "No unread threads in loaded activity.";
       case "task":
-        return "No unread or waiting Tasks in loaded activity.";
+        return "No unread Tasks in loaded activity.";
       case "doc":
-        return "No unread Docs or open comments for you in loaded activity.";
+        return "No unread Docs in loaded activity.";
       case "all":
-        return "Nothing unread or waiting on you in loaded activity.";
+        return "Nothing unread in loaded activity.";
     }
   }
   switch (filter.kind) {

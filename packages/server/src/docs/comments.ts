@@ -16,6 +16,7 @@ import {
   DOC_COMMENT_CONTEXT_LENGTH,
   MAX_MESSAGE_CONTENT_LENGTH,
   type CreateDocCommentBody,
+  type DocCommentChangeResponse,
   type DocCommentDto,
   type DocCommentsResponse,
   type DocDto,
@@ -37,6 +38,7 @@ import { notWrittenBy } from "../messages/byServer.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
 import { splitBlocks } from "./blocks.ts";
+import { changedPassage } from "./changedPassage.ts";
 import { lockDoc, type LockedDoc } from "./docLock.ts";
 import { getDoc } from "./docView.ts";
 import { matchBlocks } from "./merge.ts";
@@ -79,6 +81,7 @@ export function isDocVersionOrStatusEventSql(docIdExpr: SQL | AnyColumn): SQL {
 /** A comment as the API shows it, with what the server needs to know besides. */
 interface Comment {
   readonly id: string;
+  readonly storedAnchor: DocCommentAnchor | null;
   readonly rootId: string;
   readonly directReplyAuthorId: string | null;
   readonly authorId: string;
@@ -170,6 +173,7 @@ async function commentsOf(db: DbPool, actorId: string, doc: { readonly id: strin
     }
     comments.push({
       id: row.id,
+      storedAnchor: row.anchor,
       rootId: row.rootReplyId ?? row.replyToId ?? row.id,
       directReplyAuthorId: row.directReplyAuthorId,
       authorId: row.authorId,
@@ -188,6 +192,28 @@ async function commentsOf(db: DbPool, actorId: string, doc: { readonly id: strin
     });
   }
   return comments;
+}
+
+/** Reuse the thread's visibility and first missing version without marking any comments as seen. */
+export async function getCommentChange(db: DbPool, actorId: string, reference: string, number: number): Promise<DocCommentChangeResponse> {
+  const doc = await getDoc(db, actorId, reference);
+  const content = await currentContent(db, doc.id, doc.version);
+  const [comment] = await commentsOf(db, actorId, { id: doc.id, content }, eq(docComments.commentNumber, number));
+  if (comment === undefined) throw new DocCommentNotFoundError(doc.ref, number);
+  const version = comment.dto.anchor?.changed_in_version;
+  if (version === null || version === undefined || comment.storedAnchor === null || version <= comment.dto.version) {
+    throw new InvalidRequestError("This comment has no changed quote to compare.");
+  }
+
+  const before = await currentContent(db, doc.id, version - 1);
+  const at = locate(before, comment.storedAnchor);
+  const [change] = await db
+    .select({ content: docVersions.content, author: actors.handle })
+    .from(docVersions)
+    .innerJoin(actors, eq(actors.id, docVersions.authorId))
+    .where(and(eq(docVersions.docId, doc.id), eq(docVersions.version, version)));
+  if (at === undefined || change === undefined) throw new Error("The versions for a changed quote are inconsistent.");
+  return { version, author: change.author, ...changedPassage(before, change.content, at) };
 }
 
 /** Up to which `conv_seq` of the Doc's conversation the actor has seen its comments. */

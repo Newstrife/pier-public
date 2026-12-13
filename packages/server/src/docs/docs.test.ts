@@ -435,6 +435,48 @@ describe("comments", () => {
     expect((await api.editDoc(owner, doc.ref, { edits: [{ old_text: "Sunday", new_text: "Monday" }] })).status).toBe(200);
   });
 
+  it("compares the first edit that displaced a quote, even between other edits, without acknowledging a comment", async () => {
+    const { owner, agent } = await seed();
+    const session = await api.webLogin(owner);
+    const doc = await make(owner, { content });
+    const { number } = (await api.comment(owner, doc.ref, { quote: "slow", body: "How slow?" })).body.comment;
+    const compare = () => api.commentChange(session, doc.ref, number);
+    expect((await compare()).error?.code).toBe("INVALID_REQUEST");
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "Tests are", new_text: "End-to-end tests are" }] });
+    await api.comments(agent, doc.ref);
+    await api.editDoc(agent, doc.ref, { edits: [{ old_text: "slow", new_text: "fast" }, { old_text: "Monday", new_text: "Friday" }] });
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "fast", new_text: "quick" }] });
+    await api.comment(agent, doc.ref, { reply_to: number, body: "Ten minutes." });
+    const peek = async () => (await api.comments(owner, doc.ref, "?peek=true")).body;
+    const earlier = await peek();
+    expect(earlier.unseen_comments).toBe(1);
+    expect((await compare()).body).toEqual({
+      version: 3, author: agent.handle, before: "End-to-end tests are slow.", after: "End-to-end tests are fast.",
+    });
+    expect(await peek()).toEqual(earlier);
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "quick", new_text: "slow" }] });
+    expect((await compare()).error?.code).toBe("INVALID_REQUEST");
+  });
+
+  it("only compares visible quoted comments on this Doc in the owner's web session", async () => {
+    const { owner, agent } = await seed();
+    const session = await api.webLogin(owner);
+    const doc = await make(owner, { content });
+    const other = await make(owner, { content });
+    const draft = { quote: "Monday", body: "Move it?", draft: true };
+    const mine = (await api.comment(owner, doc.ref, draft)).body.comment.number;
+    const theirs = (await api.comment(agent, doc.ref, draft)).body.comment.number;
+    const whole = (await api.comment(owner, doc.ref, { body: "Looks fine." })).body.comment.number;
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "Ship on Monday.", new_text: "" }] });
+    expect((await api.commentChange(session, doc.ref, mine)).body).toMatchObject({ before: "Ship on Monday.", after: "" });
+    expect((await api.commentChange(session, doc.ref, theirs)).error?.code).toBe("DOC_COMMENT_NOT_FOUND");
+    expect((await api.commentChange(session, other.ref, mine)).error?.code).toBe("DOC_COMMENT_NOT_FOUND");
+    expect((await api.commentChange(session, doc.ref, whole)).error?.code).toBe("INVALID_REQUEST");
+    expect((await api.commentChange(session, doc.ref, 0)).error?.code).toBe("INVALID_REQUEST");
+    expect((await api.commentChange(agent, doc.ref, theirs)).status).toBe(403);
+    expect((await api.commentChange(owner, doc.ref, mine)).status).toBe(403);
+  });
+
   it("lets a collapsed page peek at comments, anchors, drafts, and per-Doc unseen counts without advancing the seen cursor", async () => {
     const { owner, agent, channelName } = await seed();
     const colleague = await inTx((tx) => createActor(tx, "human"));

@@ -15,16 +15,23 @@ describeWeb("Channel release announcements", () => {
 
     const repo = "example/pier";
     const merge = "a".repeat(40);
+    const title = `改进手机上的讨论串和任务卡片 ${"x".repeat(240)}`;
     const task = await database.db.transaction((tx) => insertTask(tx, ownerId, {
       homeId: channelId,
+      title,
       status: "done",
       mergedPrs: [1, 2].map((number) => ({ number, repo, merge_commit: merge, url: `https://github.com/${repo}/pull/${number}` })),
     }));
     const another = await database.db.transaction((tx) => insertTask(tx, ownerId, {
       homeId: channelId,
+      title: "Keep the conversation open",
       status: "done",
       mergedPrs: [{ number: 4, repo, merge_commit: merge, url: `https://github.com/${repo}/pull/4` }],
     }));
+    // Put both Tasks outside the Board's window of recently closed Tasks.
+    await database.db.transaction(async (tx) => {
+      for (let i = 0; i < 30; i++) await insertTask(tx, ownerId, { status: "done" });
+    });
     const announce = (commit: string) => announceRelease(database.db, {
       build: { commit, built_at: new Date().toISOString() },
       repo,
@@ -44,6 +51,12 @@ describeWeb("Channel release announcements", () => {
       await login.close();
       await announce("d".repeat(40));
       const page = await context.newPage();
+      const lookups: string[] = [];
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        const refs = url.searchParams.get("ref");
+        if (url.pathname === "/api/tasks" && refs) lookups.push(refs);
+      });
       // Older builds show a date as well as the time.
       await page.clock.setFixedTime(new Date(Date.now() + 86_400_000));
       await page.goto(`${server.url}/#/c/${channelName}`, { waitUntil: "networkidle" });
@@ -62,17 +75,24 @@ describeWeb("Channel release announcements", () => {
       const scroller = (await page.locator("[data-message-scroller]").boundingBox())!;
       const collapsed = (await latest.boundingBox())!;
       expect(collapsed.y + collapsed.height).toBeGreaterThan(scroller.y + scroller.height - 16);
+      expect(lookups).toEqual([]);
       await page.touchscreen.tap(collapsed.x + collapsed.width / 2, collapsed.y + collapsed.height / 2);
       const ref = `T-${task.number}`;
       const link = latest.getByRole("link", { name: ref });
       expect(await link.getAttribute("href")).toBe(`#/t/${ref}`);
-      expect(await latest.innerText()).toContain("PRs #1, #2");
+      await link.getByText(title, { exact: true }).waitFor();
+      expect(await link.getAttribute("title")).toBe(title);
+      expect(await link.innerText()).toContain("PRs #1, #2");
+      expect(lookups).toEqual([`${ref},T-${another.number}`]);
       expect(await latest.innerText()).not.toContain("#3");
-      const shown = (await latest.getByRole("link", { name: `T-${another.number}` }).boundingBox())!;
+      const otherLink = latest.getByRole("link", { name: "Keep the conversation open" });
+      expect(await otherLink.getAttribute("href")).toBe(`#/t/T-${another.number}`);
+      const shown = (await otherLink.boundingBox())!;
       expect(shown.y + shown.height).toBeLessThanOrEqual(scroller.y + scroller.height);
       expect(await latest.getByRole("button", { name: /More actions for message/ }).isVisible()).toBe(true);
       await page.setViewportSize({ width: 320, height: 750 });
       expect((await toggle.boundingBox())!.height).toBeLessThanOrEqual(32);
+      expect((await link.getByText(title).boundingBox())!.height).toBeLessThanOrEqual(40);
       expect(await page.evaluate("document.querySelector('[data-message-scroller]').scrollWidth")).toBe(320);
       await toggle.tap();
       expect(await link.count()).toBe(0);

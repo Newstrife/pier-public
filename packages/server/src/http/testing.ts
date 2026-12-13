@@ -17,6 +17,7 @@ import {
   type ChannelGuideResponse,
   type ChannelsResponse,
   type DocContentResponse,
+  type DocCommentChangeResponse,
   type DocCommentResponse,
   type DocCommentsResponse,
   type DocConflictDetails,
@@ -240,6 +241,10 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
     comments: (caller: Caller, reference: string, query = "", headers: Record<string, string> = {}) =>
       call<DocCommentsResponse>(caller.token, "GET", `/api/docs/${reference}/comments${query}`, {
         headers: { ...credentials(caller), ...headers },
+      }),
+    commentChange: (caller: PublicationCaller, reference: string, number: number) =>
+      call<DocCommentChangeResponse>(bearerOf(caller), "GET", `/api/docs/${reference}/comments/${number}/change`, {
+        headers: credentials(caller),
       }),
     markDocRead: (caller: Caller, reference: string, body: unknown) =>
       call<MarkDocReadResponse>(caller.token, "POST", `/api/docs/${reference}/read`, {

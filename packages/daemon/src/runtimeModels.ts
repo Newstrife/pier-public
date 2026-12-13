@@ -23,6 +23,14 @@ const LIST_MODELS_TIMEOUT_MS = 60_000;
  */
 const UNRUN_EFFORTS: ReadonlySet<string> = new Set(["persistent"]);
 
+/**
+ * An effort a runtime lists by the name `default`, such as MiniMax Code's for M3.1-Flash: Pier's own Default, which
+ * leaves the effort to the runtime, stands for it, so the form does not offer a second Default. Unlike choosing
+ * `default`, leaving the effort out does not reset a resumed session that ran at another effort: it keeps that one
+ * until the agent's next new session.
+ */
+const RUNTIME_DEFAULT_EFFORT = "default";
+
 export interface RuntimeModelsReporter {
   /** The server welcomed a new connection: it is sent its own list, asked for it. */
   welcomed(): void;
@@ -128,12 +136,13 @@ export function runtimeModelsLister(
 /**
  * The runtime's list as the server takes it: all runtimes share one frame, so one runtime's long error or odd
  * entry must not get the others' refused. What cannot be shortened, such as an over-long model id, is left out,
- * and so are efforts Pier does not run (`UNRUN_EFFORTS`).
+ * and so are efforts Pier does not run (`UNRUN_EFFORTS`) or offers as its own Default (`RUNTIME_DEFAULT_EFFORT`).
  */
 export function fitted(catalog: RuntimeCatalogDto): RuntimeCatalogDto {
   const limits = RUNTIME_CATALOG_LIMITS;
   if (catalog.status === "unavailable") return { status: "unavailable", reason: catalog.reason.slice(0, limits.reason) };
-  const fits = (text: string): boolean => text.length > 0 && text.length <= limits.effort && !UNRUN_EFFORTS.has(text);
+  const fits = (text: string): boolean =>
+    text.length > 0 && text.length <= limits.effort && !UNRUN_EFFORTS.has(text) && text !== RUNTIME_DEFAULT_EFFORT;
   return {
     status: "ok",
     models: catalog.models

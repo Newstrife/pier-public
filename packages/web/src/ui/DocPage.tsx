@@ -42,6 +42,7 @@ import {
   withChoices,
   type ConflictChoice,
   type DocCommentsBadgeTone,
+  type QuoteCheck,
   type Thread,
 } from "../docs/docPage.ts";
 import {
@@ -54,6 +55,7 @@ import {
   type DocOutline,
   type OpenAnchoredComment,
 } from "../docs/toc.ts";
+import { selectedQuote } from "../docs/docSelection.ts";
 import { originList } from "../docs/visits.ts";
 import { Markdown, type DocReadingOptions } from "../messages/Markdown.tsx";
 import { detailHash, paneRoute } from "../paneRoute.ts";
@@ -84,6 +86,7 @@ import {
   TONE,
   PAGE_NOTICE,
 } from "./bits.tsx";
+import { DocCommentChange } from "./DocCommentChange.tsx";
 import { DocFolderBreadcrumb, MoveDocDialog } from "./DocFolder.tsx";
 import { DocPublicPreview } from "./DocPublicPreview.tsx";
 import { DocSideToc, DocTopToc } from "./DocToc.tsx";
@@ -110,6 +113,7 @@ const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx
 const STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
 
 const DOC_COMMENTS_ID = "doc-comments";
+const NO_COMMENTS: readonly DocCommentDto[] = [];
 
 const COMMENTS_BADGE_CLASS: Readonly<Record<DocCommentsBadgeTone, string>> = {
   signal: "bg-signal-600 text-white dark:bg-signal-500",
@@ -258,7 +262,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
     shownPublishedCommentSeq,
   ]);
 
-  const [liveSelected, setLiveSelected] = useState("");
+  const [selection, setSelection] = useState<QuoteCheck>();
   const [attachedQuote, setAttachedQuote] = useState<string | undefined>(undefined);
   const [selectionHintDismissed, setSelectionHintDismissed] = useState(false);
   const [activeSlug, setActiveSlug] = useState<string | undefined>(undefined);
@@ -312,38 +316,6 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
     [],
   );
 
-  const syncProseSelection = useCallback(() => {
-    const prose = proseRef.current;
-    const sel = typeof window === "undefined" ? null : window.getSelection();
-    if (prose === null || sel === null || sel.isCollapsed || sel.rangeCount === 0) {
-      setLiveSelected((prev) => (prev === "" ? prev : ""));
-      return;
-    }
-    const range = sel.getRangeAt(0);
-    if (!prose.contains(range.commonAncestorContainer)) {
-      setLiveSelected((prev) => (prev === "" ? prev : ""));
-      return;
-    }
-    const next = sel.toString();
-    setLiveSelected((prev) => {
-      if (prev !== next && next.trim() !== "") {
-        setSelectionHintDismissed(false);
-      }
-      return next;
-    });
-  }, []);
-
-  useEffect(() => {
-    if (editing !== undefined || previewOpen || doc.data === undefined) {
-      setLiveSelected("");
-      return;
-    }
-    document.addEventListener("selectionchange", syncProseSelection);
-    return () => {
-      document.removeEventListener("selectionchange", syncProseSelection);
-    };
-  }, [doc.data, editing, previewOpen, syncProseSelection]);
-
   useLayoutEffect(() => {
     if (previewOpen || !pendingFocusPreviewRef.current) return;
     pendingFocusPreviewRef.current = false;
@@ -377,7 +349,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   }, [commentsCollapsed, comments.data]);
 
   const content = doc.data?.content ?? "";
-  const all = comments.data?.comments ?? [];
+  const all = comments.data?.comments ?? NO_COMMENTS;
   const outline = useMemo(() => extractDocOutline(content), [content]);
   const openAnchoredComments = useMemo<readonly OpenAnchoredComment[]>(
     () =>
@@ -396,6 +368,22 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
     () => createDocReadingScope(outline, openAnchoredComments),
     [outline, openAnchoredComments],
   );
+
+  const syncProseSelection = useCallback(() => {
+    const prose = proseRef.current;
+    setSelection(prose === null ? undefined : selectedQuote(prose, window.getSelection(), readingScope, content));
+    setSelectionHintDismissed(false);
+  }, [readingScope, content]);
+
+  useEffect(() => {
+    if (editing !== undefined || previewOpen || !content) {
+      setSelection(undefined);
+      return;
+    }
+    syncProseSelection();
+    document.addEventListener("selectionchange", syncProseSelection);
+    return () => document.removeEventListener("selectionchange", syncProseSelection);
+  }, [content, editing, previewOpen, syncProseSelection]);
 
   const flashHighlight = useCallback((next: ActiveHighlight) => {
     setHighlight(next);
@@ -600,7 +588,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   const onQuoteAndComment = useCallback(
     (quoteText: string) => {
       setAttachedQuote(quoteText);
-      setLiveSelected("");
+      setSelection(undefined);
       if (typeof window !== "undefined") {
         window.getSelection()?.removeAllRanges();
       }
@@ -762,11 +750,9 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
   );
 
   const activeTocItem = outline.toc.find((item) => item.slug === activeSlug);
-  const trimmedLiveSelected = liveSelected.trim();
-  const liveQuoteCheck =
-    editing === undefined && !previewOpen && trimmedLiveSelected !== "" && trimmedLiveSelected !== attachedQuote
-      ? checkQuote(liveSelected, content)
-      : undefined;
+  const liveQuoteCheck = editing === undefined && !previewOpen && !(selection?.ok && selection.quote === attachedQuote)
+    ? selection
+    : undefined;
   const showSelectionBar =
     liveQuoteCheck !== undefined && (liveQuoteCheck.ok || !selectionHintDismissed);
 
@@ -902,7 +888,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
                     {liveQuoteCheck.ok ? (
                       <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-lg border border-ink-200 bg-white/95 py-1 pr-1 pl-2.5 shadow-md backdrop-blur-xs dark:border-ink-700 dark:bg-ink-900/95">
                         <span className="max-w-52 truncate text-xs text-ink-600 sm:max-w-72 dark:text-ink-300">
-                          “{liveQuoteCheck.quote}”
+                          “{outline.text.excerpt(liveQuoteCheck.start, liveQuoteCheck.quote)}”
                         </span>
                         <button
                           type="button"
@@ -956,11 +942,11 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
             visible={commentsVisible}
             onCollapse={collapseCommentsFromPane}
             commentBoxRef={commentBoxRef}
-            liveSelected={liveSelected}
+            liveQuote={liveQuoteCheck}
             attachedQuote={attachedQuote}
             onAttachQuote={(quoteText) => {
               setAttachedQuote(quoteText);
-              setLiveSelected("");
+              setSelection(undefined);
               if (typeof window !== "undefined") window.getSelection()?.removeAllRanges();
             }}
             onClearQuote={() => setAttachedQuote(undefined)}
@@ -1377,7 +1363,7 @@ interface CommentsProps {
   onCollapse(): void;
   readonly commentBoxRef: RefObject<HTMLTextAreaElement | null>;
   /** Live text selected inside `.doc-prose`. */
-  readonly liveSelected: string;
+  readonly liveQuote: QuoteCheck | undefined;
   /** Quote explicitly attached to the comment composer, if any. */
   readonly attachedQuote: string | undefined;
   onAttachQuote(quote: string): void;
@@ -1401,7 +1387,7 @@ function Comments({
   visible,
   onCollapse,
   commentBoxRef,
-  liveSelected,
+  liveQuote,
   attachedQuote,
   onAttachQuote,
   onClearQuote,
@@ -1427,8 +1413,6 @@ function Comments({
   const drafts = draftsOf(comments).length;
 
   const activeQuote = attachedQuote !== undefined ? checkQuote(attachedQuote, content) : undefined;
-  const liveQuote =
-    attachedQuote === undefined && liveSelected.trim() !== "" ? checkQuote(liveSelected, content) : undefined;
 
   const act = (work: Promise<unknown>, after?: () => void): void => {
     setBusy(true);
@@ -1471,7 +1455,7 @@ function Comments({
       id={DOC_COMMENTS_ID}
       aria-label="Comments"
       hidden={!visible}
-      className={`${visible ? "flex" : "hidden"} min-h-0 shrink-0 flex-col border-t border-ink-200 bg-white max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[67%] max-md:rounded-t-xl max-md:shadow-[0_-4px_18px_#24102214] md:max-[72rem]:h-[42%] md:bg-ink-100/60 min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:border-ink-800 dark:bg-ink-900 dark:md:bg-ink-950/40`}
+      className={`${visible ? "flex" : "hidden"} min-h-0 shrink-0 flex-col border-t border-ink-200 bg-white max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[67%] max-md:rounded-t-xl max-md:shadow-[0_-4px_18px_#24102214] md:max-[72rem]:h-[42%] md:overflow-y-auto md:bg-ink-100/60 min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:border-ink-800 dark:bg-ink-900 dark:md:bg-ink-950/40`}
     >
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2">
         <h2 className="text-sm font-semibold">
@@ -1487,7 +1471,7 @@ function Comments({
           <Icon name="next" className="size-4 max-[72rem]:rotate-90" />
         </button>
       </div>
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3 pb-3 max-md:min-h-24">
+      <div className="min-h-8 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3 pb-3 max-md:min-h-24">
         {drafts > 0 && (
           <div className="flex items-center gap-2 rounded-lg border border-amber-300/80 bg-amber-50/90 px-2.5 py-1.5 text-xs text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/50 dark:text-amber-100">
             <span className="flex-1">
@@ -1546,7 +1530,7 @@ function Comments({
             />
           ))}
       </div>
-      <form onSubmit={onSubmit} className="space-y-2 border-t border-ink-200 bg-white px-3 py-3 dark:border-ink-800 dark:bg-ink-900">
+      <form onSubmit={onSubmit} className="flex min-h-0 flex-col gap-2 border-t border-ink-200 bg-white px-3 py-3 dark:border-ink-800 dark:bg-ink-900">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {attachedQuote === undefined && liveQuote !== undefined ? (
             liveQuote.ok ? (
@@ -1590,9 +1574,11 @@ function Comments({
           (activeQuote.ok ? (
             <div
               data-doc-attached-quote
-              className="flex items-start gap-1.5 rounded-md border border-ink-200/80 bg-white px-2.5 py-1.5 text-xs text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300"
+              className="flex min-h-9 items-start gap-1.5 rounded-md border border-ink-200/80 bg-white px-2.5 py-1.5 text-xs text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300"
             >
-              <p className="min-w-0 flex-1 line-clamp-2 break-words">{activeQuote.quote}</p>
+              <p className="max-h-28 min-w-0 flex-1 self-stretch overflow-y-auto break-words whitespace-pre-wrap">
+                {outline.text.excerpt(activeQuote.start, activeQuote.quote)}
+              </p>
               <button
                 type="button"
                 aria-label="Remove quoted text"
@@ -1725,7 +1711,9 @@ function ThreadView({
                   § {resolvedAnchor.sectionLabel}
                 </span>
               )}
-              <span className="line-clamp-2 group-hover:text-ink-900 dark:group-hover:text-ink-100">{anchor.quote}</span>
+              <span className="block max-h-40 overflow-y-auto whitespace-pre-wrap group-hover:text-ink-900 dark:group-hover:text-ink-100">
+                {outline.text.excerpt(resolvedAnchor.start, anchor.quote)}
+              </span>
             </button>
           ) : (
             <>
@@ -1744,11 +1732,11 @@ function ThreadView({
                     § {resolvedAnchor.sectionLabel}
                   </span>
                 ))}
-              <span className="line-clamp-2">{anchor.quote}</span>
+              <span className="block max-h-40 overflow-y-auto whitespace-pre-wrap">
+                {anchor.start === null ? anchor.quote : outline.text.excerpt(anchor.start, anchor.quote)}
+              </span>
               {anchor.changed_in_version !== null && (
-                <span className="mt-0.5 block text-amber-700 dark:text-amber-400">
-                  The text changed in version {anchor.changed_in_version}.
-                </span>
+                <DocCommentChange docRef={docRef} number={root.number} version={anchor.changed_in_version} />
               )}
             </>
           )}

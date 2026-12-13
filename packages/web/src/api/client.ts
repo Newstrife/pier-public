@@ -53,6 +53,7 @@ import {
   type CreateDocCommentBody,
   type CreateTaskBody,
   type DiscoveryResponse,
+  type DocCommentChangeResponse,
   type DocCommentResponse,
   type DocCommentsResponse,
   type DocContentResponse,
@@ -324,6 +325,7 @@ export interface Api {
       readonly seenStatus?: DocStatus | undefined;
     },
   ): Promise<DocCommentsResponse>;
+  docCommentChange(ref: string, number: number): Promise<DocCommentChangeResponse>;
   markDocRead(ref: string, body: MarkDocReadBody): Promise<MarkDocReadResponse>;
   comment(ref: string, body: CreateDocCommentBody): Promise<DocCommentResponse>;
   publishReview(ref: string): Promise<PublishDocReviewResponse>;
@@ -614,6 +616,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
             };
       return call("GET", `${docPath(ref)}/comments`, undefined, headers);
     },
+    docCommentChange: (ref, number) => call("GET", `${docPath(ref)}/comments/${number}/change`),
     markDocRead: (ref, body) => call("POST", `${docPath(ref)}/read`, body),
     comment: (ref, body) => call("POST", `${docPath(ref)}/comments`, body),
     publishReview: (ref) => call("POST", `${docPath(ref)}/review`, {}),

@@ -876,6 +876,30 @@ describe("what a runtime offers, as the daemon sends it", () => {
     });
   });
 
+  it("offers a runtime's own default effort as Pier's one Default", () => {
+    // MiniMax Code 0.8.8 as OAR 0.151.0 lists it: M3.1-Flash takes `default`, M4 does not.
+    const listed = fitted({
+      status: "ok",
+      models: [
+        { id: "minimax/MiniMax-M4", display_name: "M4", effort_levels: ["low", "medium", "high", "xhigh", "max"], default_effort: "max" },
+        {
+          id: "minimax/MiniMax-M3.1-Flash",
+          display_name: "M3.1-Flash",
+          effort_levels: ["default", "low", "medium", "high", "xhigh", "max"],
+          default_effort: "default",
+          default: true,
+        },
+      ],
+    });
+    expect(listed).toEqual({
+      status: "ok",
+      models: [
+        { id: "minimax/MiniMax-M4", display_name: "M4", effort_levels: ["low", "medium", "high", "xhigh", "max"], default_effort: "max" },
+        { id: "minimax/MiniMax-M3.1-Flash", display_name: "M3.1-Flash", effort_levels: ["low", "medium", "high", "xhigh", "max"], default: true },
+      ],
+    });
+  });
+
   it("says which runtimes can answer a side question", () => {
     expect(fitted({ status: "ok", models: [], side_question: true })).toEqual({ status: "ok", models: [], side_question: true });
     expect(fitted({ status: "ok", models: [] })).toEqual({ status: "ok", models: [] });

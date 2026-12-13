@@ -2,7 +2,7 @@ import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } fr
 
 import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 
-import { groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
+import { groupedTaskUpdates, releaseLabel, releaseTaskRefBatches, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { projectionLabel, showsLiveStatus } from "../messages/taskCard.ts";
@@ -12,6 +12,7 @@ import { formatFullDateTime } from "../time.ts";
 import { Icon, PierMark } from "./bits.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { MessageTime } from "./MessageBody.tsx";
+import { useTaskRefQueries } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 
 /** A reader opening a report at the bottom wants to read from its start, even if it is taller than the screen. */
@@ -36,6 +37,34 @@ const REF_TEXT = "font-mono text-xs font-medium text-ink-700 tabular-nums dark:t
 const DONE_TEXT = "text-emerald-800 dark:text-emerald-300";
 const QUIET_TEXT = "text-ink-600 dark:text-ink-300";
 
+/** Look up older Tasks only while the release is open. The event always supplies the original PR numbers. */
+function ReleaseTasks({ tasks }: Pick<ReleaseAnnouncement, "tasks">) {
+  const results = useTaskRefQueries(releaseTaskRefBatches(tasks));
+  const titles = new Map<string, string>();
+  for (const result of results) {
+    for (const task of result.data?.tasks ?? []) titles.set(task.ref, task.title);
+  }
+  return (
+    <div className="grid grid-cols-[fit-content(26%)_minmax(0,1fr)] gap-x-3 @md:grid-cols-[fit-content(20%)_fit-content(25%)_minmax(0,1fr)]">
+      {tasks.map((task) => {
+        const title = task.title ?? titles.get(task.ref);
+        return (
+          <TaskLink
+            key={task.ref}
+            taskRef={task.ref}
+            title={title}
+            className="col-span-full grid min-h-12 grid-cols-subgrid items-center rounded py-1 leading-4 wrap-anywhere hover:bg-ink-100 @md:min-h-6 @md:py-0.5 @md:pointer-coarse:min-h-11 dark:hover:bg-ink-800"
+          >
+            <span className={`${REF_TEXT} underline decoration-ink-300 underline-offset-2 dark:decoration-ink-500`}>{task.ref}</span>
+            <span className="tabular-nums @max-md:col-start-1 @max-md:row-start-2">{task.prs}</span>
+            <span className="line-clamp-2 text-[13px] leading-5 text-ink-800 @max-md:row-span-2 @max-md:row-start-1 @md:line-clamp-1 dark:text-ink-100">{title}</span>
+          </TaskLink>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Each build keeps its own time, unread boundary and message actions. Only its list of Tasks folds. */
 export function ReleaseRow({
   release,
@@ -53,7 +82,7 @@ export function ReleaseRow({
   readonly menu: ReactNode;
 }) {
   const { anchor, expanded, toggle } = useActivityFold(onUserBodyResize);
-  // When the last build sits against the composer, opening it should reveal its Tasks too.
+  // Leave room for the jump button when revealing an older build near the composer.
   useLayoutEffect(() => {
     if (expanded) anchor.current?.scrollIntoView({ block: "nearest" });
   }, [anchor, expanded]);
@@ -64,7 +93,7 @@ export function ReleaseRow({
       ref={anchor}
       data-conv-seq={message.conv_seq}
       data-release
-      className={`group px-3 text-[11px] text-ink-500 sm:px-4 dark:text-ink-400 ${debugOpen ? "bg-signal-50 dark:bg-signal-900/30" : ""}`}
+      className={`group scroll-mb-11 px-3 text-[11px] text-ink-500 sm:px-4 dark:text-ink-400 ${debugOpen ? "bg-signal-50 dark:bg-signal-900/30" : ""}`}
     >
       <div className="flex items-center gap-2">
         <button
@@ -92,13 +121,8 @@ export function ReleaseRow({
       {expanded && (
         <div className="flex items-start gap-2.5 py-1 text-xs sm:gap-3">
           <span className="flex w-9 shrink-0 justify-center">{coarsePointer && menu}</span>
-          <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
-            {release.tasks.map(({ ref, prs }) => (
-              <span key={ref} className="min-w-0 leading-6 break-words">
-                <TaskLink taskRef={ref} className={`${REF_TEXT} underline decoration-ink-300 underline-offset-2 dark:decoration-ink-500`} />{" "}
-                {prs}
-              </span>
-            ))}
+          <div className="@container min-w-0 flex-1">
+            <ReleaseTasks tasks={release.tasks} />
           </div>
         </div>
       )}

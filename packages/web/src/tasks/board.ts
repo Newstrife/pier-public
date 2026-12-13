@@ -23,14 +23,13 @@ import { activeRunForTask, queuedWakeForTask, type ShownTaskQueuedWake } from ".
 import { sortWakesSoonestFirst } from "../runs/wakesSummary.ts";
 import { isArchived } from "../agents/archived.ts";
 
-/** In display order on both the Board and Activity. A group is never written back to the Task. */
+/** The Board's groups of live work, in display order. A group is never written back to the Task. */
 export const LIVE_GROUPS = [
   { id: "requests", title: "Waiting on you" },
   { id: "running", title: "Running" },
   { id: "waiting", title: "Waiting" },
   { id: "unattended", title: "Unattended" },
 ] as const;
-export type LiveGroup = (typeof LIVE_GROUPS)[number]["id"];
 
 export const BOARD_COLUMNS = [
   ...LIVE_GROUPS,

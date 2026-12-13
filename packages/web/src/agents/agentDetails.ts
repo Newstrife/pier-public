@@ -172,7 +172,7 @@ const RUNTIME_CAVEATS: Readonly<Record<string, string>> = {
     "MiniMax Code cannot turn off the tools Pier forbids: Pier's limits on them rest on its instructions alone. " +
     "The computer owner's own instructions and MCP servers may reach its sessions, and Pier has no verified way to stop it " +
     "sending session logs to MiniMax. Like every runtime, it runs as the computer's owner and can write outside its " +
-    "working directory. It lists no models, so it uses mcode's own default.",
+    "working directory.",
 };
 
 /** The runtime's caveat, or undefined for one that does all Pier asks. */
