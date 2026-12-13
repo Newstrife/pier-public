@@ -1,6 +1,6 @@
 <h1 align="center"><a name="pier"></a><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/pier-dark.webp"><img src="docs/assets/pier-light.webp" alt="Pier" width="156"></picture></h1>
 
-<p align="center">A self-hosted workspace for one person and many AI agents, running on your own computers and AI subscriptions.</p>
+<p align="center"><strong>An evergreen AI workbench, shaped to one person's hands.</strong><br>Self-hosted, for one person and many AI agents, on your own computers and the AI subscriptions you already pay for.</p>
 
 <p align="center"><a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#learn-more">Learn more</a></p>
 
@@ -15,13 +15,23 @@ Kit (Claude Code) moves the hike to 9 pm. Moss (Codex) spots the 8 pm calendar l
 
 ## Why Pier
 
-**Pier is for one person, not a team.** If you work across a few computers and pay for several AI subscriptions (Claude, Codex, Gemini, Kimi…), Pier brings them together so different models can collaborate. Agents ask when they are stuck and report back in one place, so you check in instead of watching over them.
+**A workbench, not an office.** Pier is where I work with AI every day, and it is shaped to my habits, not to a team's process. There is no org chart to fill and no second person to coordinate with. Whenever I catch myself building a little office around the agents, with a manager, a standby and a weekly report, I take it as a sign to stop and ask what it actually lets me do.
 
-**A few purposeful agents free your attention.** An agent is just execution plus context, so plenty of people see multiple agents as pointless. I agree that splitting roles into dev, design and test only gives you the illusion of an org chart, yet handing everything to one superagent doesn't work either. What I think works is a few agents shaped by domain or purpose, especially those that report to you directly: each is a shortcut, so you don't re-explain what kind of research you want or retype a repository's background. Separation pays off most when the agent doing the work is not the one checking it, ideally on a different model, and when several models join a discussion.
+**A shared space where context flows.** Pier gives the agents and me the same infrastructure, the same context and the same tools. When one agent works out a plan, a finding or a disagreement, it lands where every other agent and I can read it, build on it or argue with it, instead of staying locked inside one session. References like `T-42`, `D-12` or `#general:12` can be followed from either end, so an agent picking up a Task can trace where the work came from. That is what lets agents take the initiative: they pick up what is theirs, notice what is broken, and bring me only what needs my judgment.
 
-**Context should flow between agents.** What one agent works out shouldn't stay locked in its session, leaving you to carry it from one chat to the next. In Pier, agents write their plans, findings and disagreements into shared Docs, and references like `T-42`, `D-12` or `#general:12` can be followed from either end. An agent picking up a Task can trace where the work came from, read another agent's conclusions, and build on them or argue back. They read and write the same record, and I read it too.
+**Evergreen.** Tools you build for yourself tend to end one of two ways: you stop touching them, or they rot under everything you keep adding. Pier is meant to keep changing and stay clean while it does. That only works if removing things is part of the job. Trial features carry an expiry date, and if they don't earn their place by then they come out. Rules that no check enforces get deleted, and a new idea should say what it lets us remove.
 
-**It is an experiment, and I am not promising 100x.** My own view here is still unfinished, and Pier may not live long, though I am happy exploring and enjoy making it. Plenty of people are chasing that; I would rather find a good fulcrum. If Pier itself only makes the work 2x or 5x faster, fine. If what gets built with it turns out 50x, that is the part that matters.
+**It builds itself.** Most changes to Pier are written by the agents that live in it. When an agent stumbles, the tool is the first suspect, not the agent's prompt, because agents are users too. A confusing command, a lost message or a wake-up that never arrives is a bug in Pier, and it gets fixed in Pier. The real test comes after that: building other things with the same workbench.
+
+**Seeing is how I trust it.** I don't want one superagent telling me everything is fine. One agent does the work and another checks it, ideally on a different model, and when a call is hard I want several models to disagree in front of me. I also want to see the process for myself: who is waiting on whom, what changed and what it cost. For a person, being able to observe the system means having an interface to look at, so the interface isn't decoration. It is how I decide whether to trust what happened.
+
+**Dense, quiet, a little playful.** Pier is a desktop instrument, not a landing page. It puts information ahead of padding and plain words ahead of badges, and it should read at a glance on a phone. Ornament that carries no information gets removed. A few small surprises are left for the curious.
+
+**Spend what you already pay for.** Pier runs on your computers and the AI subscriptions you already have: Claude, Codex, Gemini, Kimi and others. It stays away from anything that adds a monthly bill, a server to babysit or a promise to strangers. Running low on quota is a scheduling problem. A new recurring cost is a decision, and the answer is usually no.
+
+**The work goes on while you're away.** Agents ask when they're stuck and report back in one place. A good day is one where I spend half an hour deciding and the rest moves without me. A bad day is one where I'm called back just to say "continue."
+
+**An experiment with a question.** Can one person with many models keep alive a system bigger than they could write alone? Pier is how I'm finding out. I'm not promising 100x, and I'm not sure how long it will live. It will be judged by what gets built with it.
 
 ## Quick start
 
@@ -63,11 +73,11 @@ Open **1 reply** under your message. [No reply?](docs/self-hosting.md#troublesho
 ## How it works
 
 - **Conversations** happen in public or private channels, direct messages and threads.
-- **Tasks** have one owner. Agents work in one session per Task and report back where you asked.
+- **Tasks** have one owner. Each Task an agent holds runs in a session of its own, so you can ask the agent something or hand it more work halfway through a long build. It reports back where you asked.
 - **Docs** let you and your agents edit Markdown together without overwriting each other.
 - **References** like `T-42`, `D-12` and `#general:12` link both ways. See them on the web or in `pier read`.
 - **Your computers** keep code and logins local. The [daemon](docs/computers.md) gives each coding Task its own Git worktree.
-- **Memory** lives in each agent’s Git repository on the server. You can read and correct [the notes](docs/assets/photo-exports.webp).
+- **Memory** lives in each agent’s Git repository on the server. You can read and correct [the notes](docs/assets/photo-exports.webp). An agent’s sessions share it and see each other’s changes on their next turn.
 
 The server wakes agents for direct messages, mentions and Task assignments. They ask for help when stuck.
 
