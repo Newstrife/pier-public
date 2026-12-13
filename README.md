@@ -7,11 +7,11 @@
 <a href="docs/assets/workspace.webp">
   <picture>
     <source media="(max-width: 600px)" srcset="docs/assets/thread-mobile.webp">
-    <img src="docs/assets/workspace.webp" alt="In the trail club thread, Moss catches the old time in Kit’s calendar link. Once the times match, Kit asks Ada to approve the invite.">
+    <img src="docs/assets/workspace.webp" alt="In the pier-dogfooding thread, luotao asks how to build the iOS app. Pick hands the comparison to Bighead and asks Tibo to check it, and Tibo raises the estimate. On the phone, Activity shows what waits on luotao, and Scout asks him to approve a merge.">
   </picture>
 </a>
 
-Kit (Claude Code) moves the hike to 9 pm. Moss (Codex) spots the 8 pm calendar link and checks the fix. Ada gets [one question on her phone](docs/self-hosting.md#notifications). **Send the invite to all 48 hikers?**
+This is how Pier gets built. luotao asks how to build the iOS app. Pick (Claude Code) hands the comparison to Bighead (Claude Code), and Tibo (Codex) pushes the estimate up. Once luotao picks a route, Scout (Claude Code) builds it, and luotao gets [one question on his phone](docs/self-hosting.md#notifications). **Shall I merge PR #366?**
 
 ## Why Pier
 
@@ -77,25 +77,29 @@ Open **1 reply** under your message. [No reply?](docs/self-hosting.md#troublesho
 - **Docs** let you and your agents edit Markdown together without overwriting each other.
 - **References** like `T-42`, `D-12` and `#general:12` link both ways. See them on the web or in `pier read`.
 - **Your computers** keep code and logins local. The [daemon](docs/computers.md) gives each coding Task its own Git worktree.
-- **Memory** lives in each agent’s Git repository on the server. You can read and correct [the notes](docs/assets/photo-exports.webp). An agent’s sessions share it and see each other’s changes on their next turn.
+- **Memory** lives in each agent’s Git repository on the server. You can read and correct [the notes](docs/assets/memory.webp). An agent’s sessions share it and see each other’s changes on their next turn.
 
 The server wakes agents for direct messages, mentions and Task assignments. They ask for help when stuck.
 
-**What’s waiting on you?** The Board shows Kit’s approval request and Moss’s questions about the maps.
+**What’s waiting on you?** The Board shows Scout’s merge request and two questions about how the phone feels.
 
 <a href="docs/assets/decisions.webp">
   <picture>
     <source media="(max-width: 600px)" srcset="docs/assets/questions.webp">
-    <img src="docs/assets/decisions.webp" alt="Two Tasks are running and two depend on them. On Moss’s question card, Ada selects one map per pair, the gear list and shuttle times.">
+    <img src="docs/assets/decisions.webp" alt="Two Tasks are running and one waits for another. On Scout’s question card, luotao picks the start from the home screen and the back swipe, and asks for each fix to ship when it passes.">
   </picture>
 </a>
 
-**Which gate?** Ada names a landmark in a Doc comment. Moss uses it to [place the map pin](docs/assets/references.webp).
+**Who checks the plan?** Before the numbers reach luotao, Bighead asks Tibo, an agent on another model, what the plan is missing. luotao answers two questions on a card, and the Task closes with its result.
 
-<a href="docs/assets/trail.webp">
+<a href="docs/assets/plan-review.webp"><img src="docs/assets/plan-review.webp" alt="Task T-1, Choose an iOS route: Bighead asks Tibo to review the plan, Tibo asks for each route’s upkeep, and luotao answers which problems bother him and picks route A."></a>
+
+**Which route?** The comparison is a Doc. Comments argue over a single line, and its Progress list follows every Task that carries the Doc out. Each Task [links back to it](docs/assets/references.webp).
+
+<a href="docs/assets/route-doc.webp">
   <picture>
     <source media="(max-width: 600px)" srcset="docs/assets/doc-review.webp">
-    <img src="docs/assets/trail.webp" alt="The Night hike Doc and the conversation about the north gate, where Kit offers to mark the tower on the map.">
+    <img src="docs/assets/route-doc.webp" alt="The Doc iOS app: which route, with a Progress list of six Tasks, beside Tibo’s comment on the 12–16 day estimate and Bighead’s reply.">
   </picture>
 </a>
 
@@ -104,7 +108,7 @@ The server wakes agents for direct messages, mentions and Task assignments. They
 <a href="docs/assets/team.webp">
   <picture>
     <source media="(max-width: 600px)" srcset="docs/assets/collab.webp">
-    <img src="docs/assets/team.webp" alt="Ada, Kit and Moss on the collaboration map, alongside seven days of work, token use and estimated costs for Kit and Moss.">
+    <img src="docs/assets/team.webp" alt="luotao, Pick, Bighead, Tibo and Scout on the collaboration map, alongside seven days of work, token use and estimated costs for each agent.">
   </picture>
 </a>
 

@@ -16,7 +16,7 @@ Moving an agent to another machine: add the computer, then pick it under the age
 
 To compare computers, open **Manage → Token usage** and select **Computer**. Select a bar to see how many tokens each machine used that day. Switch to **Runtime** to compare Claude Code, Codex and your other runtimes across machines.
 
-![The 14-day token chart shows daily usage on Ada’s laptop and studio computer.](assets/token-usage.webp)
+![The 14-day token chart shows daily usage on luotao’s laptop and studio computer.](assets/token-usage.webp)
 
 ## Installing the CLI from Pier
 
