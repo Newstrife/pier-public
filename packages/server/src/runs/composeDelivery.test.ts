@@ -1861,3 +1861,72 @@ describe("a plain message from the person a Task waits on (T-397)", () => {
     expect(approval).not.toContain("wrote [");
   });
 });
+
+/** What a Task's pull request did while the Task waited: an own wake that names no wake (tasks/prWatch.ts). */
+const prResult = (conversationId: string) =>
+  database.db.transaction((tx) =>
+    appendMessage(tx, {
+      conversationId,
+      senderId: workspace.agentId,
+      kind: "event",
+      content: "PR #3 was merged",
+      metadata: { by_server: true, ...SELF_WAKE },
+      wakeDepth: 1,
+      countsUnread: false,
+      breaksFreshness: false,
+    }),
+  );
+
+/** A direct conversation the agent has read to its end. */
+const quietDm = async (): Promise<string> => {
+  const direct = await say(mention, "keep an eye on the build");
+  await acknowledged(direct.conversation_id, await compose(direct.conversation_id));
+  return direct.conversation_id;
+};
+
+describe("whether only the agent's own wakes with a rule brought a delivery (T-629)", () => {
+  const NOW = new Date("2026-12-07T10:00:00.000Z");
+  /** A wake of the agent's own that came due a minute ago: `pier wake --every <every>`, or `--in` without one. */
+  const cameDue = async (conversationId: string, every?: string): Promise<void> => {
+    await database.db
+      .insert(wakes)
+      .values({ agentId: workspace.agentId, conversationId, dueAt: new Date(NOW.getTime() - 60_000), reason: "look at the build", wakeDepth: 1, setSeq: 0, every: every ?? null });
+    await fireDueWakes(database.db, NOW);
+  };
+
+  it("is so for a wake with a rule coming back, alone or twice", async () => {
+    const place = await quietDm();
+    await cameDue(place, "1h");
+    expect((await compose(place))?.onlyEveryWakes).toBe(true);
+    await cameDue(place, "30m");
+    expect((await compose(place))?.onlyEveryWakes).toBe(true);
+  });
+
+  it("is not so for a wake that comes due once, nor for what a pull request did", async () => {
+    const once = await quietDm();
+    await cameDue(once);
+    expect((await compose(once))?.onlyEveryWakes).toBe(false);
+
+    const task = await made({ assignee: workspace.agent.handle });
+    await acknowledged(task.workroom_conversation_id, await compose(task.workroom_conversation_id));
+    await prResult(task.workroom_conversation_id);
+    expect((await compose(task.workroom_conversation_id))?.onlyEveryWakes).toBe(false);
+  });
+
+  it("is not so when anything else came with it, nor for a turn done again", async () => {
+    const withPerson = await quietDm();
+    await cameDue(withPerson, "1h");
+    await say(mention, "also, look at the logs");
+    expect((await compose(withPerson))?.onlyEveryWakes).toBe(false);
+
+    const withOnce = await quietDm();
+    await cameDue(withOnce, "1h");
+    await cameDue(withOnce);
+    expect((await compose(withOnce))?.onlyEveryWakes).toBe(false);
+
+    const retried = await quietDm();
+    await cameDue(retried, "1h");
+    const delivery = await compose(retried, { retry: { from: 0, through: 999, reason: "the runtime exited" } });
+    expect(delivery?.onlyEveryWakes).toBe(false);
+  });
+});

@@ -1908,3 +1908,122 @@ describe("the versions of Pier a session is told", () => {
     expect(runtime.sessions[0]?.prompts.at(-1)).toBe("<memory-reminder>shorten it</memory-reminder>");
   });
 });
+
+/** A Run whose session ended its first turn: `runtime.sessions[0]` is idle with that turn behind it. */
+async function afterOneTurn(options: Partial<RunSessionOptions> = {}) {
+  const runtime = fake();
+  const run = runSession(runtime.driver, { startNote: "You work in the Task's worktree.", ...options });
+  await run.session.deliver({ text: "first", urgent: true });
+  const [first] = runtime.sessions as [FakeSession];
+  runtime.endTurn(first);
+  await run.until("turn_ended");
+  return { runtime, first, ...run };
+}
+
+const mcpEntry = (connection: string) => ({ name: connection, url: `http://127.0.0.1:1/api/mcp/${connection}`, headers: { authorization: "Bearer run-token" } });
+
+const SENTRY = [{ name: "sentry", tools: ["get_issue"] }];
+
+describe("the remote MCP servers a Run may call (T-602)", () => {
+  it("opens a session with the entry for each the first delivery names, and with none when it names none", async () => {
+    const granted = fake();
+    await runSession(granted.driver, { mcpEntry }).session.deliver({ text: "first", urgent: true, mcp: SENTRY });
+    expect(granted.sessions[0]?.options.mcpServers).toEqual([mcpEntry("sentry")]);
+
+    const none = fake();
+    await runSession(none.driver, { mcpEntry }).session.deliver({ text: "first", urgent: true, mcp: [] });
+    expect(none.sessions[0]?.options.mcpServers).toBeUndefined();
+  });
+
+  it("closes a quiet session that lacks an entry it now may have, and continues it with the entry", async () => {
+    const { runtime, first, session } = await afterOneTurn({ mcpEntry });
+    expect(first.options.mcpServers).toBeUndefined();
+
+    expect(await session.deliver({ text: "approved", urgent: true, mcp: SENTRY })).toBe("started_turn");
+
+    const second = runtime.sessions[1];
+    expect(first.disposed).toBe(true);
+    // The same conversation, not a new one: nothing of it is lost, and it is not shown the memory index again.
+    expect(second?.options.resume).toBe(first.options.resume ?? "conversation-1");
+    expect(second?.options.mcpServers).toEqual([mcpEntry("sentry")]);
+    expect(second?.prompts[0]).not.toMatch(MEMORY_BLOCK);
+    expect(second?.prompts[0]).toContain("approved");
+
+    // The same again, a tool fewer, or nothing at all: the session it has goes on. The server refuses what is gone.
+    runtime.endTurn(second as FakeSession);
+    expect(await session.deliver({ text: "again", urgent: true, mcp: SENTRY })).toBe("started_turn");
+    runtime.endTurn(second as FakeSession);
+    expect(await session.deliver({ text: "revoked", urgent: true, mcp: [] })).toBe("started_turn");
+    expect(runtime.sessions).toHaveLength(2);
+
+    // A grant replaced by one for another tool: the session has not read that tool, so it is continued once more.
+    runtime.endTurn(second as FakeSession);
+    expect(await session.deliver({ text: "replaced", urgent: true, mcp: [{ name: "sentry", tools: ["find_issues"] }] })).toBe("started_turn");
+    expect(runtime.sessions).toHaveLength(3);
+    expect(second?.disposed).toBe(true);
+    expect(runtime.sessions[2]?.options.mcpServers).toEqual([mcpEntry("sentry")]);
+    expect(runtime.sessions[2]?.options.resume).toBeDefined();
+  });
+
+  it("keeps a session that is not quiet, and gives it the entry when it is next opened", async () => {
+    const { runtime, first, session } = await afterOneTurn({ mcpEntry });
+    first.tasks = 1;
+
+    expect(await session.deliver({ text: "approved", urgent: true, mcp: SENTRY })).toBe("started_turn");
+
+    expect(runtime.sessions).toHaveLength(1);
+    expect(first.disposed).toBe(false);
+    expect(first.prompts.at(-1)).toContain("approved");
+  });
+});
+
+describe("a delivery the server would have begin in a new session (T-629)", () => {
+  it("begins one when the session is quiet: the old one closed, the new one shown the memory index and the start note again", async () => {
+    const { runtime, first, session, events, until } = await afterOneTurn();
+
+    expect(await session.deliver({ text: "is back (wake 7)", urgent: true, freshSession: true })).toBe("started_turn");
+    const second = runtime.sessions[1];
+    second?.emit({ kind: "turn_ended", outcome: { kind: "completed" } });
+    await until("turn_ended", 2);
+
+    expect(first.disposed).toBe(true);
+    expect(second?.options.resume).toBeUndefined();
+    expect(second?.prompts[0]).toMatch(MEMORY_BLOCK);
+    expect(second?.prompts[0]).toContain("You work in the Task's worktree.");
+    expect(second?.prompts[0]).toContain("is back (wake 7)");
+    // Its id is what the turn reports, and what a later Run would resume.
+    expect(events.at(-1)).toMatchObject({ kind: "turn_ended", sessionId: "conversation-2" });
+    expect(session.conversationId).toBe("conversation-2");
+  });
+
+  it("keeps the session while a task of the runtime's own is unfinished, and gives it the delivery", async () => {
+    const { runtime, first, session } = await afterOneTurn();
+    first.tasks = 1;
+
+    expect(await session.deliver({ text: "is back (wake 7)", urgent: true, freshSession: true })).toBe("started_turn");
+
+    expect(runtime.sessions).toHaveLength(1);
+    expect(first.disposed).toBe(false);
+    expect(first.prompts.at(-1)).toContain("is back (wake 7)");
+  });
+
+  it("keeps the session while a turn runs: the delivery joins it", async () => {
+    const { runtime, first, session } = await afterOneTurn();
+    first.state = "running";
+
+    expect(await session.deliver({ text: "is back (wake 7)", urgent: true, freshSession: true })).toBe("added_to_turn");
+
+    expect(runtime.sessions).toHaveLength(1);
+    expect(first.disposed).toBe(false);
+    expect(first.delivered).toEqual([expect.stringContaining("is back (wake 7)")]);
+  });
+
+  it("is not asked for by an ordinary delivery: the session goes on", async () => {
+    const { runtime, first, session } = await afterOneTurn();
+
+    expect(await session.deliver({ text: "second", urgent: true })).toBe("started_turn");
+
+    expect(runtime.sessions).toHaveLength(1);
+    expect(first.prompts.at(-1)).not.toContain("You work in the Task's worktree.");
+  });
+});

@@ -19,6 +19,11 @@ describe("Workspace pane links", () => {
     expect(paneRoute("#/d/D-2").open).toBe(false);
   });
 
+  it("keeps the Board on one Doc's work while a Task is open beside it, and after it closes (T-593)", () => {
+    expect(paneHref("#/board?outcome=D-82", "#/t/T-8")).toBe("#/board?outcome=D-82&task=T-8");
+    expect(paneRoute("#/board?outcome=D-82&task=T-8")).toMatchObject({ base: "#/board?outcome=D-82", open: true, task: "T-8" });
+  });
+
   it("recovers the source, the destination section or reply and the trace after a reload", () => {
     const base = "#/d/D-9?section=a";
     const doc = detailHash(base, "#/d/D-2?section=x%20y");

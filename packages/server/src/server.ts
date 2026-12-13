@@ -4,6 +4,7 @@
  * as a process; tests and the smoke check run it in theirs.
  */
 
+import type { McpConnections } from "./mcp/connections.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -51,6 +52,8 @@ export interface ServerOptions {
   readonly memoryRoot?: string | undefined;
   readonly attachmentsRoot?: string | undefined;
   readonly attachmentStore?: FileStore | undefined;
+  /** The remote MCP servers this server calls for agents. Without it there is none. */
+  readonly mcp?: McpConnections | undefined;
   /** Bundled release metadata and changelog; defaults to `release/manifest.json` when present. */
   readonly release?: RuntimeRelease | undefined;
   /** How often daemons are asked how the Tasks' pull requests stand (T-209). Default `PR_WATCH_INTERVAL_MS`. */
@@ -167,6 +170,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     onTraced: tracesChanged,
     runActivity,
     waitingWakes,
+    mcp: options.mcp,
     ...(options.orchestrator === undefined ? {} : { config: options.orchestrator }),
   });
   const app = createApp({
@@ -217,6 +221,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     memoryRoot: options.memoryRoot,
     attachmentsRoot: options.attachmentsRoot,
     attachmentStore: options.attachmentStore,
+    mcp: options.mcp,
     runnerPackage: options.runnerPackage,
   });
 

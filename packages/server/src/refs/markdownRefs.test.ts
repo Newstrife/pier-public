@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { parseRef, refsInMarkdown } from "@pier/shared/protocol";
+
+import { namesIn } from "../links/linkReads.ts";
 import * as markdown from "../messages/mentions.ts";
 import { createMarkdownRefCache } from "./markdownRefs.ts";
 import { linesReferring } from "./refs.ts";
@@ -52,5 +55,27 @@ describe("reusing the references parsed from a text", () => {
     expect(refs("T-3 T-3 T-3")).toBe(three);
     expect(refs("T-1")).not.toBe(one);
     expect(refs("T-2")).not.toBe(two);
+  });
+
+  it("parses a text once for References and Links alike, and each reads what a fresh parse gives", () => {
+    const texts = [
+      "Brief for D-91: see T-623:9 and `T-1`.\n> D-2 quoted\nthen D-91 again and #dev:12:3",
+      "Other text: T-624, D-91, and [a link](https://example.com/T-5) after D-82.",
+    ];
+    for (const [index, text] of texts.entries()) {
+      const fresh = refsInMarkdown(markdown.parseMarkdown(text));
+      const forms = new Set(fresh.map(({ text: form }) => form));
+      const lines = [...new Set(fresh.map(({ line }) => line))];
+      const expectedNames = [...new Set(fresh.map(({ text: form }) => form))].map((form) => ({ text: form, ref: parseRef(form) }));
+      const parse = vi.spyOn(markdown, "parseMarkdown");
+      // Read in both orders: whichever reader comes first, the other reuses its parse.
+      const referringFirst = index === 1 ? linesReferring(text, forms) : undefined;
+      const names = namesIn(text);
+      const referring = referringFirst ?? linesReferring(text, forms);
+      expect(parse).toHaveBeenCalledTimes(1);
+      expect(names).toEqual(expectedNames);
+      expect(referring.map(({ line }) => line)).toEqual(lines);
+      vi.restoreAllMocks();
+    }
   });
 });

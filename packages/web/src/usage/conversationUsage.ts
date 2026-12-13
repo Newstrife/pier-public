@@ -55,7 +55,7 @@ export function badgeLabel(summary: UsageSummaryDto): string {
 /** How the Runs began, the session starts that load a whole context first. */
 export function startsLine(starts: ConversationSessionStarts): string {
   const fresh = starts.fresh + starts.fresh_cold;
-  const parts = [`${fresh} new ${fresh === 1 ? "session" : "sessions"}${starts.fresh_cold > 0 ? ` (${starts.fresh_cold} because the old one was too large to resume cold)` : ""}`];
+  const parts = [`${fresh} new ${fresh === 1 ? "session" : "sessions"}${starts.fresh_cold > 0 ? ` (${starts.fresh_cold} because the old one was too large to resume)` : ""}`];
   parts.push(`${starts.resumed} resumed`);
   if (starts.unknown > 0) parts.push(`${starts.unknown} unknown`);
   return parts.join(" · ");
@@ -67,7 +67,7 @@ export function startLabel(run: Pick<ConversationRunDto, "session_start">): { re
     case "fresh":
       return { text: "New session", title: "There was no earlier session here to resume: the whole context was loaded." };
     case "fresh_cold":
-      return { text: "New session (old too large)", title: "The earlier session was too large to pay for again after its cache went cold, so a new one began." };
+      return { text: "New session (old too large)", title: "The earlier session was too large to read again, after its cache went cold or for a pier wake --every return alone, so a new one began." };
     case "resumed":
       return { text: "Resumed", title: "Pier asked the runtime to resume the earlier session here; the runtime may still have begun anew." };
     case null:

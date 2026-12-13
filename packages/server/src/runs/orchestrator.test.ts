@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  FRESH_SESSION_FEATURE,
   RUN_ID_HEADER,
   type ChannelMembersResponse,
   type RunDeliverFrame,
@@ -17,7 +18,7 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { actors, conversationMembers, conversations, credentialLimits, readStates, runners, runs } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, credentialLimits, readStates, runners, runs, wakes } from "../db/schema.ts";
 import {
   actorRow,
   createActor,
@@ -3818,5 +3819,148 @@ describe("pausing over HTTP", () => {
     expect((await api.call<RunnerResumeResponse>(workspace.owner.token, "DELETE", path)).body).toEqual({ lifted: true });
     expect(orchestrator.acceptsWork(workspace.runnerId)).toBe(true);
     expect(sent.at(-1)).toEqual({ type: "runner:resumed" });
+  });
+});
+
+/** A daemon that heeds `fresh_session`, unless told it is older. */
+const readyAs = (features: string[] = [FRESH_SESSION_FEATURE]) =>
+  orchestrator.handleFrame(workspace.runnerId, { type: "runner:ready", runner_version: "test", active_run_ids: [], features });
+
+/** A wake of the agent's own in the workroom that comes due now: `pier wake --every 1h`, or `--in` without `every`. */
+const comesDue = async (task: TaskDto, every: string | null = "1h"): Promise<void> => {
+  await database.db.insert(wakes).values({
+    agentId: workspace.agentId,
+    conversationId: task.workroom_conversation_id,
+    dueAt: now,
+    reason: "look for a new release; with none, end",
+    every,
+    wakeDepth: 1,
+    setSeq: 0,
+  });
+};
+
+/** What the Task's pull request did while it waited: an own wake that names no wake (tasks/prWatch.ts). */
+const prResult = (task: TaskDto) =>
+  database.db.transaction((tx) =>
+    appendMessage(tx, {
+      conversationId: task.workroom_conversation_id,
+      senderId: workspace.agentId,
+      kind: "event",
+      content: "PR #3 was merged",
+      metadata: { by_server: true, ...wake.SELF_WAKE },
+      wakeDepth: 1,
+      countsUnread: false,
+      breaksFreshness: false,
+    }),
+  );
+
+/** The agent's Task, its Run's first turn ended with this context, and the Run left idle. */
+async function idleWith(tokens: number | null): Promise<{ task: TaskDto; runId: string }> {
+  const task = await give();
+  const run = await runFor(task);
+  await turnEnds(run?.id ?? "", "ok", { session: "the-session", context: { tokens, endedAt: now } });
+  sent = [];
+  return { task, runId: run?.id ?? "" };
+}
+
+/** Context sizes over and under the floor of `DEFAULT_FRESH_SESSION_POLICY`. */
+const WAKE_LARGE = 200_000;
+const WAKE_SMALL = 50_000;
+
+/** The agent's Task, its Run left idle with a large context and then stopped; within the hour, `setUp` wakes it there again. */
+async function nextRunAfter(setUp: (task: TaskDto) => Promise<unknown>) {
+  await readyAs();
+  const { task, runId } = await idleWith(WAKE_LARGE);
+  await stoppedIdle(runId);
+  // Well within the hour after which a large session is not resumed anyway.
+  advance(30 * MINUTE);
+  await setUp(task);
+  await orchestrator.reconcile();
+  return nextStart((await runFor(task))?.id ?? "");
+}
+
+describe("a session given only the agent's own wakes with a rule (T-629)", () => {
+  describe("in an idle Run", () => {
+    it("is given in a new session asked of the daemon, shown how the Task stands", async () => {
+      await readyAs();
+      const { task, runId } = await idleWith(WAKE_LARGE);
+      await comesDue(task);
+      const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
+
+      await orchestrator.reconcile();
+
+      expect(deliveries()).toMatchObject([{ run_id: runId, fresh_session: true, text: expect.stringContaining("<pier-task") }]);
+      expect(stops()).toEqual([]);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/a new session asked of Run .*: woken only by its own --every wake, context 200000 tokens/));
+      log.mockRestore();
+    });
+
+    it.each([
+      { what: "a small context", tokens: WAKE_SMALL, setUp: (task: TaskDto) => comesDue(task) },
+      { what: "a context of unknown size", tokens: null, setUp: (task: TaskDto) => comesDue(task) },
+      { what: "a wake that comes due once", tokens: WAKE_LARGE, setUp: (task: TaskDto) => comesDue(task, null) },
+      { what: "what a pull request did", tokens: WAKE_LARGE, setUp: (task: TaskDto) => prResult(task) },
+      {
+        what: "a person's message beside the wake",
+        tokens: WAKE_LARGE,
+        setUp: async (task: TaskDto) => {
+          await comesDue(task);
+          await api.send(workspace.owner, task.ref, { content: "and look at the logs", force: true });
+        },
+      },
+      {
+        what: "a wake that comes due once beside the one with a rule",
+        tokens: WAKE_LARGE,
+        setUp: async (task: TaskDto) => {
+          await comesDue(task);
+          await comesDue(task, null);
+        },
+      },
+    ])("goes on in the same session with $what", async ({ tokens, setUp }) => {
+      await readyAs();
+      const { task, runId } = await idleWith(tokens);
+      await setUp(task);
+
+      await orchestrator.reconcile();
+
+      expect(deliveries()).toHaveLength(1);
+      expect(deliveries()[0]?.run_id).toBe(runId);
+      expect(deliveries()[0]?.fresh_session).toBeUndefined();
+      expect(deliveries()[0]?.text).not.toContain("<pier-task");
+    });
+
+    it("goes on in the same session on a daemon that does not heed fresh_session", async () => {
+      await readyAs([]);
+      const { task } = await idleWith(WAKE_LARGE);
+      await comesDue(task);
+
+      await orchestrator.reconcile();
+
+      expect(deliveries()).toHaveLength(1);
+      expect(deliveries()[0]?.fresh_session).toBeUndefined();
+    });
+  });
+
+  describe("after its Run ended, within the hour", () => {
+    it("starts anew with only a wake with a rule", async () => {
+      const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
+      expect(await nextRunAfter((task) => comesDue(task))).toEqual({ resume: undefined, sessionStart: "fresh_cold" });
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/fresh session instead of resuming the-session: woken only by its own --every wake, context 200000 tokens >= 128000/));
+      log.mockRestore();
+    });
+
+    it.each([
+      { what: "a wake that comes due once", setUp: (task: TaskDto) => comesDue(task, null) },
+      { what: "what a pull request did", setUp: (task: TaskDto) => prResult(task) },
+      {
+        what: "a person's message beside the wake",
+        setUp: async (task: TaskDto) => {
+          await comesDue(task);
+          await api.send(workspace.owner, task.ref, { content: "and look at the logs", force: true });
+        },
+      },
+    ])("resumes with $what", async ({ setUp }) => {
+      expect(await nextRunAfter(setUp)).toEqual({ resume: "the-session", sessionStart: "resumed" });
+    });
   });
 });

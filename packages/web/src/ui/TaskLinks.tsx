@@ -13,7 +13,7 @@ import { LINKS_MAX_DEPTH, LINKS_MAX_NODES, parseRef, type LinkNodeDto, type Link
 
 import { ApiError } from "../api/client.ts";
 import { hashForTaskView } from "../routes.ts";
-import { hashForDoc, hashForRef, hashForTarget, withMessage } from "../routeHash.ts";
+import { hashForDoc, hashForDocLinks, hashForRef, hashForTarget, withMessage } from "../routeHash.ts";
 import { alsoLabel, collabParts, countItems, nodeLabel, nodeTitle, outline, relationsLabel, type LinkItem } from "../tasks/links.ts";
 import { CHIP, Icon, LINK, PAGE_NOTICE, REF, TONE } from "./bits.tsx";
 import { layoutLinks } from "../tasks/linkLayout.ts";
@@ -87,13 +87,13 @@ function NodeCard({ node, center = false, compact = false }: { readonly node: Li
         )}
         {node.kind === "task" && node.assignee !== null && !compact && <span className={`text-xs ${MUTED}`}>@{node.assignee}</span>}
         {node.kind === "task" && compact && !narrow && node.prs.length > 0 && (
-          <span className={`${CHIP} min-w-0 shrink truncate whitespace-nowrap ${TONE.emerald}`} title={node.prs.map((pr) => `${pr.pr} ${pr.state}`).join(", ")}>
+          <span className={`${CHIP} min-w-0 shrink truncate whitespace-nowrap ${TONE.emerald}`} title={node.prs.map((pr) => `${pr.pr} ${pr.state}${pr.deployed === undefined ? "" : pr.deployed ? ", on this server" : ", not in this build"}`).join(", ")}>
             {node.prs.length} PR
           </span>
         )}
-        {node.kind === "task" && node.title !== null && !center && (
+        {((node.kind === "task" && node.title !== null) || node.kind === "doc") && !center && (
           <a
-            href={hashForTaskView(node.ref, "links")}
+            href={node.kind === "doc" ? hashForDocLinks(node.ref) : hashForTaskView(node.ref, "links")}
             aria-label={`Center the links on ${node.ref}`}
             title={`Center on ${node.ref}`}
             data-link-center={node.ref}
@@ -116,6 +116,7 @@ function NodeCard({ node, center = false, compact = false }: { readonly node: Li
             ) : (
               <a key={pr.pr} href={pr.url} target="_blank" rel="noreferrer" className={`${CHIP} ${pr.state === "merged" ? TONE.emerald : TONE.sea}`}>
                 {pr.pr.slice(pr.pr.indexOf("#"))} {pr.state}
+                {pr.deployed === undefined ? "" : pr.deployed ? " · on this server" : " · not in this build"}
               </a>
             ),
           )}
@@ -257,7 +258,7 @@ function readShape(): LinksShape {
   }
 }
 
-/** The links around `center`: a Task (`T-42`) or a thread (`<conversation id>:<seq>`). */
+/** The links around `center`: a Task (`T-42`), a Doc (`D-12`) or a thread (`<conversation id>:<seq>`). */
 export function TaskLinks({ center, name }: { readonly center: string; readonly name?: string | undefined }) {
   const { api } = useSession();
   const links = useQuery({ queryKey: linksKey(center), queryFn: () => api.links(center), refetchInterval: 60_000 });
@@ -272,7 +273,7 @@ export function TaskLinks({ center, name }: { readonly center: string; readonly 
   };
   const shown = name ?? center;
   if (links.error !== null) {
-    const missing = links.error instanceof ApiError && (links.error.code === "TASK_NOT_FOUND" || links.error.code === "CONVERSATION_NOT_FOUND");
+    const missing = links.error instanceof ApiError && (links.error.code === "TASK_NOT_FOUND" || links.error.code === "DOC_NOT_FOUND" || links.error.code === "CONVERSATION_NOT_FOUND");
     return (
       <p role="alert" className={PAGE_NOTICE}>
         {missing ? `There is no ${shown}, or you cannot see it.` : messageOf(links.error)}
@@ -287,7 +288,7 @@ export function TaskLinks({ center, name }: { readonly center: string; readonly 
       <div className={`mx-auto flex flex-col gap-4 px-4 py-4 ${shape === "graph" ? "max-w-6xl" : "max-w-3xl"}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className={`text-xs ${MUTED}`}>
-            Solid: recorded by Pier. Dashed: only named in a brief or a result. ◎ centers a Task.
+            Solid: recorded by Pier. Dashed: only named in a brief or a result. ◎ centers a Task or a Doc.
           </p>
           {!empty && (
             <Segmented label="Show the links as" options={["graph", "outline"]} labels={{ graph: "Graph", outline: "Outline" }} value={shape} onChange={choose} />
@@ -309,7 +310,9 @@ export function TaskLinks({ center, name }: { readonly center: string; readonly 
         )}
         {empty && (
           <p className={`text-sm ${MUTED}`}>
-            Nothing links here yet: no message it came from is recorded, and no Task was made from it, needs it or names it in a brief.
+            {middle?.kind === "doc"
+              ? "Nothing links here yet: no Task is labelled outcome=" + middle.ref + ", made from its discussion, or names it in a brief."
+              : "Nothing links here yet: no message it came from is recorded, and no Task was made from it, needs it or names it in a brief."}
           </p>
         )}
         {links.data.truncated && (

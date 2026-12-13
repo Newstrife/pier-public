@@ -19,6 +19,8 @@ import {
   type ChannelMembershipResponse,
   type CreateChannelResponse,
   type InboxResponse,
+  LINKS_PATH,
+  type LinksResponse,
   type TasksResponse,
   type ReadMessagesResponse,
   type RefsResponse,
@@ -50,6 +52,7 @@ import { atMost, conversationTarget, noArguments } from "./arguments.ts";
 import { lostAnswerNote } from "./answerLost.ts";
 import { attach, download } from "./attachments.ts";
 import { dropDraft, loadDraft, saveDraft, stateDirectory } from "./drafts.ts";
+import { formatRecorded } from "./recorded.ts";
 import { formatActors, formatAllRefs, formatNewRefsFooter, formatRefsFooter, formatChannels, formatCreatedChannel, formatGuide, formatMembership, formatRenamed, formatInbox, formatLogEntry, formatMembers, formatMessages, formatRunLogs, formatRuns, formatSearch, formatSideAnswer, formatWatch, withJoined, withNotWoken } from "./format.ts";
 import { DEBUG_HELP, debugCommand } from "./debug.ts";
 import { DOC_HELP, docCommand } from "./doc.ts";
@@ -58,6 +61,7 @@ import { agentsCommand, runnersCommand } from "./manage.ts";
 import { TASK_HELP, taskCommand } from "./task.ts";
 import { USAGE_HELP, usageCommand } from "./usage.ts";
 import { formatVersionReport, versionReport } from "./version.ts";
+import { mcpCommand } from "./mcp.ts";
 import { wakeCommand } from "./wake.ts";
 
 const EXIT = { done: 0, failed: 1, usage: 2, heldBack: 3 } as const;
@@ -67,6 +71,8 @@ interface Context {
   readonly env: NodeJS.ProcessEnv;
   /** Prints the response: as JSON when asked for, otherwise as text. */
   readonly show: <T>(response: T, asText: (response: T) => string) => void;
+  /** True when the response is printed as JSON: what only the text adds need not be fetched. */
+  readonly json: boolean;
 }
 
 const print = (text: string): void => {
@@ -318,7 +324,7 @@ async function bg({ client, env, show }: Context, args: string[]): Promise<numbe
   return EXIT.done;
 }
 
-async function read({ client, show }: Context, args: string[]): Promise<number> {
+async function read({ client, show, json }: Context, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -336,7 +342,22 @@ async function read({ client, show }: Context, args: string[]): Promise<number> 
     if (values.unread || values.after !== undefined || values.before !== undefined) {
       throw new UsageError("--refs lists each reference to it, from the newest on; it takes --limit for how many to fetch at a time, not --unread, --after or --before.");
     }
-    show(await allRefs(client, target, values.limit), formatAllRefs);
+    if (json) {
+      // The server's answer as it is: the recorded relations are only added to the text (T-626).
+      show(await allRefs(client, target, values.limit), formatAllRefs);
+      return EXIT.done;
+    }
+    // A Task or a Doc is asked about at once; a message only once its conversation is known.
+    const ref = namesMessage(target) ? undefined : parseRef(target);
+    const early = ref?.kind === "task" || ref?.kind === "doc" ? recordedAround(client, target) : undefined;
+    const refs = await allRefs(client, target, values.limit);
+    // A message is a center of Links only where a thread can hang from it: not a reply, nor a workroom's message.
+    const kind = refs.conversation.kind;
+    const threadable = refs.message !== undefined && (kind === "channel" || kind === "private" || kind === "dm");
+    // Named as the server resolved it: Links does not take every form a reference takes, such as `dm:alice+bob:7`.
+    const center = refs.message === undefined ? undefined : `${refs.conversation.target}:${refs.message.conv_seq}`;
+    const recorded = await (early ?? (threadable && center !== undefined ? recordedAround(client, center) : undefined));
+    show(refs, (shown) => formatAllRefs(shown) + (recorded === undefined ? "" : formatRecorded(shown.ref, recorded)));
     return EXIT.done;
   }
   const query = new URLSearchParams();
@@ -395,7 +416,7 @@ async function read({ client, show }: Context, args: string[]): Promise<number> 
     if (values.limit === undefined) query.set("limit", String(MESSAGES_AROUND_REFERENCED));
   }
   const page = await readPage(conversation.target, query);
-  show({ ...page, refs }, (shown) => formatMessages(shown, wentOn) + footer);
+  show({ ...page, refs }, (shown) => formatMessages(shown, wentOn, { fold: false }) + footer);
   return EXIT.done;
 }
 
@@ -409,6 +430,16 @@ const refsPath = (target: string, offset: number, limit: number | string, group?
 /** The places that refer to `target`, one row each, the latest first. */
 const refsOf = (client: Client, target: string, limit: number): Promise<RefsResponse> =>
   client.get<RefsResponse>(refsPath(target, 0, limit, REFS_GROUP_PLACE));
+
+/**
+ * What Pier recorded around `target`, as the web's Links reads it. It never fails: the references are printed
+ * whether or not this could be read, with why it could not.
+ */
+const recordedAround = (client: Client, target: string): Promise<{ readonly links: LinksResponse } | { readonly error: string }> =>
+  client.get<LinksResponse>(`${LINKS_PATH}?${new URLSearchParams({ center: target })}`).then(
+    (links) => ({ links }),
+    (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }),
+  );
 
 /** Each reference to `target`, fetched `limit` at a time. */
 async function allRefs(client: Client, target: string, limit: string | undefined): Promise<RefsResponse> {
@@ -527,6 +558,7 @@ const COMMANDS: Record<Exclude<PierCommand, "daemon">, (context: Context, args: 
   read,
   send,
   wake: wakeCommand,
+  mcp: mcpCommand,
   task: taskCommand,
   doc: docCommand,
   debug: (context, args) => debugCommand({ ...context, print }, args),
@@ -592,6 +624,7 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
         client: connect(env),
         env,
         show: (response, asText) => print(json ? JSON.stringify(response, null, 2) : asText(response)),
+        json,
       },
       args,
     );

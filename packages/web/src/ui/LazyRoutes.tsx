@@ -44,7 +44,7 @@ export function LazyPlaceView({
       {place.kind === "push" ? (
         <LazyNotificationTarget key={`${place.actorId}/${pushTargetPath(place.target)}`} actorId={place.actorId} target={place.target} />
       ) : place.kind === "board" ? (
-        <LazyBoard taskRef={place.taskRef} />
+        <LazyBoard taskRef={place.taskRef} outcome={place.outcome} />
       ) : place.kind === "docs" ? (
         <LazyDocs folder={place.folder} status={place.status} />
       ) : place.kind === "runs" ? (
@@ -68,7 +68,7 @@ export function LazyPlaceView({
       ) : place.kind === "manage_usage" ? (
         <LazyManageUsage filters={place.filters} />
       ) : (
-        <LazyDocPage key={place.ref} docRef={place.ref} section={place.section} heading={place.heading} />
+        <LazyDocPage key={place.ref} docRef={place.ref} section={place.section} heading={place.heading} view={place.view} />
       )}
     </LazySlot>
   );

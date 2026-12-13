@@ -32,7 +32,7 @@ describe("the badge", () => {
 
 describe("how Runs began", () => {
   it("counts both kinds of new session together, and says why some began anew and some are unknown", () => {
-    expect(startsLine({ fresh: 2, fresh_cold: 1, resumed: 4, unknown: 0 })).toBe("3 new sessions (1 because the old one was too large to resume cold) · 4 resumed");
+    expect(startsLine({ fresh: 2, fresh_cold: 1, resumed: 4, unknown: 0 })).toBe("3 new sessions (1 because the old one was too large to resume) · 4 resumed");
     expect(startsLine({ fresh: 1, fresh_cold: 0, resumed: 0, unknown: 2 })).toBe("1 new session · 0 resumed · 2 unknown");
     expect(startLabel({ session_start: "resumed" }).title).toContain("may still have begun anew");
     expect(startLabel({ session_start: null }).text).toBe("Unknown start");

@@ -45,6 +45,9 @@
  *
  * This is no boundary between Runs on one machine: it keeps an agent from spending its owner's limits or ending Runs
  * before an owner has seen the values.
+ *
+ * One kind is not an admin agent's: `grant_mcp` (mcp/grants.ts), which the agent that has the Task asks for itself
+ * from the Task's own Run. Each kind is checked for who may ask it, both when it is asked and when it is carried out.
  */
 
 import { and, asc, eq, inArray, or } from "drizzle-orm";
@@ -68,6 +71,8 @@ import { channelNamed } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, messages, runners, runs } from "../db/schema.ts";
 import { AgentNotFoundError, ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "../errors.ts";
+import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
+import { approveMcpGrantText, describeMcpGrant, giveMcpGrant, holdMcpGrant, McpGrantNotGiven, type HeldMcpGrant, type McpAskContext } from "../mcp/grants.ts";
 import { liftPause, readPause, setPause, type PauseChange } from "../runs/runnerPause.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
 
@@ -109,7 +114,11 @@ export type HeldAction =
       readonly kind: "resume_runner";
       readonly runner: Named;
       readonly pause: { readonly id: string; readonly by: RunnerPauseDto["by"]; readonly reason: string; readonly since: string };
-    };
+    }
+  | HeldMcpGrant;
+
+/** Whether a kind is an admin agent's to ask. The others say themselves who may ask them. */
+export const isAdminAction = (kind: TaskWaitingActionKind): boolean => kind !== "grant_mcp";
 
 /** A request ready to be asked: what it holds, its note, and what tapping approve or decline says. */
 export interface PreparedAction {
@@ -118,14 +127,17 @@ export interface PreparedAction {
   readonly options: readonly TaskWaitingOption[];
 }
 
-/** An admin agent's request: what it asks, checked and fixed now. Values that do not stand are refused here. */
-export async function prepareAction(tx: DbTx, actor: Actor, asked: TaskWaitingActionRequest): Promise<PreparedAction> {
-  requireAdminAgent(actor);
-  const held = await hold(tx, actor, asked);
+/** A request: what it asks, checked and fixed now. Who may not ask it, and values that do not stand, are refused here. */
+export async function prepareAction(tx: DbTx, actor: Actor, asked: TaskWaitingActionRequest, context?: McpAskContext): Promise<PreparedAction> {
+  if (isAdminAction(asked.kind)) requireAdminAgent(actor);
+  let held: HeldAction;
+  if (asked.kind !== "grant_mcp") held = await hold(tx, actor, asked);
+  else if (context === undefined) throw new InvalidRequestError("A grant is asked for in a Task.");
+  else held = await holdMcpGrant(tx, actor, asked, context);
   return { held, note: describe(held, actor.handle), options: [{ text: approveText(held), decision: "approved" }, { text: "Don't", decision: "declined" }] };
 }
 
-async function hold(tx: DbTx, actor: Pick<Actor, "id">, asked: TaskWaitingActionRequest): Promise<HeldAction> {
+async function hold(tx: DbTx, actor: Pick<Actor, "id">, asked: Exclude<TaskWaitingActionRequest, { kind: "grant_mcp" }>): Promise<HeldAction> {
   switch (asked.kind) {
     case "create_agent": {
       if (asked.channels !== undefined) await refuseChannelsUnfit(tx, actor, asked.channels);
@@ -237,6 +249,8 @@ function approveText(held: HeldAction): string {
       return `Pause ${held.runner.name}`;
     case "resume_runner":
       return `Resume ${held.runner.name}`;
+    case "grant_mcp":
+      return approveMcpGrantText(held);
   }
 }
 
@@ -281,6 +295,8 @@ export function describe(held: HeldAction, askedBy: string): string {
         `Resume runner ${held.runner.name}:`,
         `- its pause: by ${held.pause.by}, since ${held.pause.since}${held.pause.reason === "" ? "" : `: ${held.pause.reason}`}`,
       ].join("\n");
+    case "grant_mcp":
+      return describeMcpGrant(held);
   }
 }
 
@@ -353,6 +369,9 @@ interface ApprovalContext {
   /** Whether this server pauses runners at all (it has an orchestrator). */
   readonly pausesRunners: boolean;
   readonly now: Date;
+  /** The owner's decision being carried out, which a grant names. */
+  readonly decisionId: string;
+  readonly mcp?: McpConnections | undefined;
 }
 
 /**
@@ -369,7 +388,7 @@ export async function carryOut(
   try {
     return await tx.transaction((savepoint) => doIt(savepoint, held, context));
   } catch (error) {
-    if (error instanceof NotDone) return { done: false, said: error.message };
+    if (error instanceof NotDone || error instanceof McpGrantNotGiven) return { done: false, said: error.message };
     if (error instanceof InvalidRequestError || error instanceof ForbiddenError || error instanceof RunnerNotFoundError || error instanceof AgentNotFoundError) {
       return { done: false, said: error.message };
     }
@@ -453,6 +472,10 @@ async function doIt(
       }
       if (outcome.kind === "not_paused") return { done: true, said: `${runner.name} had been resumed already.`, endedRuns: [] };
       return { done: true, said: `resumed ${runner.name}.`, endedRuns: [], pause: { runnerId: runner.id, kind: "lifted" } };
+    }
+    case "grant_mcp": {
+      const given = await giveMcpGrant(tx, held, { mcp: context.mcp ?? NO_MCP_CONNECTIONS, decisionId: context.decisionId, approvedBy: context.approvedBy, now: context.now });
+      return { done: true, said: given.said, endedRuns: [] };
     }
   }
 }

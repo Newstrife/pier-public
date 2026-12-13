@@ -20,7 +20,7 @@
  * It does not kill processes or talk to the server; `runSupervisor.ts` does both.
  */
 
-import type { RunLogEntry } from "@pier/shared/protocol";
+import type { RunDeliverFrame, RunLogEntry } from "@pier/shared/protocol";
 
 import type { SessionGuides, GuideState } from "../guide/sessionGuides.ts";
 import type { AgentMemory, NoteOutcome } from "../memory/agentMemory.ts";
@@ -32,6 +32,7 @@ import {
   ResumeTargetMissingError,
   RuntimeRefusedError,
   type InputResult,
+  type McpServerEntry,
   type ModelUsage,
   type RunUsage,
   type RuntimeDriver,
@@ -58,6 +59,8 @@ export interface RunSessionOptions {
   readonly effort?: string;
   /** The runtime session of an earlier Run to continue. */
   readonly resume?: string;
+  /** The server's entry for a remote MCP server the Run may call (`Delivery.mcp`), as a session is given it. */
+  readonly mcpEntry?: (connection: string) => McpServerEntry;
   /** The agent's memory: shown to the session, and brought up to date around each of its turns. */
   readonly memory?: AgentMemory;
   /** Which version of its channel's guide each session has been shown. Absent: no guide is shown. */
@@ -146,6 +149,16 @@ export interface Delivery {
   readonly onGiven?: () => void;
   /** The guide of the channel the delivery's conversation belongs to, as it stands; see `GuideState`. */
   readonly guide?: GuideState;
+  /**
+   * The server would have the turn this delivery starts begin in a new session (`fresh_session`). Heeded only when the
+   * session is quiet; otherwise the delivery goes to it like any other.
+   */
+  readonly freshSession?: boolean;
+  /**
+   * The remote MCP servers the Run may call now, each with its tools. A session is opened with the entry for each; one
+   * open that has not read a tool it now may call is closed and continued before the turn, when it is quiet.
+   */
+  readonly mcp?: readonly McpCallable[];
 }
 
 export type DeliveryResult =
@@ -175,7 +188,14 @@ interface OpenSession {
   exited: boolean;
   /** The turn now running began with a note of Pier's own about the memory. */
   maintenanceTurn: boolean;
+  /** The remote MCP servers it was opened with an entry for, and the tools each had for it then. */
+  readonly mcp: readonly McpCallable[];
 }
+
+type McpCallable = NonNullable<RunDeliverFrame["mcp"]>[number];
+/** Whether `now` names a tool that `then` did not: one more to call, never one fewer, which the server refuses by itself. */
+const hasNewTool = (now: readonly McpCallable[], then: readonly McpCallable[]): boolean =>
+  now.some(({ name, tools }) => tools.some((tool) => then.find((each) => each.name === name)?.tools.includes(tool) !== true));
 
 /** How soon a session that was due to be stopped, but still had something unfinished, is looked at again. */
 export const IDLE_RECHECK_MS = 10 * 60 * 1_000;
@@ -189,6 +209,8 @@ const RUNTIME_EXITED: TurnOutcome = {
 export class RunSession {
   readonly #options: RunSessionOptions;
   #open: OpenSession | null = null;
+  /** The remote MCP servers the Run may call, as the latest delivery said. */
+  #mcp: readonly McpCallable[] = [];
   /** The conversation to resume when a session must be opened: the Run's own once it has one. */
   #resume: string | undefined;
   /** Whether a turn has been given `startNote`. */
@@ -335,6 +357,7 @@ export class RunSession {
   async #deliver(delivery: Delivery): Promise<DeliveryResult> {
     const { text, urgent } = delivery;
     if (this.#closed) return "closed";
+    if (delivery.mcp !== undefined) this.#mcp = delivery.mcp;
     this.#lastDeliveryAt = Date.now();
     // What a busy session is to be shown above the input is worked out first: nothing may be awaited between reading
     // the session's state and handing it the input, or it could begin to compact in between.
@@ -414,6 +437,9 @@ export class RunSession {
       try {
         // A process that ended while idle is no refusal: it gets a new session without using up the retry.
         if (this.#open?.exited === true) await this.#disposeOpenSession();
+        if (attempt === "first" && delivery.freshSession === true) await this.#leaveQuietSession();
+        // A tool the open session has not read: closed and continued, to read them again. Kept when not quiet.
+        if (attempt === "first" && this.#open !== null && hasNewTool(this.#mcp, this.#open.mcp) && this.#isQuiet(this.#open)) await this.#disposeOpenSession();
         open = this.#open ?? (await this.#openSession());
       } catch (error) {
         // A session the runtime refused for a cause it names, such as a used-up limit, is reported by that cause.
@@ -439,6 +465,27 @@ export class RunSession {
       if (attempt === "first") await this.#disposeOpenSession();
     }
     return this.#startFailed(refusal?.code ?? "refused", refusal?.reason ?? "The runtime refused the input.");
+  }
+
+  /**
+   * Closes the session so that the next one opened is new, when nothing of the old one's would be lost: no turn
+   * running, no input waiting for it, no task of the runtime's own unfinished. A session that is not quiet is kept,
+   * and the delivery goes to it. The Run, and whatever it started outside the runtime, goes on.
+   */
+  async #leaveQuietSession(): Promise<void> {
+    const open = this.#open;
+    if (open !== null && !open.exited) {
+      if (!this.#isQuiet(open)) return;
+      await this.#disposeOpenSession();
+    }
+    this.#resume = undefined;
+    // Said again: the new session does not know where it works, or why.
+    this.#startNoteGiven = false;
+  }
+
+  /** Nothing of the session's would be lost by closing it: no turn, no input waiting for it, no task of the runtime's. */
+  #isQuiet(open: OpenSession): boolean {
+    return open.session.state() === "idle" && this.#held.length === 0 && this.#givenAfterTurn.length === 0 && open.session.unfinishedTasks() === 0;
   }
 
   /**
@@ -549,9 +596,11 @@ ${withAbove}`;
   }
 
   async #openSession(): Promise<OpenSession> {
-    const { driver, cwd, additionalDirectories, env, systemPrompt, model, effort, onLog, worktreesRoot, visibleTarget, taskRef } = this.#options;
+    const { driver, cwd, additionalDirectories, env, systemPrompt, model, effort, onLog, worktreesRoot, visibleTarget, taskRef, mcpEntry } = this.#options;
+    const mcp = mcpEntry === undefined ? [] : this.#mcp;
     const base = {
       cwd,
+      ...(mcpEntry === undefined || mcp.length === 0 ? {} : { mcpServers: mcp.map(({ name }) => mcpEntry(name)) }),
       ...(additionalDirectories === undefined || additionalDirectories.length === 0 ? {} : { additionalDirectories }),
       env,
       systemPrompt,
@@ -589,6 +638,7 @@ ${withAbove}`;
       exited: false,
       maintenanceTurn: false,
       memorySeenAs: resumed ? (this.#resume as string) : session.id,
+      mcp,
     };
     this.#open = holder.open;
     // Known before the session has any input: a Run that ends before its first turn leaves the record behind.

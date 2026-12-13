@@ -313,6 +313,13 @@ function formatRefs(refs: readonly string[], maxShown = 3): string {
 /** Summary line shown on a folded run of 2 or more consecutive activity rows. */
 export function describeActivityGroup(entries: readonly ActivityEntry[]): string {
   const count = entries.length;
+  // An agent's own wakes coming back again and again (T-629): which, and how often.
+  const wakes = entries.map((entry) => (entry.kind === "event" ? entry.message.wake_return : undefined));
+  const senders = new Set(entries.map((entry) => entry.message.sender_id));
+  if (senders.size === 1 && wakes.every((wake) => wake !== undefined)) {
+    const numbers = [...new Set(wakes)];
+    return `Came back ${count} times · ${numbers.length === 1 ? "wake" : "wakes"} ${numbers.join(", ")}`;
+  }
   const docEdits = entries.map((entry) => (entry.kind === "event" ? DOC_EDIT_EVENT.exec(entry.message.content) : null));
   if (docEdits.every((match) => match !== null)) {
     const docRefs = [...new Set(docEdits.map((match) => match[1] ?? ""))].filter((ref) => ref !== "");

@@ -22,6 +22,7 @@ export const PIER_COMMANDS = {
   runs: ["stop", "logs", "ask"],
   bg: ["list", "stop"],
   wake: ["list", "cancel"],
+  mcp: ["request", "revoke", "list", "calls"],
   debug: ["report", "trace"],
   task: ["create", "list", "show", "claim", "workspace", "block", "answer", "approve", "decline", "done", "reopen", "update"],
   doc: [

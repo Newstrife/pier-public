@@ -1,24 +1,32 @@
 /**
- * `GET /api/links?center=<T-n or a thread>` (T-591): the work around one Task or one thread, as a graph read when
- * asked from what is recorded. See `LinksResponse` for what it holds.
+ * `GET /api/links?center=<T-n, D-n or a thread>` (T-591): the work around one Task, one Doc or one thread, as a
+ * graph read when asked from what is recorded. See `LinksResponse` for what it holds.
  *
  * From a Task, upstream is what it came from (its origin message, or the Task or Doc whose conversation that message
  * is in), what it needs done first, and what its brief names; downstream, the Tasks made in its workroom, those that
- * need it, the Tasks whose briefs name it, and what its result names. Upstream nodes are followed only upstream and
+ * need it, the Tasks whose briefs name it, and what its result names. A Doc is upstream of the Tasks labelled
+ * `outcome=<it>` (T-593): from a Doc, downstream is those Tasks, the Tasks made from its conversation and those whose
+ * briefs name it. Upstream nodes are followed only upstream and
  * downstream ones only downstream, Task by Task up to `LINKS_MAX_DEPTH` hops, so siblings and cousins stay out.
  *
- * A name written in a text is a weaker link than a recorded one: a path follows at most one. Every level adds its
- * recorded relations before its names, and the graph stops growing at `LINKS_MAX_NODES`, so what is cut is the far
- * and the merely named. Only what the reader may see is read, before anything is followed or counted; a dependency
- * the reader may not see stays a number and a status, as on the Task itself, and leads nowhere.
+ * A name written in a text is a weaker link than a recorded one: a path follows at most one. The graph is walked
+ * twice (T-625): first only along paths that took no name, as far as they go, then level by level the paths that
+ * took one, and what lies past the last hop. As the graph stops growing at `LINKS_MAX_NODES`, what is cut is what
+ * the second walk adds, so a Doc named in many briefs still shows the work its own Tasks led to. A graph that is not cut is the same as
+ * when walked once: each node sits where its shortest path puts it, a recorded one on a tie. Only what the reader
+ * may see is read, before anything is followed, ordered or counted; a dependency the reader may not see stays a
+ * number and a status, as on the Task itself, and leads nowhere.
  */
 
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 
 import {
   LINK_RELATIONS,
   LINKS_MAX_DEPTH,
   LINKS_MAX_NODES,
+  OUTCOME_LABEL,
+  docNumberOf,
+  outcomeOf,
   taskNumberOf,
   type LinkEdgeDto,
   type LinkNodeDto,
@@ -33,8 +41,10 @@ import {
 import type { Actor } from "../auth/tokens.ts";
 import { findConversation, parseTarget, threadParentOf } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { conversations, messages, tasks } from "../db/schema.ts";
-import { ConversationNotFoundError, InvalidRequestError, TaskNotFoundError } from "../errors.ts";
+import { conversations, docs, messages, tasks } from "../db/schema.ts";
+import { findDocs } from "../docs/docView.ts";
+import { ConversationNotFoundError, DocNotFoundError, InvalidRequestError, TaskNotFoundError } from "../errors.ts";
+import type { RuntimeRelease } from "../release.ts";
 import { writtenForms } from "../refs/refs.ts";
 import { workroomEvents } from "../tasks/taskFlow.ts";
 import { findTasks, namedBy } from "../tasks/taskView.ts";
@@ -128,10 +138,11 @@ class Graph {
   /** The Tasks shown that the reader may see, by reference. */
   readonly tasks = new Map<string, TaskDto>();
   /**
-   * How each Task has been followed, by side and reference: whether its path took a name. Kept apart from the nodes
-   * shown, so that a Task first reached by a name is followed again once a recorded path reaches it.
+   * How each Task has been followed, by side and reference: whether its path took a name, and how far it was. Kept
+   * apart from the nodes shown, so that a Task is followed again when a path reaches it that is shorter, or that
+   * took no name where the one before took one.
    */
-  readonly followed = new Map<string, boolean>();
+  readonly followed = new Map<string, { readonly named: boolean; readonly depth: number }>();
   readonly edges = new Map<string, { from: string; to: string; relations: Set<LinkRelation>; at?: string | undefined }>();
   truncated = false;
 
@@ -167,9 +178,27 @@ class Graph {
   }
 }
 
-export async function getLinks(db: DbPool, reader: Actor, centerText: string, now = new Date()): Promise<LinksResponse> {
+export async function getLinks(
+  db: DbPool,
+  reader: Actor,
+  centerText: string,
+  { now = new Date(), release }: { readonly now?: Date; readonly release?: RuntimeRelease | undefined } = {},
+): Promise<LinksResponse> {
   const center = centerText.trim();
   const graph = new Graph();
+  /** What the first walk found but leaves for the second, by depth. */
+  const later = new Map<number, Found[]>();
+  const defer = (found: readonly Found[], depth: number): void => {
+    if (found.length > 0) later.set(depth, [...(later.get(depth) ?? []), ...found]);
+  };
+  /** Of what was found at `depth`, what the first walk places now: recorded paths within the last hop. */
+  const recordedNow = (found: readonly Found[], depth: number): Found[] => {
+    const placed: Found[] = [];
+    const rest: Found[] = [];
+    for (const each of found) (!each.named && depth <= LINKS_MAX_DEPTH ? placed : rest).push(each);
+    defer(rest, depth);
+    return placed;
+  };
   let frontier: Pending[];
   let centerId: string;
   /** How many Task hops from the center the frontier is. */
@@ -181,47 +210,70 @@ export async function getLinks(db: DbPool, reader: Actor, centerText: string, no
     centerId = task.ref;
     graph.add(taskNode(task, "center", 0));
     graph.tasks.set(task.ref, task);
-    graph.followed.set(`up ${task.ref}`, false).set(`down ${task.ref}`, false);
+    graph.followed.set(`up ${task.ref}`, { named: false, depth: 0 }).set(`down ${task.ref}`, { named: false, depth: 0 });
     frontier = [
       { task, side: "up", named: false },
       { task, side: "down", named: false },
     ];
     reached = 0;
+  } else if (docNumberOf(center) !== undefined) {
+    const doc = await docCenter(db, reader, center);
+    centerId = doc.id;
+    graph.add(doc.node);
+    frontier = place(graph, recordedNow(await doc.found(), 1), 1);
+    reached = 1;
   } else {
     const thread = await threadCenter(db, reader, center);
     centerId = thread.id;
     graph.add(thread.node);
     // What leads from the thread is one hop away: the Tasks made or reporting there, or naming it.
-    frontier = place(graph, await thread.found(), 1);
+    frontier = place(graph, recordedNow(await thread.found(), 1), 1);
     reached = 1;
   }
 
+  // First the paths that took no name, as far as they go.
   for (let depth = reached; frontier.length > 0; depth += 1) {
-    const found = [
-      ...(await upstreamOf(db, reader, frontier.filter((each) => each.side === "up"), depth + 1)),
-      ...(await downstreamOf(db, reader, frontier.filter((each) => each.side === "down"), depth + 1)),
-    ];
-    frontier = place(graph, found, depth + 1);
+    frontier = place(graph, recordedNow(await around(db, reader, frontier, depth + 1), depth + 1), depth + 1);
+  }
+  // Then, level by level, what was left for later: the names, what they lead to, and what lies past the last hop.
+  for (let depth = 1; [...later.keys()].some((each) => each >= depth); depth += 1) {
+    const pending = place(graph, later.get(depth) ?? [], depth);
+    later.delete(depth);
+    defer(await around(db, reader, pending, depth + 1), depth + 1);
   }
 
+  linkOutcomes(graph);
+  addPrs(graph, release);
   await addReports(db, reader, graph);
   await addCollab(db, graph, now);
   return graph.response(centerId);
 }
 
+/** What was found next to the pending Tasks, each at `depth`. */
+async function around(db: DbPool, reader: Actor, pending: readonly Pending[], depth: number): Promise<Found[]> {
+  return [
+    ...(await upstreamOf(db, reader, pending.filter((each) => each.side === "up"), depth)),
+    ...(await downstreamOf(db, reader, pending.filter((each) => each.side === "down"), depth)),
+  ];
+}
+
 /**
  * Adds what was found at `depth`, recorded relations first, and returns the Tasks to follow from there: each Task
- * once per side, or again when a path without a name reaches it after one with a name did. A Task found past
- * `LINKS_MAX_DEPTH` is not added: the answer only says something was left out.
+ * once per side, or again when a path reaches it that is shorter, or that took no name where the one before took
+ * one. A node already in the graph moves up to `depth` when that is nearer the center, even when the graph is full.
+ * A Task found past `LINKS_MAX_DEPTH` is not added: the answer only says something was left out.
  */
 function place(graph: Graph, found: readonly Found[], depth: number): Pending[] {
   const next: Pending[] = [];
   const ordered = found.toSorted((a, b) => Number(a.named) - Number(b.named));
   for (const each of ordered) {
-    const isNew = !graph.nodes.has(each.node.id);
-    if (isNew && each.node.kind === "task" && depth > LINKS_MAX_DEPTH) {
+    const placed = graph.nodes.get(each.node.id);
+    if (placed === undefined && each.node.kind === "task" && depth > LINKS_MAX_DEPTH) {
       graph.truncated = true;
       continue;
+    }
+    if (placed !== undefined && placed.side !== "center" && depth < placed.depth) {
+      graph.nodes.set(placed.id, { ...placed, side: each.node.side, depth });
     }
     if (!graph.add(each.node)) continue;
     if (each.task !== undefined) graph.tasks.set(each.task.ref, each.task);
@@ -229,8 +281,8 @@ function place(graph: Graph, found: readonly Found[], depth: number): Pending[] 
     if (each.task === undefined || depth > LINKS_MAX_DEPTH) continue;
     const key = `${each.side} ${each.task.ref}`;
     const before = graph.followed.get(key);
-    if (before === undefined || (before && !each.named)) {
-      graph.followed.set(key, each.named);
+    if (before === undefined || depth < before.depth || (before.named && !each.named)) {
+      graph.followed.set(key, { named: each.named, depth });
       next.push({ task: each.task, side: each.side, named: each.named });
     }
   }
@@ -267,6 +319,18 @@ async function upstreamOf(db: DbPool, reader: Actor, pending: readonly Pending[]
           ? { node: { id: doc.ref, kind: "doc" as const, side: "up" as const, depth, ref: doc.ref, title: doc.title } }
           : { node: messageNode(origin, reader, "up", depth) };
     found.push({ ...node, from: node.node.id, to: each.task.ref, relation: "made_from", at, side: "up", named: each.named });
+  }
+
+  // The Doc each is part of (its label `outcome=D-n`), among those the reader may see.
+  const outcomes = new Map(pending.flatMap((each) => {
+    const doc = outcomeOf(each.task.labels);
+    return doc === undefined ? [] : [[each.task.ref, doc] as const];
+  }));
+  const outcomeDocs = await docsByRef(db, reader, [...new Set(outcomes.values())]);
+  for (const each of pending) {
+    const doc = outcomeDocs.get(outcomes.get(each.task.ref) ?? "");
+    if (doc === undefined) continue;
+    found.push({ node: { id: doc.ref, kind: "doc", side: "up", depth, ref: doc.ref, title: doc.title }, from: doc.ref, to: each.task.ref, relation: "outcome", side: "up", named: each.named });
   }
 
   // What each needs done first.
@@ -374,7 +438,7 @@ async function namingBriefs(db: DbPool, reader: Actor, forms: ReadonlyMap<string
 async function threadCenter(db: DbPool, reader: Actor, text: string): Promise<{ id: string; node: LinkNodeDto; found: () => Promise<Found[]> }> {
   const target = parseTarget(text);
   if (target.type !== "thread") {
-    throw new InvalidRequestError(`${text} is neither a Task nor a thread. Name a Task (T-42) or a thread (#general:12, @bob:7, <conversation id>:12).`);
+    throw new InvalidRequestError(`${text} is not a Task, a Doc or a thread. Name a Task (T-42), a Doc (D-12) or a thread (#general:12, @bob:7, <conversation id>:12).`);
   }
   const parent = await findConversation(db, reader.id, threadParentOf(target).target);
   if (parent === undefined) throw new ConversationNotFoundError(text);
@@ -432,6 +496,70 @@ async function threadCenter(db: DbPool, reader: Actor, text: string): Promise<{ 
     return results;
   };
   return { id, node, found };
+}
+
+/** The visible Docs of these references, by reference. */
+async function docsByRef(db: DbPool, reader: Actor, refs: readonly string[]): Promise<Map<string, { readonly ref: string; readonly title: string }>> {
+  const numbers = refs.flatMap((ref) => {
+    const number = docNumberOf(ref);
+    return number === undefined ? [] : [number];
+  });
+  if (numbers.length === 0) return new Map();
+  const found = await findDocs(db, reader.id, inArray(docs.docNumber, numbers), numbers.length);
+  return new Map(found.map((doc) => [doc.ref, { ref: doc.ref, title: doc.title }]));
+}
+
+/**
+ * The Doc at the center and, once asked, what leads from it: the Tasks labelled `outcome=<it>`, those made from a
+ * message in its conversation, and those whose briefs name it.
+ */
+async function docCenter(db: DbPool, reader: Actor, text: string): Promise<{ id: string; node: LinkNodeDto; found: () => Promise<Found[]> }> {
+  const number = docNumberOf(text) ?? 0;
+  const [doc] = await findDocs(db, reader.id, eq(docs.docNumber, number), 1);
+  if (doc === undefined) throw new DocNotFoundError(text);
+  const id = doc.ref;
+  const node: LinkNodeDto = { id, kind: "doc", side: "center", depth: 0, ref: doc.ref, title: doc.title };
+  const found = async (): Promise<Found[]> => {
+    const results: Found[] = [];
+    const limit = LINKS_MAX_NODES + 1;
+    const labelled = await findTasks(db, reader.id, sql`${tasks.labels} @> ${JSON.stringify({ [OUTCOME_LABEL]: doc.ref })}::jsonb`, limit);
+    for (const task of labelled) {
+      results.push({ node: taskNode(task, "down", 1), task, from: id, to: task.ref, relation: "outcome", side: "down", named: false });
+    }
+    const madeHere = await tasksMadeIn(db, reader, eq(messages.conversationId, doc.conversation_id), limit);
+    const origins = await messagesById(db, reader, madeHere.flatMap((task) => (task.origin_message_id === null ? [] : [task.origin_message_id])));
+    for (const task of madeHere) {
+      const origin = task.origin_message_id === null ? undefined : origins.get(task.origin_message_id);
+      if (origin === undefined) continue;
+      results.push({ node: taskNode(task, "down", 1), task, from: id, to: task.ref, relation: "made_from", at: refOfRow(origin, reader), side: "down", named: false });
+    }
+    results.push(...(await namingBriefs(db, reader, new Map([[doc.ref, id]]), 1)));
+    return results;
+  };
+  return { id, node, found };
+}
+
+/**
+ * An `outcome` edge from each Doc in the graph to each Task in it labelled with that Doc: all of them from the Doc at
+ * the center; from a Doc above the center, only the center and the Tasks above it, as what is below the center is
+ * drawn by what it led to, not by the work it is also part of.
+ */
+function linkOutcomes(graph: Graph): void {
+  for (const task of graph.tasks.values()) {
+    const ref = outcomeOf(task.labels);
+    const doc = ref === undefined ? undefined : graph.nodes.get(ref);
+    const placed = graph.nodes.get(task.ref);
+    if (doc?.kind !== "doc" || placed === undefined) continue;
+    if (doc.side === "center" || (doc.side === "up" && placed.side !== "down")) graph.link(doc.id, task.ref, "outcome", undefined);
+  }
+}
+
+/** Each Task's pull requests, the merged ones said on this server or not when the release can tell. */
+function addPrs(graph: Graph, release: RuntimeRelease | undefined): void {
+  for (const task of graph.tasks.values()) {
+    const node = graph.nodes.get(task.ref);
+    if (node?.kind === "task") graph.nodes.set(task.ref, { ...node, prs: prsOf(task, release) });
+  }
 }
 
 /** Where each Task in the graph reported, as found. */

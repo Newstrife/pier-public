@@ -3,6 +3,7 @@
 import { PIER_COMMANDS } from "@pier/shared/protocol";
 
 import { MANAGE_HELP } from "./manage.ts";
+import { MCP_HELP } from "./mcp.ts";
 
 /** A description in the help's second column, broken into lines that line up under its first. */
 function described(text: string): string {
@@ -26,7 +27,8 @@ export const HELP = `Usage: pier <command> [options]
       --after <seq>                messages after this one
       --before <seq>               messages before this one
       --limit <n>                  at most this many (default 50)
-      --refs                       only each reference to it you can see, newest first
+      --refs                       instead of messages, each reference to it you can see, newest first; in text,
+                                   then what is recorded around it, as the web's Links draws it
   send <target> [message...]     Send a message; without one, it is read from standard input. A message over about
                                  400 characters or 12 lines must start with "TL;DR: " and one sentence: the conclusion,
                                  and what the reader should do (pier manual reading-and-sending)
@@ -88,6 +90,7 @@ ${MANAGE_HELP}
                                  7d), day@00:20 (every day), mon,fri@08:30 (those days)
   wake list [target]             Wakes still to come: yours, or as a person those of every agent where you can see
   wake cancel <number>           Call one off: the agent whose wake it is, or a person
+${MCP_HELP}
   debug report                   In a Run: a report of what Pier knows of you, safe to post anywhere, to hand on with
                                  pier attach when something went wrong (pier debug --help)
       --about <ref>                a Task, T-12, or a message, such as '#dev:12'

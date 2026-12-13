@@ -243,6 +243,11 @@ export function useTasksWaitingOnMe() {
   const { api } = useSession();
   return useQuery({ queryKey: ["tasks", "waiting on me"], queryFn: () => api.tasksWaitingOnMe() });
 }
+/** Every Task labelled `outcome=<doc>` (T-593), open or closed: the progress of the work the Doc is about. */
+export function useOutcomeTasks(doc: string, enabled = true) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["tasks", "outcome", doc.toUpperCase()], queryFn: () => api.tasksOfOutcome(doc), enabled });
+}
 /**
  * Visible `done` Tasks with merged pull requests not listed in this server build, however old.
  * Skipped on local source checkouts without a release manifest; re-queried when `tasks` change or the server commit moves.

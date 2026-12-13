@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { formatWakeWait, type MeResponse, type RunDto } from "@pier/shared/protocol";
+import { formatWakeWait, outcomeOf, type MeResponse, type RunDto } from "@pier/shared/protocol";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
@@ -300,6 +300,11 @@ export function Card({
               <span className="truncate">{channelBareName(task.home)}</span>
               {task.home.archived_at != null && <span className="shrink-0">(archived)</span>}
               {task.home.kind === "private" && <span className="sr-only"> (private channel)</span>}
+            </span>
+          )}
+          {outcomeOf(task.labels) !== undefined && (
+            <span className="shrink-0 font-mono text-[11px]" title={`Part of the work of ${outcomeOf(task.labels)}`}>
+              {outcomeOf(task.labels)}
             </span>
           )}
           {task.assignee === null ? (

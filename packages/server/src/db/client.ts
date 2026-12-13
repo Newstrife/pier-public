@@ -29,6 +29,8 @@ export interface Database {
 export function connectDatabase(databaseUrl: string, options: { maxConnections?: number } = {}): Database {
   const pool = new TimedPool({ connectionString: databaseUrl, max: options.maxConnections });
   pool.on("connect", timeClientQueries);
+  // pg-pool has already removed the idle client. An unhandled error would exit the process.
+  pool.on("error", () => console.warn("An idle database connection was lost."));
   return {
     db: drizzle({ client: pool, schema }),
     close: () => pool.end(),

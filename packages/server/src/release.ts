@@ -129,17 +129,39 @@ export function releasePrLookupOf(release: RuntimeRelease | undefined): ReleaseP
 
 /**
  * Annotates a Task's merged pull requests with `deployed` against `release` without mutating stored rows.
- * Omits `deployed` when `release` cannot judge (`!hasTrackedRelease(release)`) or for pull requests of other repositories.
+ * Omits `deployed` when `release` cannot judge (`!hasTrackedRelease(release)`) or for pull requests of other repositories,
+ * and for one seen merged `while_open` that is not listed: its commit may be a head, not the merge.
  */
 export function annotateMergedPrs(
   mergedPrs: readonly TaskMergedPrDto[],
   release: RuntimeRelease | undefined,
 ): TaskMergedPrDto[] {
   const lookup = releasePrLookupOf(release);
-  return mergedPrs.map(({ repo, number, url, merge_commit }) => {
-    if (lookup === undefined || repo.toLowerCase() !== lookup.repoLower) {
-      return { repo, number, url, merge_commit };
-    }
-    return { repo, number, url, merge_commit, deployed: lookup.keys.has(`${number}:${merge_commit}`) };
+  return mergedPrs.map(({ repo, number, url, merge_commit, while_open }) => {
+    const pr = { repo, number, url, merge_commit, ...(while_open ? { while_open } : {}) };
+    if (lookup === undefined || repo.toLowerCase() !== lookup.repoLower) return pr;
+    const deployed = lookup.keys.has(`${number}:${merge_commit}`);
+    return while_open && !deployed ? pr : { ...pr, deployed };
   });
+}
+
+/**
+ * The pull requests a Task shows as merged: those recorded with it, then those its workroom saw merged while it was
+ * not done (`owner/name#n` to the commit the event names), each pull request once.
+ */
+export function mergedPrsOf(
+  recorded: readonly TaskMergedPrDto[],
+  seen: ReadonlyMap<string, string> | undefined,
+  release: RuntimeRelease | undefined,
+): TaskMergedPrDto[] {
+  const have = new Set(recorded.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`));
+  const more: TaskMergedPrDto[] = [];
+  for (const [name, commit] of seen ?? []) {
+    const match = /^([^/\s]+\/[^#\s]+)#(\d+)$/.exec(name);
+    if (match === null || have.has(name.toLowerCase())) continue;
+    const [, repo = "", number = ""] = match;
+    have.add(name.toLowerCase());
+    more.push({ repo, number: Number(number), url: `https://github.com/${repo}/pull/${number}`, merge_commit: commit, while_open: true });
+  }
+  return annotateMergedPrs([...recorded, ...more], release);
 }

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { LinkNodeDto, LinksResponse, LinkTaskNodeDto, TaskDto } from "@pier/shared/protocol";
+import type { DocResponse, LinkNodeDto, LinksResponse, LinkTaskNodeDto, TaskDto } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
 import * as schema from "../db/schema.ts";
@@ -180,6 +180,22 @@ describe("GET /api/links", () => {
     expect(empty.nodes).toHaveLength(1);
   });
 
+  it("keeps a Task a name put nearer the center where the name put it, and still draws the recorded path to it past the last hop", async () => {
+    const a = await task({ title: "A" });
+    const b = await task({ title: "B", depends_on: [a.ref] });
+    const c = await task({ title: "C", depends_on: [b.ref] });
+    const d = await task({ title: "D", depends_on: [c.ref] });
+    const e = await task({ title: "E", depends_on: [d.ref] });
+    await finish(a.ref, `See ${e.ref}.`);
+
+    const links = ok(await api.links(workspace.owner, a.ref));
+    expect(edge(links, a.ref, e.ref)?.relations).toEqual(["named_in_result"]);
+    expect(edge(links, d.ref, e.ref)?.relations).toEqual(["needed_by"]);
+    expect(taskAt(links, e.ref)).toMatchObject({ side: "down", depth: 1 });
+    expect(taskAt(links, d.ref)).toMatchObject({ side: "down", depth: 3 });
+    expect(links.truncated).toBe(false);
+  });
+
   it("stops at three Task hops and at sixty nodes, and says so without counting what it left out", async () => {
     let parent = await task({ title: "chain 0" });
     const chain = [parent];
@@ -272,5 +288,143 @@ describe("GET /api/links", () => {
     expect(thread.error?.code).toBe("CONVERSATION_NOT_FOUND");
     expect(noThread.error?.code).toBe("CONVERSATION_NOT_FOUND");
     expect((await api.links(owner, "#general")).error?.code).toBe("INVALID_REQUEST");
+  });
+});
+
+async function doc(title: string, home?: string): Promise<DocResponse["doc"]> {
+  return ok(await api.createDoc(workspace.owner, { title, content: `# ${title}\n`, ...(home === undefined ? {} : { home }) })).doc;
+}
+
+describe("GET /api/links around a Doc (T-593)", () => {
+  it("puts the Tasks labelled outcome=<it> under it as recorded, beside those made from it or naming it, and the Doc above such a Task", async () => {
+    const { owner } = workspace;
+    const route = await doc("The iOS route");
+    const planned = await task({ title: "planned", labels: { outcome: route.ref } });
+    const later = await task({ title: "a follow-up made elsewhere", labels: { outcome: route.ref }, brief: `Fixes what ${route.ref} left.` });
+    const asked = await say(route.ref, "Who measures the cold start?");
+    const fromDiscussion = await task({ title: "made from its discussion", from_message: { target: route.ref, seq: asked } });
+    const naming = await task({ title: "only names it", brief: `Background: ${route.ref}.` });
+    const lowercase = await task({ title: "labelled in lower case", labels: { outcome: route.ref.toLowerCase() } });
+    const said = await say(planned.ref, "one more piece");
+    const child = await task({ title: "a piece of the planned one", from_message: { target: planned.ref, seq: said } });
+    const labelledChild = await task({ title: "a labelled piece of it", from_message: { target: planned.ref, seq: said }, labels: { outcome: route.ref } });
+
+    const links = ok(await api.links(owner, route.ref));
+    expect(links.center).toBe(route.ref);
+    expect(links.nodes[0]).toMatchObject({ id: route.ref, kind: "doc", side: "center", depth: 0, title: "The iOS route" });
+    expect(edge(links, route.ref, planned.ref)).toEqual({ from: route.ref, to: planned.ref, relations: ["outcome"] });
+    // Labelled and named in its brief: the label is the recorded relation, listed first.
+    expect(edge(links, route.ref, later.ref)?.relations).toEqual(["outcome", "named_in_brief"]);
+    expect(edge(links, route.ref, fromDiscussion.ref)).toEqual({ from: route.ref, to: fromDiscussion.ref, relations: ["made_from"], at: `${route.ref}:${asked}` });
+    expect(edge(links, route.ref, naming.ref)?.relations).toEqual(["named_in_brief"]);
+    expect(ids(links)).not.toContain(lowercase.ref);
+    // What the labelled Tasks led to is followed as from any Task.
+    expect(edge(links, planned.ref, child.ref)?.relations).toEqual(["made_from"]);
+    expect(taskAt(links, child.ref)).toMatchObject({ side: "down", depth: 2 });
+
+    // From a labelled Task, the Doc is above it, and its siblings under the Doc are not followed.
+    const fromTask = ok(await api.links(owner, planned.ref));
+    expect(node(fromTask, route.ref)).toMatchObject({ kind: "doc", side: "up", depth: 1 });
+    expect(edge(fromTask, route.ref, planned.ref)?.relations).toEqual(["outcome"]);
+    expect(ids(fromTask)).not.toContain(later.ref);
+    // Below the center, a Task of the same Doc is drawn by what it came from, not by a second edge from the Doc.
+    expect(edge(fromTask, planned.ref, labelledChild.ref)?.relations).toEqual(["made_from"]);
+    expect(edge(fromTask, route.ref, labelledChild.ref)).toBeUndefined();
+    // From the Doc, it is under the Doc and under the Task it was made from.
+    expect(edge(links, route.ref, labelledChild.ref)?.relations).toEqual(["outcome"]);
+    expect(edge(links, planned.ref, labelledChild.ref)?.relations).toEqual(["made_from"]);
+  });
+
+  it("gives the pull requests seen merged while a Task is open, not only those recorded when it is done", async () => {
+    const { owner, agent } = workspace;
+    const route = await doc("Pull requests");
+    const open = await task({ title: "open with a merged pull request", labels: { outcome: route.ref } });
+    ok(await api.updateTask(agent, open.ref, { status: "in_progress" }));
+    await database.db.insert(schema.taskWorkspaces).values({ taskId: open.id, runnerId: workspace.runnerId, repoPath: "/r", path: "/r/w", branch: "pier/x", madeBy: agent.id });
+    const merged = "c".repeat(40);
+    await sayPrResult(database.db, Number(open.ref.slice(2)), "o/r#8", "watching", "d".repeat(40), "watches o/r#8");
+    await sayPrResult(database.db, Number(open.ref.slice(2)), "o/r#8", `merged:${merged}`, "d".repeat(40), "sees o/r#8 merged");
+    await sayPrResult(database.db, Number(open.ref.slice(2)), "o/r#9", "watching", "e".repeat(40), "watches o/r#9");
+
+    expect(taskAt(ok(await api.links(owner, route.ref)), open.ref).prs).toEqual([
+      { pr: "o/r#8", url: "https://github.com/o/r/pull/8", state: "merged" },
+      { pr: "o/r#9", url: "https://github.com/o/r/pull/9", state: "open" },
+    ]);
+    const shown = ok(await api.task(owner, open.ref)).task;
+    expect(shown.merged_prs).toEqual([{ repo: "o/r", number: 8, url: "https://github.com/o/r/pull/8", merge_commit: merged, while_open: true }]);
+    expect(shown.watched_prs?.map((each) => each.pr)).toEqual(["o/r#9"]);
+    // Handed to a person, it is no longer watched, but what was merged for it stays merged.
+    ok(await api.updateTask(owner, open.ref, { assignee: owner.handle }));
+    const handed = ok(await api.task(owner, open.ref)).task;
+    expect(handed.merged_prs?.map((each) => each.number)).toEqual([8]);
+    expect(handed.watched_prs).toEqual([]);
+  });
+
+  it("stops at sixty nodes under a Doc and says so", async () => {
+    const crowded = await doc("Crowded");
+    for (let each = 0; each < 61; each += 1) await task({ title: `part ${each}`, labels: { outcome: crowded.ref } });
+    const links = ok(await api.links(workspace.owner, crowded.ref));
+    expect(links.nodes).toHaveLength(60);
+    expect(links.truncated).toBe(true);
+    expect(links.edges.every((each) => each.from === crowded.ref && each.relations[0] === "outcome")).toBe(true);
+  });
+
+  it("keeps what a Doc's own Task led to when the Tasks only naming the Doc would fill the graph (T-625)", async () => {
+    const named = await doc("Named everywhere");
+    const own = await task({ title: "its own Task", labels: { outcome: named.ref } });
+    const said = await say(own.ref, "one piece of it");
+    const piece = await task({ title: "a piece", from_message: { target: own.ref, seq: said } });
+    const after = await task({ title: "after it", depends_on: [own.ref] });
+    const after2 = await task({ title: "after that", depends_on: [after.ref] });
+    for (let each = 0; each < 58; each += 1) await task({ title: `names it ${each}`, brief: `Background: ${named.ref}.` });
+
+    const links = ok(await api.links(workspace.owner, named.ref));
+    expect(links.nodes).toHaveLength(60);
+    expect(links.truncated).toBe(true);
+    expect(edge(links, named.ref, own.ref)?.relations).toEqual(["outcome"]);
+    expect(edge(links, own.ref, piece.ref)?.relations).toEqual(["made_from"]);
+    expect(edge(links, own.ref, after.ref)?.relations).toEqual(["needed_by"]);
+    expect(edge(links, after.ref, after2.ref)?.relations).toEqual(["needed_by"]);
+    expect(taskAt(links, after2.ref)).toMatchObject({ side: "down", depth: 3 });
+    // The names fill what is left, nearest first, and are drawn as names.
+    const naming = links.edges.filter((each) => each.relations.includes("named_in_brief"));
+    expect(naming).toHaveLength(60 - 5);
+    expect(naming.every((each) => each.from === named.ref && each.relations.length === 1)).toBe(true);
+  });
+
+  it("shows a Doc and its Tasks only to who may see them", async () => {
+    const { owner, agent } = workspace;
+    const secret = await database.db.transaction((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const hiddenDoc = await doc("Private route", `#${secret.name}`);
+    const seenDoc = await doc("Open route");
+    const hiddenTask = await task({ title: "private part", home: `#${secret.name}`, labels: { outcome: seenDoc.ref } });
+    const openTask = await task({ title: "open part", home: null, labels: { outcome: hiddenDoc.ref } });
+
+    const missing = await api.links(outsider, hiddenDoc.ref);
+    const nonexistent = await api.links(outsider, "D-999999");
+    expect([missing.status, missing.error?.code]).toEqual([404, "DOC_NOT_FOUND"]);
+    expect([nonexistent.status, nonexistent.error?.code]).toEqual([404, "DOC_NOT_FOUND"]);
+    // The open Doc: the private Task labelled with it is not there.
+    expect(ids(ok(await api.links(outsider, seenDoc.ref)))).toEqual([seenDoc.ref]);
+    // The open Task: the private Doc of its label is not drawn above it.
+    expect(ids(ok(await api.links(outsider, openTask.ref)))).toEqual([openTask.ref]);
+    expect(ids(ok(await api.links(owner, seenDoc.ref)))).toContain(hiddenTask.ref);
+  });
+
+  it("lists a Doc's Tasks page by page, open and closed, as the Doc page reads them", async () => {
+    const paged = await doc("Paged");
+    const made = [];
+    for (let each = 0; each < 5; each += 1) made.push(await task({ title: `paged ${each}`, labels: { outcome: paged.ref } }));
+    await finish(made[0]?.ref ?? "", "closed early");
+    const refs: string[] = [];
+    let before: string | undefined;
+    for (let page = 0; page < 5; page += 1) {
+      const query = `?status=all&label=outcome=${paged.ref}&limit=2${before === undefined ? "" : `&before=${before}`}`;
+      const { tasks, truncated } = ok(await api.tasks(workspace.owner, query));
+      refs.push(...tasks.map((each) => each.ref));
+      before = tasks.at(-1)?.ref;
+      if (!truncated) break;
+    }
+    expect(refs).toEqual(made.map((each) => each.ref).toReversed());
   });
 });

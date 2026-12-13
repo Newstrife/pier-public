@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 import { freezeRelease, markdown, notesFromBody } from "../packages/server/scripts/prepare-release.ts";
-import { annotateMergedPrs, isReleasedPr, readChangelog, type ReleaseManifest, type RuntimeRelease } from "../packages/server/src/release.ts";
+import { annotateMergedPrs, isReleasedPr, mergedPrsOf, readChangelog, type ReleaseManifest, type RuntimeRelease } from "../packages/server/src/release.ts";
 
 it("freezes only explicit PR notes and keeps audience labels on individual bullets", () => {
   expect(notesFromBody("## User-visible changes\r\n<!-- help -->\r\n- Open the window.\r\n- [agent] Read\r\n  the guide.\r\n## Tests\r\n- Private notes")).toEqual([
@@ -161,4 +161,32 @@ it("matches a Task's merged pull requests by repository, number, and full merge 
     fork,
     external,
   ]);
+});
+
+it("adds the pull requests a workroom saw merged while its Task was open, once each, and says only that they are listed", () => {
+  const sha1 = "1".repeat(40);
+  const head = "3".repeat(40);
+  const release: RuntimeRelease = {
+    build: { version: `0.0.0-${sha1}`, commit: sha1, built_at: "2026-12-08T10:00:00.000Z" },
+    repo: "rubycatco/pier",
+    previous_commit: null,
+    added_pr_count: 2,
+    pull_requests: [{ number: 118, commit: sha1, notes: [] }, { number: 120, commit: sha1, notes: [] }],
+    checkpoints: {},
+  };
+  const recorded = { repo: "rubycatco/pier", number: 118, url: "https://github.com/rubycatco/pier/pull/118", merge_commit: sha1 };
+  const seen = new Map([
+    ["rubycatco/pier#118", head], // Recorded already: the recorded one wins.
+    ["rubycatco/pier#120", sha1], // Listed.
+    ["rubycatco/pier#121", head], // Not listed: maybe a head, so nothing is said.
+    ["not a pull request", sha1],
+  ]);
+  expect(mergedPrsOf([recorded], seen, release)).toEqual([
+    { ...recorded, deployed: true },
+    { repo: "rubycatco/pier", number: 120, url: "https://github.com/rubycatco/pier/pull/120", merge_commit: sha1, while_open: true, deployed: true },
+    { repo: "rubycatco/pier", number: 121, url: "https://github.com/rubycatco/pier/pull/121", merge_commit: head, while_open: true },
+  ]);
+  // Annotated again (as a changed Task is answered), it stays as it was.
+  expect(annotateMergedPrs(mergedPrsOf([], seen, undefined), release).map((pr) => pr.deployed)).toEqual([undefined, true, undefined]);
+  expect(mergedPrsOf([recorded], undefined, undefined)).toEqual([recorded]);
 });

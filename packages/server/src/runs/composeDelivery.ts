@@ -36,6 +36,7 @@ import { ownWakesStillToCome } from "../wakes/wakes.ts";
 import { composeDocBlock } from "./docBlock.ts";
 import { answeredInPassing, composeTaskBlock } from "./taskBlock.ts";
 import {
+  isOwnEveryWake,
   isOwnWake,
   isQuestionFor,
   isWorkroomOfTaskAsking,
@@ -99,6 +100,12 @@ export interface Delivery {
    * what each session is shown of it, by what that session has seen.
    */
   readonly guide: ChannelGuideSnapshot | null;
+  /**
+   * What caused it is only the agent's own wakes with a rule coming back, at least one, and it is no turn done
+   * again: no one waits for an answer, and a new session can do what the wake says as well as the old one
+   * (runLifecycle.ts, `resumeDecision`).
+   */
+  readonly onlyEveryWakes: boolean;
 }
 
 interface Row {
@@ -117,6 +124,8 @@ interface Row {
   readonly mentioned: boolean;
   /** The event of a wake the agent set for itself. */
   readonly ownWake: boolean;
+  /** The return of a wake the agent set for itself with a rule (`pier wake --every`). */
+  readonly everyWake: boolean;
   /** A person's new message in a channel the agent watches. */
   readonly watchedTopic: boolean;
 }
@@ -171,6 +180,7 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
       needs: sql<boolean>`${needs}`,
       mentioned: sql<boolean>`${agentId} = ANY(${messages.mentions})`,
       ownWake: sql<boolean>`${isOwnWake(agentId)}`,
+      everyWake: sql<boolean>`${isOwnEveryWake(agentId)}`,
       watchedTopic: sql<boolean>`${isWatchedTopic(agentId)}`,
     })
     .from(messages)
@@ -286,6 +296,7 @@ export async function composeDelivery(
     fromHuman: causes.some((row) => row.senderKind === "human"),
     causes: causes.map((row) => row.id),
     guide: await guideSnapshotFor(db, agent.id, conversation.id),
+    onlyEveryWakes: retry === undefined && causes.length > 0 && causes.every((row) => row.everyWake),
   };
   const retried =
     retry === undefined

@@ -1,11 +1,21 @@
 /**
- * `GET /api/links?center=<T-n or a thread>` (T-591): how work flows around one Task or one thread, read when asked
- * from what Pier already records. Nothing is stored for it.
+ * `GET /api/links?center=<T-n, D-n or a thread>` (T-591, T-593): how work flows around one Task, one Doc or one
+ * thread, read when asked from what Pier already records. Nothing is stored for it.
  *
  * Recorded relations are drawn as such: the message a Task came from, the Tasks made in its workroom, its
- * dependencies both ways, and where its reports were posted (its `projection` messages). A reference written in a
- * Task's brief or result is only a name: it is a relation of its own kind, and a path takes at most one of them.
+ * dependencies both ways, where its reports were posted (its `projection` messages), and the Doc its label
+ * `outcome=D-n` puts it under. A reference written in a Task's brief or result is only a name: it is a relation of
+ * its own kind, and a path takes at most one of them.
  */
+
+/** The label that puts a Task under the Doc of the work it is part of (D-24, T-593): `outcome=D-12`. */
+export const OUTCOME_LABEL = "outcome";
+
+/** The Doc a Task's labels put it under, as `D-12`: only that form, as `GET /api/tasks?label=` matches it. */
+export function outcomeOf(labels: Readonly<Record<string, string>>): string | undefined {
+  const value = labels[OUTCOME_LABEL];
+  return value !== undefined && /^D-[1-9]\d{0,14}$/.test(value) ? value : undefined;
+}
 
 import type { ConversationKind } from "./index.ts";
 import type { TaskStatus, TaskWaitingOn } from "./tasks.ts";
@@ -26,8 +36,9 @@ export const LINKS_MAX_NODES = 60;
  * - `reports_here`: the Task's reports were posted in the thread at the center.
  * - `named_in_brief`: the downstream Task's brief names the upstream node; `at` names the brief.
  * - `named_in_result`: the upstream Task's result names the downstream node.
+ * - `outcome`: the downstream Task is labelled `outcome=<the upstream Doc>`.
  */
-export const LINK_RELATIONS = ["made_from", "needed_by", "reports_here", "named_in_brief", "named_in_result"] as const;
+export const LINK_RELATIONS = ["made_from", "needed_by", "reports_here", "outcome", "named_in_brief", "named_in_result"] as const;
 export type LinkRelation = (typeof LINK_RELATIONS)[number];
 
 /** The relations that are only a name written in a text. */
@@ -61,6 +72,8 @@ export interface LinkPrDto {
   readonly pr: string;
   readonly url: string | null;
   readonly state: "merged" | "open";
+  /** For a merged one, as `TaskMergedPrDto.deployed` says: absent when the server cannot tell. */
+  readonly deployed?: boolean | undefined;
 }
 
 /** At most this many of a Task's asks, and of its reviews, are said: the newest. */

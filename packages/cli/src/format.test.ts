@@ -921,3 +921,51 @@ describe("what pier doc list prints (T-228)", () => {
     );
   });
 });
+
+describe("returns of wakes in what pier read prints (T-629)", () => {
+  const TASK = { id: "66666666-6666-4666-8666-666666666666", kind: "task", name: null, target: "T-9" } as const;
+  const AGENT = "33333333-3333-4333-8333-333333333333";
+  /** The event a wake of keel's left when it came back, at that minute past 06:00 UTC. */
+  const back = (seq: number, number: number, minute: number, extra: Partial<MessageDto> = {}): MessageDto =>
+    message(seq, {
+      sender_id: AGENT,
+      sender_handle: "keel",
+      kind: "event",
+      content: `is back, as it comes every 1 h (wake ${number}): look for a new release`,
+      wake_return: number,
+      created_at: `2026-12-13T06:${String(minute).padStart(2, "0")}:00.000Z`,
+      ...extra,
+    });
+
+  it("folds a run of returns of one agent's wakes, whichever wakes, into one item that shows what the last said", () => {
+    const shown = formatMessages(page(TASK, [message(1), back(2, 522, 0), back(3, 528, 30), back(4, 522, 59), message(5)]));
+    expect(shown.split("\n\n")).toEqual([
+      "T-9: messages 1 to 5 of 5",
+      "[1] @luo  2026-12-06 13:42 UTC\n  │ message 1",
+      "[2–4] @keel (event)  came back 3 times, 2026-12-13 06:00 UTC to 2026-12-13 06:59 UTC, by wakes 522, 528; the last of them:\n" +
+        "  │ is back, as it comes every 1 h (wake 522): look for a new release",
+      "[5] @luo  2026-12-06 13:42 UTC\n  │ message 5",
+    ]);
+  });
+
+  it("leaves a return alone, one with a thread under it, and runs of different agents' apart", () => {
+    const other = { sender_id: "77777777-7777-4777-8777-777777777777", sender_handle: "marlow" };
+    const items = formatMessages(page(TASK, [back(1, 522, 0), message(2), back(3, 522, 30, { thread_replies: 1 }), back(4, 528, 31), back(5, 600, 32, other)])).split("\n\n");
+    expect(items.map((item) => item.split("\n")[0])).toEqual([
+      "T-9: messages 1 to 5 of 5",
+      "[1] @keel (event)  2026-12-13 06:00 UTC",
+      "[2] @luo  2026-12-06 13:42 UTC",
+      "[3] @keel (event)  2026-12-13 06:30 UTC",
+      "[4] @keel (event)  2026-12-13 06:31 UTC",
+      "[5] @marlow (event)  2026-12-13 06:32 UTC",
+    ]);
+  });
+
+  it("shows each return as it is when asked not to fold, as around a message asked for by its number", () => {
+    const items = formatMessages(page(TASK, [back(1, 522, 0), back(2, 528, 30)]), false, { fold: false }).split("\n\n");
+    expect(items.slice(1)).toEqual([
+      "[1] @keel (event)  2026-12-13 06:00 UTC\n  │ is back, as it comes every 1 h (wake 522): look for a new release",
+      "[2] @keel (event)  2026-12-13 06:30 UTC\n  │ is back, as it comes every 1 h (wake 528): look for a new release",
+    ]);
+  });
+});

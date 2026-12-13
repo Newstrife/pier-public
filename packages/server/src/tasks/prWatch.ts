@@ -84,36 +84,58 @@ export function prTransition(mark: unknown) {
   return seen === undefined ? undefined : { pr, seen } as const;
 }
 
-/** Read the same events as the Task flow, in one batch restricted to visible workrooms still being watched. */
-export async function watchedPrsByRoom(db: DbPool, roomIds: readonly string[]): Promise<Map<string, Map<string, string>>> {
-  const open = new Map<string, Map<string, string>>();
-  if (roomIds.length === 0) return open;
+/** What the events of a workroom say of its pull requests. */
+export interface WatchedPrs {
+  /** Those last reported open, by `owner/name#n`, with the time of their latest event: only while the Task is watched. */
+  readonly open: Map<string, string>;
+  /**
+   * Those seen merged, by `owner/name#n`, with the commit the event names: whoever has the Task now, as the merge
+   * happened all the same (T-593).
+   */
+  readonly merged: Map<string, string>;
+}
+
+/**
+ * Read the same events as the Task flow, in one batch. A pull request is open only in a workroom still being watched:
+ * a Task to do, in progress or waiting, held by an agent, with a worktree not kept. What was merged stays merged.
+ */
+export async function watchedPrsByRoom(db: DbPool, roomIds: readonly string[]): Promise<Map<string, WatchedPrs>> {
+  const rooms = new Map<string, WatchedPrs>();
+  if (roomIds.length === 0) return rooms;
+  const watched = and(
+    inArray(tasks.status, [...WATCHED_STATUSES]),
+    eq(actors.kind, "agent"),
+    inArray(tasks.id, db.select({ id: taskWorkspaces.taskId }).from(taskWorkspaces).where(isNull(taskWorkspaces.keptAt))),
+  );
   const events = await db
-    .select({ room: messages.conversationId, at: messages.createdAt, mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}` })
+    .select({
+      room: messages.conversationId,
+      at: messages.createdAt,
+      mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}`,
+      watched: sql<boolean>`coalesce(${watched}, false)`,
+    })
     .from(messages)
     .innerJoin(tasks, eq(tasks.workroomConversationId, messages.conversationId))
-    .innerJoin(actors, eq(actors.id, tasks.assigneeId))
+    .leftJoin(actors, eq(actors.id, tasks.assigneeId))
     .where(and(
       inArray(messages.conversationId, [...roomIds]),
-      inArray(tasks.status, [...WATCHED_STATUSES]),
-      eq(actors.kind, "agent"),
-      inArray(tasks.id, db.select({ id: taskWorkspaces.taskId }).from(taskWorkspaces).where(isNull(taskWorkspaces.keptAt))),
       eq(messages.kind, "event"),
       sql`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb AND ${messages.metadata} -> ${PR_RESULT_KEY} IS NOT NULL`,
     ))
     .orderBy(messages.convSeq);
-  for (const { room, at, mark } of events) {
+  for (const { room, at, mark, watched: isWatched } of events) {
     const transition = prTransition(mark);
-    const prs = open.get(room) ?? new Map<string, string>();
+    const prs = rooms.get(room) ?? { open: new Map<string, string>(), merged: new Map<string, string>() };
+    rooms.set(room, prs);
     // Checks and reviews update the time of an open PR. They cannot reopen it after a terminal event.
-    if (transition?.seen === "watching" || (!transition && prs.has(mark?.pr))) {
-      prs.set(mark.pr, at.toISOString());
-      open.set(room, prs);
+    if (transition?.seen === "watching" || (!transition && prs.open.has(mark?.pr))) {
+      if (isWatched) prs.open.set(mark.pr, at.toISOString());
     } else if (transition) {
-      prs.delete(transition.pr);
+      prs.open.delete(transition.pr);
+      if (transition.seen === "merged") prs.merged.set(transition.pr, mark.key.slice("merged:".length));
     }
   }
-  return open;
+  return rooms;
 }
 
 interface PrResult {

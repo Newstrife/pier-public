@@ -723,6 +723,11 @@ describe("a wake that comes back by a rule", () => {
     ]);
     expect(deliveries()).toHaveLength(2);
 
+    // Read, each return names its wake (T-629), so a list can fold them; what set it and what called it off do not.
+    const read = await api.read(workspace.owner, run.conversationId);
+    expect(read.body.messages.filter((message) => message.content.includes("is back")).map((message) => message.wake_return)).toEqual([number, number]);
+    expect(read.body.messages.filter((message) => !message.content.includes("is back")).map((message) => message.wake_return)).not.toContain(number);
+
     expect((await api.cancelWake(workspace.owner, number)).status).toBe(200);
     expect(await lastLine(run.conversationId)).toBe(
       `@${workspace.owner.handle} (event) called off @${workspace.agent.handle}'s return every day at 13:00 UTC (wake ${number})`,

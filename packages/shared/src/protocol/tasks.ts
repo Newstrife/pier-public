@@ -4,6 +4,7 @@
  */
 
 import type { ActorKind, ApiErrorResponse, ConversationDto, WakeWaitReason } from "./index.ts";
+import type { McpConnectionName } from "./mcp.ts";
 import type { NotWoken } from "./wakes.ts";
 
 /**
@@ -143,9 +144,10 @@ export interface TaskWaitingQuestion {
 
 /**
  * What an admin agent may ask an owner to approve, for the server to do once approved (docs/DESIGN.md §4.5, item 6):
- * make an agent; change an agent's model, effort or runner; pause a runner, or lift its pause.
+ * make an agent; change an agent's model, effort or runner; pause a runner, or lift its pause. One kind is not an
+ * admin agent's: `grant_mcp`, which the agent that has the Task asks from the Task's own Run, for itself (`mcp.ts`).
  */
-export const TASK_WAITING_ACTION_KINDS = ["create_agent", "update_agent", "pause_runner", "resume_runner"] as const;
+export const TASK_WAITING_ACTION_KINDS = ["create_agent", "update_agent", "pause_runner", "resume_runner", "grant_mcp"] as const;
 export type TaskWaitingActionKind = (typeof TASK_WAITING_ACTION_KINDS)[number];
 
 /**
@@ -177,7 +179,14 @@ export type TaskWaitingActionRequest =
       readonly runner?: string | undefined;
     }
   | { readonly kind: "pause_runner"; readonly runner: string; readonly reason?: string | undefined }
-  | { readonly kind: "resume_runner"; readonly runner: string };
+  | { readonly kind: "resume_runner"; readonly runner: string }
+  | {
+      /** Let the asking agent call these tools of a connection: in this Task, or with `for_agent` wherever it works. */
+      readonly kind: "grant_mcp";
+      readonly connection: McpConnectionName;
+      readonly tools: readonly string[];
+      readonly for_agent?: boolean | undefined;
+    };
 
 /** What approving the request a Task waits for has the server do, when it does anything: its note says it in full. */
 export interface TaskWaitingActionDto {
@@ -599,7 +608,8 @@ export interface TaskPullRequestDto {
 /**
  * A pull request of the Task's that is merged (T-108), recorded when the Task becomes done. It is the Task's by
  * the same rules as an open one (`TaskPullRequestDto.matched_by`). `merge_commit` names it across repositories
- * and releases: another repository has its own #106.
+ * and releases: another repository has its own #106. While the Task is not done, those its workroom saw merged
+ * (T-593) are given too, marked `while_open`.
  */
 export interface TaskMergedPrDto {
   /** `owner/name`. */
@@ -611,9 +621,15 @@ export interface TaskMergedPrDto {
   /**
    * Whether this pull request (`repo`, `number`, and `merge_commit`) is listed in the running server's release
    * manifest (`true` = on this server, `false` = not listed in this build). Derived on read, never stored; omitted
-   * when the server has no release manifest with a repository, or when `repo` is another repository.
+   * when the server has no release manifest with a repository, or when `repo` is another repository. For one
+   * `while_open`, only `true` is said: its commit may be the head the pull request was read at, not its merge.
    */
   readonly deployed?: boolean | undefined;
+  /**
+   * Not recorded with the Task: the server saw it merged in the Task's workroom (its PR watch) while the Task was
+   * not done. Read each time; absent for those recorded.
+   */
+  readonly while_open?: true | undefined;
 }
 
 /** The GitHub pull requests a text links to, once each, in the order they first appear. */

@@ -61,6 +61,58 @@ export function formatMessage(message: ShownMessage, thread?: ThreadOf): string 
   return `[${messageLabel(message.conv_seq, thread)}] ${sender}${kind}  ${formatMinute(message.created_at)}\n${body}`;
 }
 
+/** What a list shows in a message's place: the message, or a run of returns of wakes folded into one item. */
+export type ListedMessage<M> = { readonly message: M; readonly returns?: undefined } | { readonly returns: readonly [M, M, ...M[]]; readonly message?: undefined };
+
+/**
+ * The messages as a list shows them (T-629): every run of two or more returns of one sender's own wakes in a row
+ * (`wake_return`), whichever wakes they are, becomes one item; anything else stays as it is. A wake that comes back
+ * every half hour to find nothing new would otherwise fill the list. Each one is still there to be read on its own,
+ * by its number, and in the JSON. One with a thread under it is not folded.
+ */
+export function foldWakeReturns<M extends Pick<MessageDto, "sender_id" | "wake_return" | "thread_replies">>(messages: readonly M[]): ListedMessage<M>[] {
+  const listed: ListedMessage<M>[] = [];
+  let run: M[] = [];
+  const flush = (): void => {
+    const [first, second, ...rest] = run;
+    if (first !== undefined && second !== undefined) listed.push({ returns: [first, second, ...rest] });
+    else if (first !== undefined) listed.push({ message: first });
+    run = [];
+  };
+  for (const message of messages) {
+    // One with a thread under it is shown as it is, with where its thread is.
+    if (message.wake_return === undefined || (message.thread_replies ?? 0) > 0) {
+      flush();
+      listed.push({ message });
+      continue;
+    }
+    if (run[0] !== undefined && run[0].sender_id !== message.sender_id) flush();
+    run.push(message);
+  }
+  flush();
+  return listed;
+}
+
+/**
+ * A run of returns of wakes as one item: its numbers, how many, when, which wakes, and what the last of them said,
+ * which is what the next return will do.
+ */
+export function formatWakeReturns(returns: readonly [WakeReturn, WakeReturn, ...WakeReturn[]], thread?: ThreadOf): string {
+  const first = returns[0];
+  const last = returns[returns.length - 1] as WakeReturn;
+  const wakes = [...new Set(returns.map((one) => one.wake_return))];
+  const range = `${messageLabel(first.conv_seq, thread)}–${messageLabel(last.conv_seq, thread)}`;
+  const which = `${wakes.length === 1 ? "wake" : "wakes"} ${wakes.join(", ")}`;
+  const when = `${formatMinute(first.created_at)} to ${formatMinute(last.created_at)}`;
+  const body = last.content
+    .split("\n")
+    .map((line) => QUOTE_GUTTER + line)
+    .join("\n");
+  return `[${range}] @${first.sender_handle} (event)  came back ${returns.length} times, ${when}, by ${which}; the last of them:\n${body}`;
+}
+
+type WakeReturn = ShownMessage & Pick<MessageDto, "wake_return">;
+
 /**
  * Makes text safe to place inside one of Pier's blocks: a tag of Pier's inside
  * it, such as `</memory-index>`, would otherwise end the block early or start

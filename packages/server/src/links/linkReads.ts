@@ -8,11 +8,12 @@ import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { parseRef, type ConversationKind, type LinkPrDto, type LinkReportDto, type PierRef, type TaskDto } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
+import { annotateMergedPrs, type RuntimeRelease } from "../release.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, docs, messages, taskDependencies, tasks } from "../db/schema.ts";
 import { findDocs } from "../docs/docView.ts";
-import { createMarkdownRefCache } from "../refs/markdownRefs.ts";
+import { markdownRefs } from "../refs/markdownRefs.ts";
 import { messageContainsAny, messageRef, resolve } from "../refs/refs.ts";
 import { findTasks } from "../tasks/taskView.ts";
 
@@ -136,8 +137,6 @@ export async function briefsNaming(
     .limit(200);
 }
 
-const markdownRefs = createMarkdownRefCache(512, 4_096);
-
 /** The references `content` makes as the page renders it (not in code, links or quotes of DMs), each once, in order. */
 export function namesIn(content: string): { readonly text: string; readonly ref: PierRef }[] {
   const seen = new Set<string>();
@@ -205,9 +204,14 @@ export async function resolveNames(
   return named;
 }
 
-/** A Task's pull requests: those merged when it was done, and those Pier watches now. */
-export function prsOf(task: TaskDto): LinkPrDto[] {
-  const merged = (task.merged_prs ?? []).map((pr): LinkPrDto => ({ pr: `${pr.repo}#${pr.number}`, url: pr.url, state: "merged" }));
+/** A Task's pull requests: those merged (when it was done, or seen merged since), and those Pier watches now. */
+export function prsOf(task: TaskDto, release?: RuntimeRelease): LinkPrDto[] {
+  const merged = annotateMergedPrs(task.merged_prs ?? [], release).map((pr): LinkPrDto => ({
+    pr: `${pr.repo}#${pr.number}`,
+    url: pr.url,
+    state: "merged",
+    ...(pr.deployed === undefined ? {} : { deployed: pr.deployed }),
+  }));
   const seen = new Set(merged.map((pr) => pr.pr.toLowerCase()));
   const open = (task.watched_prs ?? []).flatMap(({ pr }): LinkPrDto[] => {
     if (seen.has(pr.toLowerCase())) return [];

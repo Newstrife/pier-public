@@ -38,6 +38,7 @@ const message = z.object({
   task_ref: z.string().optional(),
   waiting_event_id: z.uuid().optional(),
   by_server: z.literal(true).optional(),
+  wake_return: z.int().positive().optional(),
   created_at: z.iso.datetime(),
   thread_replies: sequence.optional(),
   thread_chat_replies: sequence.optional(),

@@ -118,6 +118,7 @@ import {
   type WatchBody,
   type WatchResponse,
   LINKS_PATH,
+  OUTCOME_LABEL,
   REFS_PATH,
   type RefsResponse,
   type SearchResponse,
@@ -307,6 +308,8 @@ export interface Api {
   tasksByRefs(refs: readonly string[]): Promise<TasksResponse>;
   /** The Tasks that wait for the caller's answer or approval, however old. */
   tasksWaitingOnMe(): Promise<TasksResponse>;
+  /** Every Task the caller may see labelled `outcome=<doc>` (T-593), open or closed, read page by page. */
+  tasksOfOutcome(doc: string): Promise<TasksResponse>;
   /** Visible `done` Tasks with at least one merged pull request not listed in this server build, however old. */
   tasksUndeployed(): Promise<TasksResponse>;
   task(ref: string): Promise<TaskResponse>;
@@ -622,6 +625,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
         ? Promise.resolve({ tasks: [], truncated: false })
         : call("GET", `/api/tasks?${new URLSearchParams({ status: "all", ref: refs.join(","), limit: "200" }).toString()}`),
     tasksWaitingOnMe: () => taskPages(new URLSearchParams({ waiting_for: "me", limit: "200" })),
+    tasksOfOutcome: (doc) => taskPages(new URLSearchParams({ status: "all", label: `${OUTCOME_LABEL}=${doc.toUpperCase()}`, limit: "200" })),
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
     taskFlow: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/flow`),

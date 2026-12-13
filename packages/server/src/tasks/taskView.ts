@@ -28,7 +28,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, runs, taskDecisions, taskDependencies, tasks, taskWorkspaces } from "../db/schema.ts";
 import { TaskNotFoundError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
-import { annotateMergedPrs, type RuntimeRelease } from "../release.ts";
+import { annotateMergedPrs, mergedPrsOf, type RuntimeRelease } from "../release.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import { watchedPrsByRoom } from "./prWatch.ts";
@@ -116,8 +116,9 @@ export async function findTasks(
   const homes = await homesById(db, actorId, [...new Set(rows.flatMap((row) => (row.homeId === null ? [] : [row.homeId])))]);
   const dependencies = await dependenciesOf(db, actorId, ids);
   const workspaces = await workspacesOf(db, ids);
+  // Not yet done: what its workroom saw merged, whoever has it now, and what is open while it is watched.
   const watched = await watchedPrsByRoom(db, rows.flatMap((row) =>
-    workspaces.has(row.id) && row.status !== "done" && row.status !== "canceled" ? [row.workroomConversationId] : [],
+    row.status !== "done" && row.status !== "canceled" ? [row.workroomConversationId] : [],
   ));
   const decisions = await decisionsOf(db, ids);
   const activeRuns = await activeRunsOf(db, rows, live.runActivity);
@@ -151,8 +152,8 @@ export async function findTasks(
       depends_on: dependsOn,
       blocked: dependsOn.some((task) => task.status !== "done"),
       workspaces: workspaces.get(row.id) ?? [],
-      merged_prs: annotateMergedPrs(row.mergedPrs, live.release),
-      watched_prs: Array.from(watched.get(row.workroomConversationId) ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),
+      merged_prs: mergedPrsOf(row.mergedPrs, watched.get(row.workroomConversationId)?.merged, live.release),
+      watched_prs: Array.from(watched.get(row.workroomConversationId)?.open ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),
       active_run: activeRuns.get(row.id) ?? null,
       queued_wake: activeRuns.has(row.id) ? null : (queuedWakes.get(row.id) ?? null),
       created_at: row.createdAt.toISOString(),

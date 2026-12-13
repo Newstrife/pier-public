@@ -33,6 +33,8 @@ export interface SnapWorld {
     readonly plan: string;
   };
   readonly doc: string;
+  /** The phone app's route Doc: the plan's chain and its follow-up are labelled `outcome=<it>` (T-593). */
+  readonly route: string;
 }
 
 interface Posted {
@@ -267,7 +269,7 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
   const split = (await post(plan, "Two pieces of work follow from the route ada chose.", keel.token)).message.conv_seq;
   const reminders = await fromDm("Remind before the sign-in ends", keel.handle, { target: plan, seq: split });
   const push = await fromDm("Send pushes for mentions and direct messages", keel.handle, { target: plan, seq: split });
-  await api("POST", "/api/tasks", { title: "Polish the phone header after the reminders", home: channel, assignee: secondAgent.handle, depends_on: [reminders] });
+  const header = (await api<{ task: { ref: string } }>("POST", "/api/tasks", { title: "Polish the phone header after the reminders", home: channel, assignee: secondAgent.handle, depends_on: [reminders] })).task.ref;
   // How they worked on it (T-591): the reminders handed on, the push asked about twice and reviewed twice.
   await api("PATCH", `/api/tasks/${reminders}`, { assignee: secondAgent.handle });
   await api("PATCH", `/api/tasks/${push}`, { status: "in_progress" }, keel.token);
@@ -287,6 +289,16 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
   await api("PATCH", `/api/tasks/${plan}`, { status: "done", result: `Route chosen: fix the web app. The work is in ${reminders} and ${push}; the comparison is in ${doc}.` }, keel.token);
   await setTaskMergedPrs(database.db, Number(push.slice(2)), merged(364, "43e870c".padEnd(40, "0")));
   await setTaskMergedPrs(database.db, Number(followUp.slice(2)), merged(369, "b3a161b".padEnd(40, "0")));
+  // The route's Doc, and the Tasks labelled as its work (T-593), the follow-up included though it was made elsewhere.
+  const route = (
+    await api<{ doc: { ref: string } }>("POST", "/api/docs", {
+      title: "How to build the phone app",
+      home: channel,
+      folder: "pier/design",
+      content: `# How to build the phone app\n\n> Status: ada chose A (${plan}) / Goal: pushes never fail silently / Still to do: ada checks three things on her phone.\n\n## Routes\n\nA fixes the web app; B wraps it in a native shell.\n`,
+    })
+  ).doc.ref;
+  for (const ref of [plan, reminders, push, header, followUp]) await api("PATCH", `/api/tasks/${ref}`, { labels: { outcome: route } });
 
   // Others have read the channel, so receipts show.
   for (const reader of [keel, secondAgent]) {
@@ -315,5 +327,5 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     });
   });
 
-  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions, plan }, doc };
+  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions, plan }, doc, route };
 }

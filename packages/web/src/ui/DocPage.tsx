@@ -63,7 +63,7 @@ import { originList } from "../docs/visits.ts";
 import { Markdown, type DocReadingOptions } from "../messages/Markdown.tsx";
 import { detailHash, paneRoute } from "../paneRoute.ts";
 import { InsidePane, usePaneCovered } from "./PaneContext.ts";
-import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
+import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForDocLinks, hashForTarget, isPlainLeftClick, navigateHash, switchViewInPlace, switchViewOnClick } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { AttachButton, useAttach } from "./Attachments.tsx";
 import {
@@ -95,6 +95,8 @@ import { DocPublicPreview } from "./DocPublicPreview.tsx";
 import { DocSideToc, DocTopToc } from "./DocToc.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, type MenuAction } from "./kit.tsx";
+import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
+import { OutcomeProgress } from "./OutcomeProgress.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { ReferencedIn, ReferencesChip } from "./References.tsx";
 import { useMentions } from "./Mentions.tsx";
@@ -147,11 +149,14 @@ export function DocPage({
   docRef,
   section,
   heading: sectionHeading,
+  view,
 }: {
   readonly docRef: string;
   readonly section?: string | undefined;
   /** The heading the link named with `section` (`D-46 §7「4. 提议」`): it wins over the number (T-556). */
   readonly heading?: string | undefined;
+  /** Its Links instead of its text (T-593); only on its own page, not inside a pane. */
+  readonly view?: "links" | undefined;
 }) {
   const { api, docDrafts } = useSession();
   const { isDocPinned, togglePin, effectiveDocs } = useDocPins();
@@ -166,6 +171,8 @@ export function DocPage({
   const [editing, setEditing] = useState<ActiveEditingSession | undefined>();
   const [previewOpen, setPreviewOpen] = useState(false);
   const inside = useContext(InsidePane);
+  // Its Links instead of its text: nothing of the text or its comments is on screen, so nothing of them is read.
+  const linksView = view === "links" && !inside;
   const covered = usePaneCovered();
   const pageVisible = usePageVisible() && !covered;
   const changeSection = useCallback((href: string) => {
@@ -225,7 +232,7 @@ export function DocPage({
   }, [commentsCollapsed]);
 
   const doc = useDoc(docRef);
-  const readingShownOnScreen = pageVisible && !previewOpen && editing === undefined && doc.data !== undefined;
+  const readingShownOnScreen = pageVisible && !previewOpen && !linksView && editing === undefined && doc.data !== undefined;
   const shownDoc = readingShownOnScreen ? doc.data.doc : undefined;
   const commentsShownOnScreen = readingShownOnScreen && commentsVisible;
   const comments = useDocComments(docRef, {
@@ -500,7 +507,7 @@ export function DocPage({
   // Passive scroll-spy: updates ToC highlight without touching browser history or location.hash.
   useEffect(() => {
     const wrap = scrollWrapRef.current;
-    if (wrap === null || editing !== undefined || previewOpen || !outline.showToc) return;
+    if (wrap === null || editing !== undefined || previewOpen || linksView || !outline.showToc) return;
 
     let rafId = 0;
     const measure = (): void => {
@@ -548,7 +555,7 @@ export function DocPage({
       window.removeEventListener("resize", onScroll);
       if (rafId !== 0) cancelAnimationFrame(rafId);
     };
-  }, [commentsCollapsed, doc.data?.doc.id, editing, previewOpen, outline]);
+  }, [commentsCollapsed, doc.data?.doc.id, editing, previewOpen, linksView, outline]);
 
   const onCopySectionLink = useCallback(
     (heading: DocHeading) => {
@@ -663,6 +670,7 @@ export function DocPage({
   }
 
   const { doc: info, blocks } = doc.data;
+  const showLinks = linksView && editing === undefined;
   void draftRevision;
   const storedDraft = docDrafts.get(info.ref);
   const unsavedDraft = hasUnsavedDocDraft(storedDraft, info.version, content) ? storedDraft : undefined;
@@ -722,12 +730,17 @@ export function DocPage({
   const actions: MenuAction[] = [
     ...(phone && canPin ? [{ label: pinned ? "Unpin" : "Pin", onSelect: handleTogglePin }] : []),
     ...(phone ? [{ label: "Discussion", onSelect: () => navigateHash(hashForTarget(info.ref)) }] : []),
+    ...(phone && !inside ? [{ label: showLinks ? "Text" : "Links", onSelect: () => switchViewInPlace(showLinks ? hashForDoc(info.ref) : hashForDocLinks(info.ref)) }] : []),
     ...(editing === undefined
       ? [
           ...(!previewOpen ? [{ label: "Move", handsOffFocus: true, onSelect: () => setMoving(true) }] : []),
           {
             label: previewOpen ? "Close public preview" : "Public preview",
-            onSelect: () => (previewOpen ? closePublicPreview() : setPreviewOpen(true)),
+            // The preview stands in for the text, so it leaves the Links view.
+            onSelect: previewOpen ? closePublicPreview : () => {
+              if (showLinks) switchViewInPlace(hashForDoc(info.ref));
+              setPreviewOpen(true);
+            },
           },
           ...(info.status === "settled"
             ? [{ label: "Reopen", onSelect: () => setStatus("working") }]
@@ -807,10 +820,20 @@ export function DocPage({
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
+          {!phone && !inside && (
+            <a
+              href={showLinks ? hashForDoc(info.ref) : hashForDocLinks(info.ref)}
+              onClick={switchViewOnClick(showLinks ? hashForDoc(info.ref) : hashForDocLinks(info.ref))}
+              title={showLinks ? `Back to the text of ${info.ref}` : `The Tasks of ${info.ref} and what leads from them`}
+              className={QUIET_BUTTON}
+            >
+              {showLinks ? "Text" : "Links"}
+            </a>
+          )}
           {!phone && <a href={hashForTarget(info.ref)} className={QUIET_BUTTON}>Discussion</a>}
-          {!inToc && !previewOpen && commentsButton}
+          {!inToc && !previewOpen && !showLinks && commentsButton}
           {phone && moreMenu}
-          {editing === undefined && (
+          {editing === undefined && !showLinks && (
             <button type="button" className={PRIMARY_BUTTON} onClick={enterEditing}>
               {unsavedDraft !== undefined && (
                 <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-amber-400" />
@@ -839,7 +862,9 @@ export function DocPage({
           </button>
         </p>
       )}
-      {previewOpen && editing === undefined ? (
+      {showLinks ? (
+        <LazyTaskLinksSlot center={info.ref} />
+      ) : previewOpen && editing === undefined ? (
         <DocPublicPreview doc={info} sourceContent={content} onClose={closePublicPreview} />
       ) : (
         <div
@@ -894,6 +919,7 @@ export function DocPage({
                         if (unsavedDraft !== undefined) docDrafts.clear(info.ref, unsavedDraft);
                       }}
                     />
+                    {!inside && <OutcomeProgress docRef={info.ref} />}
                     {content === "" ? (
                       <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
                     ) : (

@@ -115,6 +115,8 @@ export function relationLabel(relation: LinkRelation, side: "up" | "down"): stri
       return side === "up" ? "needed first" : "waits for it";
     case "reports_here":
       return "reports here";
+    case "outcome":
+      return side === "up" ? "the work it is part of" : "part of it";
     case "named_in_brief":
       return side === "up" ? "named in its brief" : "brief names it";
     case "named_in_result":
@@ -131,6 +133,8 @@ export function alsoLabel(relation: LinkRelation, incoming: boolean): string {
       return incoming ? "needs" : "needed by";
     case "reports_here":
       return incoming ? "reports in" : "has reports from";
+    case "outcome":
+      return incoming ? "part of" : "includes";
     case "named_in_brief":
       return incoming ? "its brief names" : "named in the brief of";
     case "named_in_result":

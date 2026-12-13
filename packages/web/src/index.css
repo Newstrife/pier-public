@@ -941,6 +941,7 @@ th[data-doc-highlighted="true"] {
   .doc-toc-side,
   #doc-comments,
   [data-doc-draft-banner],
+  [data-outcome-progress],
   [data-doc-masthead] [data-references-entry],
   [aria-label="Selection actions"],
   .doc-prose button[aria-label^="Jump to comment "],

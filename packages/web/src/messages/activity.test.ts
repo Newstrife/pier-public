@@ -621,3 +621,24 @@ describe("buildTimelineItems", () => {
     ]);
   });
 });
+
+/** The event a wake of the sender's own left when it came back. */
+const back = (seq: number, wake: number, extra: Partial<MessageDto> = {}) =>
+  makeMessage(seq, "event", `is back, as it comes every 1 h (wake ${wake}): look for a new release`, { wake_return: wake, ...extra });
+const timeline = (messages: MessageDto[]) =>
+  buildTimelineItems(messages, { newFrom: undefined, myHandle: "ada", tasksByRef: new Map(), now: new Date("2026-12-06T23:00:00Z"), timeZone: "UTC" });
+
+describe("an agent's wakes coming back again and again (T-629)", () => {
+  it("fold into one row that says how often and which wakes", () => {
+    const items = timeline([back(1, 522), back(2, 528), back(3, 522)]);
+    expect(items.map((item) => (item.kind === "activity_group" ? [item.kind, item.summary, item.entries.length] : [item.kind]))).toEqual([
+      ["activity_group", "Came back 3 times · wakes 522, 528", 3],
+    ]);
+  });
+
+  it("are counted as events when another agent's or another kind of event is among them", () => {
+    expect(describeActivityGroup(timeline([back(1, 522), back(2, 600, { sender_id: "a-keel" })]).flatMap((item) => (item.kind === "activity_group" ? item.entries : [])))).toBe(
+      "2 events",
+    );
+  });
+});

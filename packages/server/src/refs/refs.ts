@@ -44,7 +44,7 @@ import { findDocs } from "../docs/docView.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { selectMessages, toMessageDto } from "../messages/queries.ts";
 import { findTasks } from "../tasks/taskView.ts";
-import { createMarkdownRefCache } from "./markdownRefs.ts";
+import { markdownRefs } from "./markdownRefs.ts";
 
 /** `GET /api/refs?ref=<reference>[&group=place][&place=<conversation>][&offset=<n>][&limit=<n>]`. */
 export const refsQuerySchema = z.strictObject({
@@ -383,9 +383,6 @@ async function linesBefore(db: DbPool, found: readonly { readonly id: string }[]
   });
   return new Map(lines);
 }
-
-// Bound both the number of texts (even those with no references) and the total number of matches.
-const markdownRefs = createMarkdownRefCache(2_048, 16_384);
 
 /**
  * Each line of `content` that refers to one of `forms`, once however many times, with its number, the line shortened

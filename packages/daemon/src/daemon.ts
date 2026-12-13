@@ -31,6 +31,8 @@ import {
   type RunStartFrame,
   type ServerFrame,
   TASK_PR_WATCH_FEATURE,
+  FRESH_SESSION_FEATURE,
+  MCP_ENTRY_FEATURE,
   RUN_CONTEXT_FEATURE,
   RUN_MCP_FEATURE,
   TASK_PRS_FEATURE,
@@ -261,7 +263,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
         background: background.list(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -501,6 +503,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         urgent: frame.urgent,
         ...(frame.delivery_seq === undefined ? {} : { deliverySeq: frame.delivery_seq }),
         ...(frame.guide === undefined ? {} : { guide: frame.guide }),
+        ...(frame.fresh_session === true ? { freshSession: true } : {}),
+        ...(frame.mcp === undefined ? {} : { mcp: frame.mcp }),
       },
       frame.seen,
     );

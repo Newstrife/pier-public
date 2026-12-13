@@ -90,6 +90,9 @@ describe("outline", () => {
     expect(relationsLabel(["made_from", "named_in_result"], "down")).toBe("made here · named in result");
     expect(relationsLabel(["made_from", "needed_by"], "up")).toBe("made from · needed first");
     expect(relationsLabel(["needed_by"], "down")).toBe("waits for it");
+    expect(relationsLabel(["outcome", "named_in_brief"], "down")).toBe("part of it · brief names it");
+    expect(relationsLabel(["outcome"], "up")).toBe("the work it is part of");
+    expect(alsoLabel("outcome", true)).toBe("part of");
   });
 
   it("names a thread by the message it is under", () => {

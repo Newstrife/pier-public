@@ -43,7 +43,10 @@ import {
   type ServerFrame,
   type WorkspaceSettledFrame,
   taskRef,
+  FRESH_SESSION_FEATURE,
+  MCP_ENTRY_FEATURE,
   TASK_REPO_LABEL,
+  type RunDeliverFrame,
 } from "@pier/shared/protocol";
 
 import { operations, timeTick } from "../slowOperations.ts";
@@ -51,7 +54,7 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import { isFollowedByChoice } from "../conversations/readState.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockChannelArchiveShared } from "../db/locks.ts";
-import { actors, conversations, messages, readStates, runners, runs, tasks } from "../db/schema.ts";
+import { actors, conversations, messages, readStates, runners, runs, tasks, type SessionStart } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { markReadMessages, markReceived, type ReceiptChanges } from "../messages/receipts.ts";
 import { composeDelivery, type Delivery } from "./composeDelivery.ts";
@@ -78,16 +81,18 @@ import {
   deliverySeqOf,
   DEFAULT_FRESH_SESSION_POLICY,
   endRun,
-  findSessionToResume,
   keepForRetry,
+  lastSessionOf,
   lastDeliverySeq,
   recordContext,
   pendingOf,
   recordFailure,
   recordSuccess,
   recordUsage,
+  resumeDecision,
   shownIn,
   splitPending,
+  tooLargeForEveryWakes,
   type EndedRun,
   type FailurePolicy,
   type FreshSessionPolicy,
@@ -106,6 +111,8 @@ import {
   type Need,
 } from "./wake.ts";
 import { agentsWokenBy } from "./notWoken.ts";
+import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
+import { callableConnections } from "../mcp/grants.ts";
 
 export interface OrchestratorConfig extends FailurePolicy, LimitPolicy {
   /** A Run whose daemon reports nothing for this long is ended as failed. */
@@ -139,6 +146,8 @@ export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
 };
 
 export interface OrchestratorOptions {
+  /** The remote MCP servers this server calls for agents (mcp/connections.ts). Without it there is none. */
+  readonly mcp?: McpConnections | undefined;
   readonly db: DbPool;
   /** Sends a frame to the runner's daemon. False when it has no connection. */
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
@@ -211,6 +220,8 @@ interface LiveRun {
   readonly targetConversationId: string;
   readonly status: ActiveRunStatus;
   readonly pending: PendingDeliveries;
+  /** How large its session's context was when its last root turn ended; null when unknown. */
+  readonly lastContextTokens: number | null;
 }
 
 interface Agent {
@@ -320,6 +331,7 @@ export function createOrchestrator({
   waitingWakes = createWaitingWakesRegistry(),
   onReceiptsChanged,
   onTraced,
+  mcp = NO_MCP_CONNECTIONS,
 }: OrchestratorOptions): Orchestrator {
   const config: OrchestratorConfig = { ...DEFAULT_ORCHESTRATOR_CONFIG, ...overrides };
   const traces = createTraceRecorder({ db, now: () => config.now(), onRecorded: onTraced });
@@ -331,7 +343,7 @@ export function createOrchestrator({
    * Runners whose daemon has said `runner:ready` on its current connection: whether it said it is shutting down
    * (`runner:draining`), whether it speaks a protocol version of the server's, and its pause (runnerPause.ts).
    */
-  const readyRunners = new Map<string, { draining: boolean; speaks: boolean; idleDefault: number | undefined; pause: RunnerPauseDto | undefined; pauseKnown: boolean }>();
+  const readyRunners = new Map<string, { draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; mcpEntry: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean }>();
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let passWaiting = false;
@@ -536,16 +548,24 @@ export function createOrchestrator({
     // The Task as the delivery shows it. The Run is created only if the Task still stands so.
     const task = need.taskId === null ? undefined : await taskAsItStands(db, need.taskId);
     if (need.taskId !== null && task === undefined) return;
-    // Weighed once, before the delivery: a session that starts afresh is shown what it cannot remember.
-    const { resume, sessionStart, why } = await findSessionToResume(db, agent.id, need, runnerId, runtime, now, config.freshSession);
-    const delivery = await composeDelivery(db, agent, need.conversationId, {
-      wakeDepthLimit: config.wakeDepthLimit,
-      firstOfRun: true,
-      sessionStart,
-      retry: need.retry,
-    });
+    // Weighed before the delivery: a session that starts afresh is shown what it cannot remember.
+    const last = await lastSessionOf(db, agent.id, need, runnerId, runtime);
+    const deliveryFor = (sessionStart: SessionStart) =>
+      composeDelivery(db, agent, need.conversationId, { wakeDepthLimit: config.wakeDepthLimit, firstOfRun: true, sessionStart, retry: need.retry });
+    let decision = resumeDecision(last, now, config.freshSession);
+    let delivery = await deliveryFor(decision.sessionStart);
+    // Weighed again for what the delivery turned out to be: only wakes with a rule coming back are no reason to go on.
+    if (delivery?.onlyEveryWakes === true && decision.resume !== undefined) {
+      const fresher = resumeDecision(last, now, config.freshSession, { onlyEveryWakes: true });
+      const anew = fresher.resume === undefined ? await deliveryFor(fresher.sessionStart) : undefined;
+      // Something else may have come in meanwhile: then the session goes on with what it was to be given.
+      if (anew?.onlyEveryWakes === true) [decision, delivery] = [fresher, anew];
+    }
     if (delivery === undefined) return;
+    const { resume, sessionStart, why } = decision;
     const channelRootId = need.taskId === null ? await channelRootOf(db, need.conversationId) : undefined;
+    // Asked before the Run exists: nothing waits between creating it and telling its daemon.
+    const callable = await mcpOf(runnerId, agent.id, task?.id ?? null);
     const run = await db.transaction(async (tx) => {
       // L0 shared with `archiveChannel` (exclusive): if the channel or thread's parent channel was archived
       // concurrently, wait for its commit and decline to start a Run; otherwise `archiveChannel` waits and fences it.
@@ -643,7 +663,7 @@ export function createOrchestrator({
       ...(task === undefined ? {} : { task_ref: taskRef(task.taskNumber) }),
       ...(task?.labels[TASK_REPO_LABEL] === undefined ? {} : { repo: task.labels[TASK_REPO_LABEL] }),
     });
-    sendDelivery(runnerId, run.id, delivery);
+    sendDelivery(runnerId, run.id, delivery, { mcp: callable });
     await traces.record([
       {
         step: "run_started",
@@ -674,16 +694,25 @@ export function createOrchestrator({
   ): Promise<Served> {
     if (!acceptsRuns(run.runnerId)) return wait({ reason: "runner_offline", runnerId: run.runnerId });
     const conversationId = run.targetConversationId;
-    const delivery = await composeDelivery(db, agent, conversationId, {
-      wakeDepthLimit: config.wakeDepthLimit,
-      alreadyPending: run.pending[conversationId]?.delivered,
-      firstOfRun: false,
-      retry: need.retry,
-    });
+    // A new session is shown how the Task or the Doc stands, as the first one of a Run is.
+    const deliveryFor = (sessionStart?: SessionStart) =>
+      composeDelivery(db, agent, conversationId, {
+        wakeDepthLimit: config.wakeDepthLimit, alreadyPending: run.pending[conversationId]?.delivered, firstOfRun: sessionStart !== undefined, sessionStart, retry: need.retry,
+      });
+    let delivery = await deliveryFor();
     if (delivery === undefined) return;
     if (options.onlyFromHuman === true && !delivery.fromHuman) return { kind: "turn_in_flight", runId: run.id };
 
     const startsTurn = run.status === "idle";
+    // An idle session too large to be given only wakes with a rule coming back (`resumeDecision`): its daemon is asked to
+    // begin the turn in a new one, which it does only when nothing of the old one's is running. Nothing held for the
+    // turn in flight: the Run is idle, and a delivery that waits for its turn goes with it.
+    let freshSession = false;
+    const daemonHeeds = readyRunners.get(run.runnerId)?.freshSession === true;
+    if (startsTurn && delivery.onlyEveryWakes && run.pending[conversationId] === undefined && daemonHeeds && tooLargeForEveryWakes(run.lastContextTokens, config.freshSession)) {
+      const anew = await deliveryFor("fresh_cold");
+      if (anew?.onlyEveryWakes === true) [delivery, freshSession] = [anew, true];
+    }
     const forTask = run.taskId !== null;
     if (startsTurn) {
       if (agent.runtime === null) return undefined;
@@ -693,6 +722,7 @@ export function createOrchestrator({
 
     const now = config.now();
     const channelRootId = run.taskId === null ? await channelRootOf(db, conversationId) : undefined;
+    const callable = await mcpOf(run.runnerId, agent.id, run.taskId);
     const updated = await db.transaction(async (tx) => {
       if (channelRootId !== undefined) {
         await lockChannelArchiveShared(tx, channelRootId);
@@ -718,7 +748,8 @@ export function createOrchestrator({
     if (startsTurn && agent.runtime !== null) slots.take(run.runnerId, agent.runtime, forTask);
     if (startsTurn) onRunsChanged?.();
 
-    sendDelivery(run.runnerId, run.id, delivery);
+    sendDelivery(run.runnerId, run.id, delivery, { freshSession, mcp: callable });
+    if (freshSession) console.info(`@${agent.handle}: a new session asked of Run ${run.id}: woken only by its own --every wake, context ${run.lastContextTokens} tokens`);
     await traces.record([
       {
         step: "delivered",
@@ -729,6 +760,7 @@ export function createOrchestrator({
         sources: answeredBy(need, delivery, handed),
         detail: {
           starts_turn: startsTurn,
+          ...(freshSession ? { fresh_session: true } : {}),
           from_human: delivery.fromHuman,
           wake_depth: delivery.wakeDepth,
           ...(need.retry === undefined ? {} : { retry: need.retry.reason }),
@@ -738,7 +770,14 @@ export function createOrchestrator({
     return undefined;
   }
 
-  function sendDelivery(runnerId: string, runId: string, delivery: Delivery): void {
+  /**
+   * The remote MCP servers a Run may call something of now, for its daemon to give its session the entry for
+   * (mcp/entry.ts). Nothing for a server with no connection, or a daemon that does not say `mcp_entry`.
+   */
+  const mcpOf = async (runnerId: string, agentId: string, taskId: string | null): Promise<RunDeliverFrame["mcp"]> =>
+    mcp.all().length === 0 || readyRunners.get(runnerId)?.mcpEntry !== true ? undefined : callableConnections(db, mcp, agentId, taskId, config.now());
+
+  function sendDelivery(runnerId: string, runId: string, delivery: Delivery, { freshSession = false, mcp: callable = undefined as RunDeliverFrame["mcp"] } = {}): void {
     send(runnerId, {
       type: "run:deliver",
       run_id: runId,
@@ -749,6 +788,8 @@ export function createOrchestrator({
       seen: delivery.seen,
       delivery_seq: deliverySeqOf(delivery.pending),
       guide: delivery.guide,
+      ...(freshSession ? { fresh_session: true as const } : {}),
+      ...(callable === undefined ? {} : { mcp: callable }),
     });
   }
 
@@ -936,6 +977,7 @@ export function createOrchestrator({
         targetConversationId: runs.targetConversationId,
         status: sql<ActiveRunStatus>`${runs.status}`,
         pending: runs.pendingDeliveries,
+        lastContextTokens: runs.lastContextTokens,
       })
       .from(runs)
       .where(and(where, inArray(runs.status, ACTIVE_RUN_STATUSES)));
@@ -953,12 +995,15 @@ export function createOrchestrator({
       default_idle_stop_minutes: idleDefault,
       build_sha: buildSha,
       protocols,
+      features,
     }: RunnerReadyFrame,
   ): Promise<void> {
     // Ready from now on, so that a disconnect while the database is asked removes it for good. A daemon that said it
     // is shutting down and connects again has thought better of it; a pause stays, and until it is read, the runner
     // takes nothing, not even what is sent outside the queue.
-    const ready = { idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
+    const freshSession = features?.includes(FRESH_SESSION_FEATURE) === true;
+    const mcpEntry = features?.includes(MCP_ENTRY_FEATURE) === true;
+    const ready = { idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), freshSession, mcpEntry, pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
     readyRunners.set(runnerId, ready);
     const [row] = await db
       .update(runners)

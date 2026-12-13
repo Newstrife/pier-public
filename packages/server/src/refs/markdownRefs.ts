@@ -41,3 +41,10 @@ export function createMarkdownRefCache(maxTexts: number, maxRefs: number) {
     return refs;
   };
 }
+
+/**
+ * The one cache every reader of references shares: `GET /api/refs` and `GET /api/links` often read the same texts (a
+ * Task's brief is a chat message), so each is parsed once. Only the parse is shared; what a reader may see is still
+ * decided per reader and per relation (D-91 §6). Bound both the number of texts and the total number of matches.
+ */
+export const markdownRefs = createMarkdownRefCache(2_048, 16_384);

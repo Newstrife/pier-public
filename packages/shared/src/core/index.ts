@@ -88,9 +88,11 @@ import {
 
 import { docFolder } from "./docs.ts";
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
+import { grantMcpAction } from "./mcp.ts";
 import { waitingOptions, waitingQuestions } from "./taskWaiting.ts";
 
 export * from "./docs.ts";
+export { revokeMcpGrantBodySchema } from "./mcp.ts";
 export * from "./sidebar.ts";
 
 export const actorKindSchema = z.enum(ACTOR_KINDS);
@@ -388,7 +390,9 @@ const waitingAction = z.discriminatedUnion("kind", [
     }),
   z.strictObject({ kind: z.literal("pause_runner"), runner: z.string().min(1).max(100), reason: z.string().trim().min(1).max(RUNNER_PAUSE_LIMITS.reason).optional() }),
   z.strictObject({ kind: z.literal("resume_runner"), runner: z.string().min(1).max(100) }),
+  grantMcpAction,
 ]);
+
 
 export const updateTaskBodySchema: z.ZodType<UpdateTaskBody> = z.strictObject({
   title: taskTitle.optional(),
@@ -876,8 +880,9 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
         version: z.number().int().min(1),
         content: z.string(),
       })
-      .nullable()
-      .optional(),
+      .nullish(),
+    fresh_session: z.literal(true).optional(),
+    mcp: z.array(z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/), tools: z.array(z.string().min(1).max(100)).max(50) })).max(10).optional(),
   }),
   z.object({ type: z.literal("run:stop"), run_id: runId, reason: z.enum(["requested", "ended"]) }),
   z.object({ type: z.literal("workspace:settle"), task_ref: taskRefText, repo_path: absolutePath, path: absolutePath }),

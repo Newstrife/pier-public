@@ -192,6 +192,11 @@ export interface MessageDto {
    * and the message is news for that actor as well.
    */
   readonly by_server?: true | undefined;
+  /**
+   * On the event a wake its sender set for itself left when it came back (`pier wake`): the wake's number. Shown runs
+   * of these fold into one line (`foldWakeReturns`). Absent on any other message, and from an older server.
+   */
+  readonly wake_return?: number | undefined;
   readonly created_at: string;
   /**
    * How many replies the thread under this message has, when it has one. The
@@ -789,6 +794,7 @@ export * from "./docOutline.ts";
 export * from "./docs.ts";
 export * from "./links.ts";
 export * from "./manage.ts";
+export * from "./mcp.ts";
 export * from "./mentions.ts";
 export * from "./sidebar.ts";
 export * from "./refs.ts";

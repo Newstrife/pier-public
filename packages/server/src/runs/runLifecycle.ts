@@ -332,20 +332,36 @@ export interface SessionFacts {
  * Whether to continue a session or start anew. Only when both facts are known, the session is past the gap and
  * holds at least the floor: a runtime that cannot say how large its context is, a daemon too old to say, or a
  * compaction that left it unknown all keep the session.
+ *
+ * `onlyEveryWakes`: what the session would be given is only the agent's own wakes with a rule coming back
+ * (`Delivery.onlyEveryWakes`). Then the gap does not matter. Such a wake comes back every half hour or hour, often
+ * enough to keep a session warm for days, and each return would read all the session has piled up since; what to do
+ * is in the wake's reason and the workroom, as the cold-start contract has it (docs/DESIGN.md §4.2, item 4).
  */
-export function resumeDecision(last: SessionFacts | undefined, now: Date, policy: FreshSessionPolicy): ResumeDecision {
+export function resumeDecision(
+  last: SessionFacts | undefined,
+  now: Date,
+  policy: FreshSessionPolicy,
+  { onlyEveryWakes = false }: { readonly onlyEveryWakes?: boolean } = {},
+): ResumeDecision {
   if (last === undefined) return { sessionStart: "fresh" };
   const { runtimeSessionId, lastContextTokens: tokens, lastTurnEndedAt: endedAt } = last;
   if (tokens === null || endedAt === null) return { resume: runtimeSessionId, sessionStart: "resumed" };
   const gapMs = now.getTime() - endedAt.getTime();
-  if (gapMs < policy.afterMs || tokens < policy.minContextTokens) return { resume: runtimeSessionId, sessionStart: "resumed" };
+  if ((gapMs < policy.afterMs && !onlyEveryWakes) || tokens < policy.minContextTokens) {
+    return { resume: runtimeSessionId, sessionStart: "resumed" };
+  }
   return {
     sessionStart: "fresh_cold",
     why:
-      `fresh session instead of resuming ${runtimeSessionId}: last turn ${formatGap(gapMs)} ago, ` +
+      `fresh session instead of resuming ${runtimeSessionId}: ${onlyEveryWakes ? "woken only by its own --every wake" : `last turn ${formatGap(gapMs)} ago`}, ` +
       `context ${tokens} tokens >= ${policy.minContextTokens}`,
   };
 }
+
+/** True when a session of this size is not to be given only the agent's own wakes with a rule (`resumeDecision`). */
+export const tooLargeForEveryWakes = (contextTokens: number | null, policy: FreshSessionPolicy): boolean =>
+  contextTokens !== null && contextTokens >= policy.minContextTokens;
 
 const formatGap = (ms: number): string => {
   const minutes = Math.floor(ms / 60_000);
@@ -353,9 +369,8 @@ const formatGap = (ms: number): string => {
 };
 
 /**
- * The runtime session to continue when the agent is woken in this conversation:
- * the one its last Run there had, on the same machine and runtime, unless it has gone cold
- * with a large context (`resumeDecision`). Sessions are kept per
+ * The runtime session that may be continued when the agent is woken in this conversation, as its last Run left it, for
+ * `resumeDecision` to weigh: the one its last Run there had, on the same machine and runtime. Sessions are kept per
  * agent and conversation, and per Task, so what was said in one never leaks
  * into another: the session of a Task continues only for that Task, and never
  * for someone merely spoken to in its workroom. Only that one session is
@@ -364,15 +379,13 @@ const formatGap = (ms: number): string => {
  * resumed that a Run of another runtime followed there, on any machine: switched away and back, the agent would miss
  * what that runtime handled, for only a new session is given the thread so far.
  */
-export async function findSessionToResume(
+export async function lastSessionOf(
   db: DbPool,
   agentId: string,
   where: { readonly conversationId: string; readonly taskId: string | null },
   runnerId: string,
   runtime: string,
-  now: Date,
-  policy: FreshSessionPolicy = DEFAULT_FRESH_SESSION_POLICY,
-): Promise<ResumeDecision> {
+): Promise<SessionFacts | undefined> {
   const here = and(
     eq(runs.agentId, agentId),
     eq(runs.targetConversationId, where.conversationId),
@@ -397,15 +410,15 @@ export async function findSessionToResume(
     )
     .orderBy(desc(runs.endedAt))
     .limit(1);
-  if (last?.runtimeSessionId == null || last.endedAt === null) return resumeDecision(undefined, now, policy);
+  if (last?.runtimeSessionId == null || last.endedAt === null) return undefined;
   const [followed] = await db
     .select({ id: runs.id })
     .from(runs)
     .where(and(here, ne(runs.runtime, runtime), gt(runs.endedAt, last.endedAt)))
     .limit(1);
-  if (followed !== undefined) return resumeDecision(undefined, now, policy);
+  if (followed !== undefined) return undefined;
   const { runtimeSessionId, lastContextTokens, lastTurnEndedAt } = last;
-  return resumeDecision({ runtimeSessionId, lastContextTokens, lastTurnEndedAt }, now, policy);
+  return { runtimeSessionId, lastContextTokens, lastTurnEndedAt };
 }
 
 const MAX_REASON_LENGTH = 200;

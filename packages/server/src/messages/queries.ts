@@ -51,10 +51,17 @@ export function selectMessages(db: DbPool) {
     .leftJoin(thread, and(eq(thread.parentMessageId, messages.id), eq(thread.kind, "thread")));
 }
 
+/** The number of the wake whose return the event records (wakes/wakes.ts writes `{ wake, self_wake }`); else undefined. */
+function wakeReturnOf(row: Pick<MessageRow, "kind" | "metadata">): number | undefined {
+  const { wake, self_wake: selfWake } = row.metadata;
+  return row.kind === "event" && selfWake === true && typeof wake === "number" && Number.isSafeInteger(wake) && wake > 0 ? wake : undefined;
+}
+
 export function toMessageDto(row: MessageRow): MessageDto {
   const hasThread = row.threadReplies !== undefined && row.threadReplies !== null && row.threadReplies > 0;
   // How many a person's `@all` reached (mentionAll.ts).
   const mentionAll = row.kind === "chat" ? mentionAllOf(row.metadata) : undefined;
+  const wakeReturn = wakeReturnOf(row);
   return {
     id: row.id,
     conversation_id: row.conversationId,
@@ -71,6 +78,7 @@ export function toMessageDto(row: MessageRow): MessageDto {
       ? { waiting_event_id: row.metadata.waiting_event_id }
       : {}),
     ...(isByServer(row.metadata) ? { by_server: true as const } : {}),
+    ...(wakeReturn === undefined ? {} : { wake_return: wakeReturn }),
     created_at: row.createdAt.toISOString(),
     ...(!hasThread
       ? {}

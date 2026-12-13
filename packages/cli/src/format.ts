@@ -14,8 +14,11 @@ import {
   topLevelOf,
   type DocSection,
   formatDuration,
+  foldWakeReturns,
   formatMessage,
   formatMinute as minute,
+  formatWakeReturns,
+  type ListedMessage,
   formatNotWoken,
   formatNotWokenArchived,
   formatWakeWait,
@@ -132,7 +135,11 @@ function readOn(target: string, lastShownSeq: number, lastReadSeq: number, lastS
 }
 
 /** `wentOn`: the page was asked for with `--unread` or `--after`, so it goes on from there. */
-export function formatMessages(response: ReadMessagesResponse, wentOn = false): string {
+/**
+ * A page of messages. Runs of returns of wakes are folded into one item each (`foldWakeReturns`), unless `fold` is
+ * false, as around a message asked for by its number: that one is shown as it is.
+ */
+export function formatMessages(response: ReadMessagesResponse, wentOn = false, { fold = true }: { readonly fold?: boolean } = {}): string {
   const { conversation, messages, last_seq: lastSeq, last_read_seq: lastReadSeq } = response;
   const first = messages.at(0);
   const last = messages.at(-1);
@@ -145,7 +152,10 @@ export function formatMessages(response: ReadMessagesResponse, wentOn = false): 
 
   const range = first === last ? `${noun} ${first.conv_seq}` : `${thread === undefined ? "messages" : "replies"} ${first.conv_seq} to ${last.conv_seq}`;
   const unreadLeft = readOn(conversation.target, last.conv_seq, lastReadSeq, lastSeq, wentOn);
-  const shown = messages.map((message) => formatMessage(message, thread) + threadLine(conversation, message));
+  const listed: ListedMessage<MessageDto>[] = fold ? foldWakeReturns(messages) : messages.map((message) => ({ message }));
+  const shown = listed.map((item) =>
+    item.returns === undefined ? formatMessage(item.message, thread) + threadLine(conversation, item.message) : formatWakeReturns(item.returns, thread),
+  );
   return `${conversation.target}: ${range} of ${lastSeq}\n\n${shown.join("\n\n")}${unreadLeft}`;
 }
 

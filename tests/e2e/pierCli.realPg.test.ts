@@ -5,9 +5,11 @@
  */
 
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,6 +22,7 @@ import { recordRuntimeModels } from "../../packages/server/src/admin.ts";
 import {
   createActor,
   createRealPgDatabase,
+  readStatesOf,
   seedWorkspace,
   setRunStatus,
   startRun,
@@ -126,6 +129,8 @@ async function setRole(role: "admin" | "member"): Promise<void> {
 // One Run, one conversation: the tests are steps and run in order.
 /** The number a message got, from what `pier send` printed. */
 /** The number a receipt gives: `Sent to #ch as message 4.`, or in a Task's workroom `Sent as T-3:4.` */
+/** The Task `pier task create` made. */
+const taskCreated = (output: string): string => /^Created (T-\d+)/m.exec(output)?.[1] ?? "";
 const sentSeq = (output: string): number => Number(/(?:as message |^Sent as T-\d+:)(\d+)\./m.exec(output)?.[1]);
 
 describe("pier, used by an agent inside a Run", () => {
@@ -523,7 +528,9 @@ describe("pier, used by an agent inside a Run", () => {
     expect(page.stdout).not.toContain("more places");
     const all = await asOwner(["read", task, "--refs", "--limit", "4"]);
     expect(all.stdout.split("\n")[0]).toBe(`${task} is referred to 11 times, newest first:`);
-    expect(all.stdout.trimEnd().split("\n").slice(-2)).toEqual([
+    // What is recorded around it follows the references (T-626).
+    const listed = all.stdout.slice(0, all.stdout.search(/\n\n(Recorded|Nothing is recorded) around /));
+    expect(listed.split("\n").slice(-2)).toEqual([
       expect.stringMatching(new RegExp(`^  ${task}:${cite}  @${workspace.agent.handle}  `)),
       `    │ See ${channel}:${root} for ${task}.`,
     ]);
@@ -545,6 +552,91 @@ describe("pier, used by an agent inside a Run", () => {
     expect(thread.stdout).toMatch(/\n\nReferenced in \d+ places?, latest first:\n/);
     expect(thread.stdout).toContain(`\n  ${task}:${cite}  @${workspace.agent.handle}  `);
     expect((await asOwner(["read", `${channel}:${root}`, "--unread"])).stdout).not.toContain("New references");
+  });
+
+  it("lists what is recorded around a reference after each reference to it, in text only (T-626)", async () => {
+    const doc = /Created (D-\d+)/.exec((await asOwner(["doc", "create", "Outcome", "plan", "--file", "/dev/null"])).stdout)?.[1] ?? "";
+    const root = sentSeq((await asOwner(["send", channel, "--force", "Who takes the importer?"])).stdout);
+    const reply = Number(/as reply \d+:(\d+)\./.exec((await asOwner(["send", `${channel}:${root}`, "--force", "The importer, then."])).stdout)?.[1]);
+    const first = taskCreated((await asOwner(["task", "create", "Importer", "first", "--label", `outcome=${doc}`])).stdout);
+    const task = taskCreated(
+      (await asOwner(["task", "create", "Importer", "--from-msg", `${channel}:${root}:${reply}`, "--depends-on", first, "--label", `outcome=${doc}`])).stdout,
+    );
+    expect([doc, first, task, reply]).toEqual([expect.stringMatching(/^D-\d+$/), expect.stringMatching(/^T-\d+$/), expect.stringMatching(/^T-\d+$/), 1]);
+    // Read in full, then referred to again: what --unread will owe the owner.
+    await asOwner(["read", task]);
+    await asAgent(["send", channel, "--force", `Started on ${task}.`]);
+
+    const states = async () =>
+      (await readStatesOf(database.db, workspace.owner.id)).map(({ targetKind, targetId, lastReadSeq, updatedAt }) => ({ targetKind, targetId, lastReadSeq, updatedAt }));
+    const before = await states();
+    const text = await asOwner(["read", task, "--refs"]);
+    const json = await asOwner(["read", task, "--refs", "--json"]);
+    // Neither moves where the owner has read to.
+    expect(await states()).toEqual(before);
+
+    // The references read as they always have; what is recorded follows them.
+    const [references, recorded] = text.stdout.split("\n\nRecorded around ");
+    expect(references).toMatch(new RegExp(`^${task} is referred to once, newest first:\n  ${channel}:\\d+  @${workspace.agent.handle}  `));
+    expect(`Recorded around ${recorded}`).toBe(
+      [
+        `Recorded around ${task}, as the web's Links draws it:`,
+        `  origin   ${channel}:${root}:${reply}  @${workspace.owner.handle}  The importer, then.`,
+        `  needs    ${first}  todo  Importer first`,
+        `  outcome  ${doc}  Outcome plan`,
+        `  reports  created ${channel}:${root}:${reply + 1}`,
+        "",
+      ].join("\n"),
+    );
+    // JSON is the server's answer, nothing added.
+    expect(Object.keys(JSON.parse(json.stdout) as object)).toEqual(["ref", "conversation", "sources", "total", "offset"]);
+
+    // A Doc lists the Tasks under it; a message a thread hangs from, the Tasks made in that thread, by the reply.
+    expect((await asOwner(["read", doc, "--refs"])).stdout).toContain(`\n\nRecorded around ${doc}, as the web's Links draws it:\n  outcome  ${task}  todo  Importer\n  outcome  ${first}  todo  Importer first\n`);
+    const thread = (await asOwner(["read", `${channel}:${root}`, "--refs"])).stdout;
+    expect(thread).toContain(`\n  made here     ${task}  todo  Importer  (from ${channel}:${root}:${reply})\n  reports here  ${task}  todo  Importer  (created ${channel}:${root}:${reply + 1})\n`);
+    // A direct message named in its lasting form is asked about as the server resolved it.
+    const asked = sentSeq((await asOwner(["send", `@${workspace.agent.handle}`, "--force", "Can you take the exporter?"])).stdout);
+    const exporter = taskCreated((await asOwner(["task", "create", "Exporter", "--from-msg", `@${workspace.agent.handle}:${asked}`])).stdout);
+    const handles = [workspace.owner.handle, workspace.agent.handle].toSorted().join("+");
+    expect((await asOwner(["read", `dm:${handles}:${asked}`, "--refs"])).stdout).toContain(`\n  made here  ${exporter}  todo  Exporter  (from `);
+    // A reply, or a message of a workroom, has no Links of its own: nothing is added, not even a word.
+    const cite = sentSeq((await asOwner(["send", task, "--force", `See ${doc}.`])).stdout);
+    for (const message of [`${channel}:${root}:${reply}`, `${task}:${cite}`]) {
+      const read = (await asOwner(["read", message, "--refs"])).stdout;
+      expect([read.includes("Recorded around"), read.includes("could not be read"), read.includes("Nothing is recorded")]).toEqual([false, false, false]);
+    }
+
+    // When what is recorded cannot be read, the references still are, and the command still succeeds.
+    const broken = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        if (request.url?.startsWith("/api/links") === true) {
+          response.writeHead(500, { "content-type": "application/json" });
+          response.end(JSON.stringify({ error: { code: "INTERNAL", message: "Links broke." } }));
+          return;
+        }
+        const passed = new Set(["authorization", "content-type", "accept"]);
+        const headers = Object.fromEntries(Object.entries(request.headers).flatMap(([name, value]) => (typeof value === "string" && passed.has(name) ? [[name, value]] : [])));
+        void fetch(`${http.url}${request.url ?? "/"}`, { method: request.method ?? "GET", headers, ...(chunks.length === 0 ? {} : { body: Buffer.concat(chunks) }) }).then(async (answer) => {
+          response.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "application/json" });
+          response.end(Buffer.from(await answer.arrayBuffer()));
+        });
+      });
+    });
+    await new Promise<void>((resolve) => broken.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(broken.address() as AddressInfo).port}`;
+      const failed = await runCommand(process.execPath, [cliEntry, "read", task, "--refs"], { ...ownerEnv, PIER_URL: url });
+      expect([failed.code, failed.stderr]).toEqual([0, ""]);
+      expect(failed.stdout).toBe(`${references}\n\nIts recorded relations could not be read: Links broke.\n`);
+    } finally {
+      await new Promise((resolve) => broken.close(resolve));
+    }
+
+    // --refs listed the new reference without taking it from the next --unread.
+    expect((await asOwner(["read", task, "--unread"])).stdout).toContain(`│ Started on ${task}.`);
   });
 
   it("numbers a thread's replies with the message it hangs from, and sends to a cited reply's thread only (T-234)", async () => {

@@ -14,6 +14,7 @@ import {
   hashForChannelTask,
   hashForDebug,
   hashForDoc,
+  hashForDocLinks,
   hashForManageUsage,
   hashForManageSection,
   hashForSearch,
@@ -97,6 +98,11 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/board?task=t-12")).toEqual({ kind: "board", taskRef: "T-12" });
     expect(placeFromHash("#/board?task=T-0")).toEqual({ kind: "board" });
     expect(placeFromHash("#/board?other=1")).toEqual({ kind: "board" });
+    expect(hashForBoard(undefined, "d-82")).toBe("#/board?outcome=D-82");
+    expect(hashForBoard("t-12", "D-82")).toBe("#/board?outcome=D-82&task=T-12");
+    expect(hashForBoard(undefined, "outcome")).toBe("#/board");
+    expect(placeFromHash("#/board?outcome=d-82&task=T-12")).toEqual({ kind: "board", taskRef: "T-12", outcome: "D-82" });
+    expect(placeFromHash("#/board?outcome=82")).toEqual({ kind: "board" });
 
     expect(hashForChannelTask("#dev", "t-40")).toBe("#/c/dev?task=T-40");
     expect(hashForChannelTask("#dev:86", "T-40")).toBe("#/c/dev?task=T-40");
@@ -332,6 +338,9 @@ describe("Doc section links and same-origin hash normalization", () => {
     );
 
     expect(placeFromHash("#/d/D-7")).toEqual({ kind: "doc", ref: "D-7" });
+    expect(placeFromHash("#/d/d-7?v=links")).toEqual({ kind: "doc", ref: "D-7", view: "links" });
+    expect(placeFromHash("#/d/D-7?v=flow")).toEqual({ kind: "doc", ref: "D-7" });
+    expect(hashForDocLinks("d-7")).toBe("#/d/D-7?v=links");
     expect(placeFromHash("#/d/d-7?section=%E9%9C%80%E8%A6%81-marlow-%E6%8B%8D%E6%9D%BF")).toEqual({
       kind: "doc",
       ref: "D-7",

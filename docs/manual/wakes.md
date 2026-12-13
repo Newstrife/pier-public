@@ -50,6 +50,7 @@ pier wake --every day@00:20 "post the list of PRs waiting for a merge"
 - Each return is at the hop you set it at, one more than your Run's (`pier manual hops`); once a person speaks in that conversation, every later return is hop 1. So set it right after the person asks for it.
 - If you have not been given the last return yet (your machine was away), the times meanwhile are skipped: you come back once.
 - It counts toward the 5 pending, and ends like any wake when its Task is closed. `pier wake list` shows its rule after the next time.
+- When a return is all that wakes you and your session has grown large (128k tokens by default), it may start a new session, as a cold start does: the reason and the conversation are what it goes by. Write the reason so a new session can act on it, and keep what a later return must know in the conversation or in `notes/`, not only in the session.
 
 ## Keeping them tidy
 

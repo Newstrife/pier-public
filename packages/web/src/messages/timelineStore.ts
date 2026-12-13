@@ -530,9 +530,15 @@ export async function applyChange(
     // (T-422) counts what was said in the workrooms of open Tasks.
     const open = queries.getQueryData<TasksResponse>(["tasks", "open"]);
     const workroom = open?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id);
+    // A Doc's progress (T-593) lists its Tasks' pull requests too, closed Tasks included.
+    const outcomes = queries
+      .getQueriesData<TasksResponse>({ queryKey: ["tasks", "outcome"] })
+      .filter(([, data]) => data?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id))
+      .map(([queryKey]) => ({ queryKey }));
     await Promise.all([
       refresher.refresh(
         ...(workroom ? [{ queryKey: ["tasks", "open"] }, { queryKey: ["tasks", "day"] }] : []),
+        ...outcomes,
         { queryKey: ["inbox"] },
         // A new message may refer to a Task, a Doc or a message whose "Referenced in" or References is open (T-212).
         { queryKey: ["refs"] },

@@ -20,7 +20,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
 import { isNotArchived, isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversationMembers, conversations, messages, readStates, runs, tasks } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, readStates, runs, tasks, wakes } from "../db/schema.ts";
 import { heldUpByNothing } from "../tasks/dependencies.ts";
 
 /**
@@ -238,6 +238,15 @@ export function isTaskChangeFor(agentId: string | AnyPgColumn): SQL {
 /** True for the event that brings the agent back at a time it set itself: wherever it is, and however the Task there stands. */
 export const isOwnWake = (agentId: string | AnyPgColumn | SQL): SQL =>
   sql`(${messages.kind} = 'event' AND ${messages.senderId} = ${agentId} AND ${selfWakeMetadata})`;
+
+/**
+ * True for a return of a wake the agent set with a rule (`pier wake --every`): an own wake (`isOwnWake`) whose
+ * `wake` number names a row with `every`. Not a wake that comes due once, nor what a Task's pull request did, which
+ * comes as an own wake while the Task waits (tasks/prWatch.ts) but names no wake.
+ */
+export const isOwnEveryWake = (agentId: string | AnyPgColumn | SQL): SQL =>
+  sql`(${isOwnWake(agentId)} AND EXISTS (SELECT 1 FROM ${wakes} WHERE ${wakes.agentId} = ${messages.senderId}
+    AND ${wakes.wakeNumber}::text = ${messages.metadata} ->> 'wake' AND ${wakes.every} IS NOT NULL))`;
 
 /**
  * True for a message that should wake the agent, whatever the agent has seen so far. Scope as for `wouldWake`.

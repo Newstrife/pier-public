@@ -9,9 +9,10 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import { outcomeOf } from "@pier/shared/protocol";
 
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { BOARD_HASH, hashForTarget } from "../routes.ts";
+import { BOARD_HASH, hashForBoard, hashForDoc, hashForDocLinks, hashForTarget, navigateHash } from "../routes.ts";
 import {
   arrangeBoard,
   boardLanes,
@@ -20,6 +21,7 @@ import {
   directionForBoardKey,
   hasBoardCard,
   matchesBoardFilters,
+  mergeTasksById,
   OPEN_TASKS_FETCHED,
   resolveBoardKeyTarget,
   stepBoardCard,
@@ -29,6 +31,7 @@ import {
   type HomeFilterValue,
 } from "../tasks/board.ts";
 import { columnHolding, foldedTaskCount, isBookmarkColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
+import { outcomeLine, outcomeOptionLabel, outcomeOptions, outcomeSummary } from "../tasks/outcome.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { BackLink, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
@@ -36,8 +39,10 @@ import {
   messageOf,
   useChannels,
   useDisplayTimeZone,
+  useDocs,
   useNow,
   useSession,
+  useOutcomeTasks,
   useTasks,
   useTasksUndeployed,
 } from "./session.ts";
@@ -63,7 +68,7 @@ const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
 
 /** Every Task the user may see, by how far it is. Clicking a card opens the Task in the right sidebar. */
-export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
+export function Board({ taskRef, outcome }: { readonly taskRef?: string | undefined; readonly outcome?: string | undefined }) {
   const { api, me, boardView, taskDrafts } = useSession();
   const queries = useQueryClient();
   const subscribeView = useCallback((notify: () => void) => boardView.subscribe(notify), [boardView]);
@@ -102,14 +107,35 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   const undeployed = useTasksUndeployed();
   const releaseTracked = undeployed.data?.release_tracked === true;
   const undeployedTasks = undeployed.data?.tasks ?? [];
-  const awaitingUndeployed = focus === "not_in_build" && undeployed.isEnabled && undeployed.data === undefined;
+  // One Doc's work (T-593): all of it, whatever the other filters say, read page by page with its closed Tasks.
+  const awaitingUndeployed = outcome === undefined && focus === "not_in_build" && undeployed.isEnabled && undeployed.data === undefined;
   const effectiveFocus: BoardFocus =
     focus === "not_in_build" && !awaitingUndeployed && !releaseTracked ? "all" : focus;
-  const onlyMine = effectiveFocus === "waiting_on_me";
-  const onlyNotInBuild = effectiveFocus === "not_in_build";
-  const failure = open.error ?? closed.error ?? (onlyNotInBuild ? undeployed.error : null);
+  const outcomeTasks = useOutcomeTasks(outcome ?? "", outcome !== undefined);
+  const onlyMine = outcome === undefined && effectiveFocus === "waiting_on_me";
+  const onlyNotInBuild = outcome === undefined && effectiveFocus === "not_in_build";
+  const failure = open.error ?? closed.error ?? (onlyNotInBuild ? undeployed.error : null) ?? (outcome === undefined ? null : outcomeTasks.error);
 
   const allOpenTasks = sources.open;
+  const docTitles = useDocs().data?.docs;
+  const outcomeChoices = useMemo<readonly SelectOption<string>[]>(() => {
+    const titles = new Map((docTitles ?? []).map((doc) => [doc.ref, doc.title]));
+    const options = outcomeOptions(allOpenTasks, me.handle);
+    const list: SelectOption<string>[] = [
+      { value: "all", label: "All work", icon: <Icon name="docs" className="size-3.5 max-[375px]:hidden" /> },
+      ...options.map((option) => ({ value: option.doc, label: outcomeOptionLabel(option, titles.get(option.doc)) })),
+    ];
+    if (outcome !== undefined && !options.some((option) => option.doc === outcome)) {
+      const title = titles.get(outcome);
+      list.push({ value: outcome, label: title === undefined ? outcome : `${outcome} ${title}` });
+    }
+    return list;
+  }, [allOpenTasks, docTitles, me.handle, outcome]);
+  const outcomeProgress = useMemo(
+    () => (outcome === undefined || outcomeTasks.data === undefined ? undefined : outcomeSummary(outcomeTasks.data.tasks, me.handle, outcomeTasks.data.truncated === true)),
+    [outcome, outcomeTasks.data, me.handle],
+  );
+  const chooseOutcome = (next: string): void => navigateHash(hashForBoard(openTaskRef, next === "all" ? undefined : next));
 
   const assigneeOptions = useMemo<readonly SelectOption<AssigneeFilterValue>[]>(() => {
     const seen = new Set<string>([me.handle]);
@@ -158,6 +184,14 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
 
   const columns = useMemo(() => {
     if (open.data === undefined || closed.data === undefined || awaitingUndeployed) return undefined;
+    if (outcome !== undefined) {
+      if (outcomeTasks.data === undefined) return undefined;
+      const ofIt = (task: { readonly labels: Readonly<Record<string, string>> }) => outcomeOf(task.labels) === outcome;
+      const closedOfIt = outcomeTasks.data.tasks.filter((task) => task.status === "done" || task.status === "canceled");
+      const openOfIt = outcomeTasks.data.tasks.filter((task) => task.status !== "done" && task.status !== "canceled");
+      // The Board's own open list first, as live as it is; then any of the Doc's it did not reach.
+      return arrangeBoard({ ...sources, open: mergeTasksById(allOpenTasks.filter(ofIt), openOfIt), closed: closedOfIt });
+    }
     const filters = { assignee, home };
     const sourceOpen = (onlyNotInBuild ? [] : onlyMine ? waitingOnMe : allOpenTasks).filter((task) =>
       matchesBoardFilters(task, filters),
@@ -166,15 +200,22 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
       matchesBoardFilters(task, filters),
     );
     return arrangeBoard({ ...sources, open: sourceOpen, closed: sourceClosed });
-  }, [open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waitingOnMe, undeployedTasks, assignee, home]);
+  }, [open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waitingOnMe, undeployedTasks, assignee, home, outcome, outcomeTasks.data]);
 
   // On short landscape screens each list needs the whole height to show even one complete row.
   const stack = useBoardMedia("(min-height: 32rem)");
-  const bookmarks = useBoardBookmarks({ actorId: me.id, escapable: effectiveFocus === "all" && !hasRightPane });
+  // One Doc's work shows every column it has: nothing folds there, and the folding kept for All work is left alone.
+  const bookmarks = useBoardBookmarks({ actorId: me.id, escapable: outcome === undefined && effectiveFocus === "all" && !hasRightPane });
   const { wide, out, reveal } = bookmarks;
   const layout = useMemo(
-    () => (columns === undefined ? undefined : layOutBoard(columns, effectiveFocus, { wide, out })),
-    [columns, effectiveFocus, wide, out],
+    () =>
+      columns === undefined
+        ? undefined
+        : outcome === undefined
+          ? layOutBoard(columns, effectiveFocus, { wide, out })
+          : // One Doc's work shows whole: every column that has some of it, Backlog and Closed included.
+            { columns: columns.filter((column) => column.cards.length > 0), bookmarks: [] },
+    [columns, effectiveFocus, wide, out, outcome],
   );
   const displayedColumns = useMemo(() => layout && boardLanes(layout.columns, stack), [layout, stack]);
   const backlog = columns?.find((column) => column.id === "backlog")?.cards;
@@ -366,14 +407,16 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [displayedColumns, focusCard, openTaskRef, hasRightPane, openCardFromClick]);
 
-  const hasDropdownFilters = assignee !== "all" || home !== "all";
+  const hasDropdownFilters = outcome === undefined && (assignee !== "all" || home !== "all");
   const closedNote = onlyNotInBuild
     ? undeployed.data?.truncated === true ? `Only the ${OPEN_TASKS_FETCHED} newest matching Tasks are shown.` : undefined
+    : outcome !== undefined ? undefined
     : closed.data?.truncated === true ? `Only the ${CLOSED_TASKS_FETCHED} newest closed Tasks are shown.` : undefined;
   const folded = layout === undefined ? 0 : foldedTaskCount(layout, out);
   const emptyBoard =
     folded > 0
       ? `Nothing here needs attention. ${folded === 1 ? "1 Task is" : `${folded} Tasks are`} in the folded columns above.`
+      : outcome !== undefined ? `No Task is labelled outcome=${outcome}.`
       : hasDropdownFilters ? "No Task matches these filters." : "No Tasks yet.";
   const strip = layout !== undefined && layout.bookmarks.length > 0 && (
     <BoardBookmarkStrip bookmarks={layout.bookmarks} out={out} closedNote={closedNote} onToggle={bookmarks.toggle} />
@@ -381,7 +424,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
 
   const renderColumn = (column: BoardColumn, stacked: boolean) => {
     const { id } = column;
-    const fold = wide && effectiveFocus === "all" && isBookmarkColumn(id) ? () => bookmarks.toggle(id) : undefined;
+    const fold = wide && outcome === undefined && effectiveFocus === "all" && isBookmarkColumn(id) ? () => bookmarks.toggle(id) : undefined;
     return (
       <Column
         key={column.id}
@@ -414,7 +457,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
               <BackLink />
               <BoardViewSwitch current="board" />
               <BoardHeaderActions
-                focus={effectiveFocus}
+                focus={outcome === undefined ? effectiveFocus : "all"}
                 waitingCount={waitingOnMe.length}
                 undeployedCount={
                   undeployedTasks.length > 0 ? `${undeployedTasks.length}${undeployed.data?.truncated === true ? "+" : ""}` : ""
@@ -423,30 +466,48 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
                 hasUnreadTasks={hasUnreadTasks}
                 markingAllRead={markingAllRead}
                 onMarkAllRead={() => void markAllTasksRead()}
-                onFocus={(next) => boardView.update({ focus: next })}
+                onFocus={(next) => {
+                  boardView.update({ focus: next });
+                  if (outcome !== undefined) chooseOutcome("all");
+                }}
                 onNewTask={() => setCreatingTask(true)}
                 newTaskButtonRef={newTaskButtonRef}
               />
             </div>
             <div className="flex flex-wrap items-center gap-1.5 px-3 max-[360px]:px-2 max-sm:pb-2 sm:border-t sm:border-ink-200 sm:bg-ink-50 sm:px-4 sm:pt-2 dark:sm:border-ink-800 dark:sm:bg-ink-950">
               <div className="flex min-w-0 items-center gap-1.5 max-sm:flex-1 sm:max-w-full">
-                <Select
-                  label="Filter Tasks by assignee"
-                  value={assignee}
-                  options={assigneeOptions}
-                  onChange={(next) => boardView.update({ assignee: next })}
-                  indicator="chevronDown"
-                  className={BOARD_FILTER}
-                />
-                <Select
-                  label="Filter Tasks by Home channel"
-                  value={home}
-                  options={homeOptions}
-                  onChange={(next) => boardView.update({ home: next })}
-                  indicator="chevronDown"
-                  className={BOARD_FILTER}
-                />
-                {effectiveFocus === "all" && !wide && backlog !== undefined && backlog.length > 0 && (
+                {outcomeChoices.length > 1 && (
+                  <Select
+                    label="Show one Doc's work"
+                    compactLabel={outcome}
+                    value={outcome ?? "all"}
+                    options={outcomeChoices}
+                    onChange={chooseOutcome}
+                    indicator="chevronDown"
+                    className={BOARD_FILTER}
+                  />
+                )}
+                {outcome === undefined && (
+                  <>
+                    <Select
+                      label="Filter Tasks by assignee"
+                      value={assignee}
+                      options={assigneeOptions}
+                      onChange={(next) => boardView.update({ assignee: next })}
+                      indicator="chevronDown"
+                      className={BOARD_FILTER}
+                    />
+                    <Select
+                      label="Filter Tasks by Home channel"
+                      value={home}
+                      options={homeOptions}
+                      onChange={(next) => boardView.update({ home: next })}
+                      indicator="chevronDown"
+                      className={BOARD_FILTER}
+                    />
+                  </>
+                )}
+                {outcome === undefined && effectiveFocus === "all" && !wide && backlog !== undefined && backlog.length > 0 && (
                   <button
                     type="button"
                     aria-expanded={out.has("backlog")}
@@ -468,6 +529,14 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
               </div>
               {strip}
             </div>
+            {outcome !== undefined && (
+              <div data-board-outcome={outcome} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pb-2 text-xs text-ink-600 sm:px-4 dark:text-ink-300">
+                <span className="text-sm text-ink-800 dark:text-ink-100">{outcomeProgress === undefined ? "Loading…" : outcomeLine(outcomeProgress)}</span>
+                <a href={hashForDoc(outcome)} className="underline underline-offset-2">Open {outcome}</a>
+                <a href={hashForDocLinks(outcome)} className="underline underline-offset-2">Links</a>
+                <button type="button" className="underline underline-offset-2" onClick={() => chooseOutcome("all")}>Show all work</button>
+              </div>
+            )}
             {open.data?.truncated === true && (
               <p className="px-3 pb-2 text-xs text-ink-500 sm:px-4">Only the {open.data.tasks.length} newest open Tasks are shown.</p>
             )}
@@ -514,7 +583,14 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
               <button
                 type="button"
                 className={PRIMARY_BUTTON}
-                onClick={() => void Promise.all([open.refetch(), closed.refetch()])}
+                onClick={() =>
+                  void Promise.all([
+                    open.refetch(),
+                    closed.refetch(),
+                    ...(onlyNotInBuild ? [undeployed.refetch()] : []),
+                    ...(outcome === undefined ? [] : [outcomeTasks.refetch()]),
+                  ])
+                }
               >
                 Try again
               </button>

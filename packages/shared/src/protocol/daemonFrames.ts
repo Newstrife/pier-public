@@ -252,6 +252,18 @@ export interface RunDeliverFrame {
    * there is none the agent can see. Absent on a notice, and from a server older than guides: nothing is known then.
    */
   readonly guide?: ChannelGuideSnapshot | null | undefined;
+  /**
+   * Begin the turn this delivery starts in a new session of the runtime, the old one closed, when the old one is
+   * quiet: no turn running and no task of the runtime's own (a background command, a subagent) unfinished. Otherwise
+   * it goes to the old session like any delivery, and nothing of what is running is stopped. Sent only to a daemon
+   * that says `fresh_session` (`FRESH_SESSION_FEATURE`), with a delivery put together for a new session.
+   */
+  readonly fresh_session?: true | undefined;
+  /**
+   * The remote MCP servers the Run may call now, each with its tools (T-602): the daemon gives the session the server's
+   * entry for each, closing and continuing a quiet session that has not read one of them. Only to an `mcp_entry` daemon.
+   */
+  readonly mcp?: readonly { readonly name: string; readonly tools: readonly string[] }[] | undefined;
 }
 
 /**
@@ -445,6 +457,12 @@ export const RUN_MCP_FEATURE = "run_mcp";
 /** A daemon that says this in `runner:ready` answers `task:pr_watch_request` (T-209). */
 export const TASK_PR_WATCH_FEATURE = "task_pr_watch";
 
+/** A daemon that says this in `runner:ready` heeds `fresh_session` on `run:deliver` (T-629). */
+export const FRESH_SESSION_FEATURE = "fresh_session";
+
+/** A daemon that says this in `runner:ready` heeds `mcp` on `run:deliver` (T-602). */
+export const MCP_ENTRY_FEATURE = "mcp_entry";
+
 /** The background processes running on this machine, sent whenever that changes. */
 export interface BackgroundSnapshotFrame {
   readonly type: "bg:snapshot";
@@ -562,7 +580,7 @@ export interface TaskPrsFrame {
    * The Task's own pull requests that are merged (T-108), kept with the Task once it is done. Absent from a
    * daemon from before them. Only the server computes deployment status when serving the Task.
    */
-  readonly merged_prs?: readonly Omit<TaskMergedPrDto, "deployed">[] | undefined;
+  readonly merged_prs?: readonly Omit<TaskMergedPrDto, "deployed" | "while_open">[] | undefined;
   /** Set when the merged ones could not all be read; those in `merged_prs` were. Same wording as `error`. */
   readonly merged_error?: string | undefined;
 }

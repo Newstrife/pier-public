@@ -21,6 +21,7 @@
  */
 
 import {
+  DOC_REF_PATTERN,
   normalizeDocFolder,
   TASK_REF_PATTERN,
   UUID_PATTERN,
@@ -34,9 +35,9 @@ import {
 
 import { COLLAB_PERIODS, DEFAULT_COLLAB_PERIOD, type CollabPeriod } from "./collab/graph.ts";
 import { pushTargetFromPath, type PushTarget } from "./pushTarget.ts";
-import { hashForDoc, hashForTarget, messageFromHash, splitHashQuery, targetFromHash } from "./routeHash.ts";
+import { hashForDoc, hashForDocLinks, hashForTarget, messageFromHash, splitHashQuery, targetFromHash } from "./routeHash.ts";
 
-export { hashForDoc, hashForTarget, targetFromHash };
+export { hashForDoc, hashForDocLinks, hashForTarget, targetFromHash };
 
 export const CHANNELS_HASH = "#/";
 export const ACTIVITY_HASH = "#/activity";
@@ -140,7 +141,12 @@ export type Place =
   /** A tapped notification (`#/push/<actor id>/<pushTargetPath>`), checked before it opens its target. */
   | { readonly kind: "push"; readonly actorId: string; readonly target: PushTarget }
   | { readonly kind: "activity"; readonly taskRef?: string }
-  | { readonly kind: "board"; readonly taskRef?: string }
+  | {
+      readonly kind: "board";
+      readonly taskRef?: string;
+      /** Only the Tasks labelled `outcome=<this Doc>` (`#/board?outcome=D-12`, T-593). */
+      readonly outcome?: string;
+    }
   | { readonly kind: "runs" }
   | { readonly kind: "debug"; readonly filters: DebugFilters }
   /** Who reached whom over `period` (T-251). */
@@ -161,7 +167,14 @@ export type Place =
    * other than Active, which is the default.
    */
   | { readonly kind: "docs"; readonly folder?: string | null; readonly status?: DocsStatusTab }
-  | { readonly kind: "doc"; readonly ref: string; readonly section?: string | undefined; readonly heading?: string | undefined }
+  | {
+      readonly kind: "doc";
+      readonly ref: string;
+      readonly section?: string | undefined;
+      readonly heading?: string | undefined;
+      /** Its Links rather than its text (`#/d/D-12?v=links`, T-593). */
+      readonly view?: "links";
+    }
   /** `message`: the `conv_seq` brought into view (`?m=<seq>`, T-212), in the thread when `target` names one. */
   | {
       readonly kind: "conversation";
@@ -282,11 +295,20 @@ export function hashForToday(day?: string): string {
   return day === undefined || !DAY_KEY.test(day) ? TODAY_HASH : `${TODAY_HASH}?day=${day}`;
 }
 
-/** The fragment for the Task board, optionally with a Task open in its right sidebar. */
-export function hashForBoard(taskRef?: string): string {
+/** The fragment for the Task board, optionally with a Task open in its right sidebar and only one Doc's work (T-593). */
+export function hashForBoard(taskRef?: string, outcome?: string): string {
   const clean = taskRef?.trim();
-  if (clean === undefined || !TASK_REF_PATTERN.test(clean)) return BOARD_HASH;
-  return `${BOARD_HASH}?task=${clean.toUpperCase()}`;
+  const params = new URLSearchParams();
+  if (outcome !== undefined && DOC_REF_PATTERN.test(outcome.trim())) params.set("outcome", outcome.trim().toUpperCase());
+  if (clean !== undefined && TASK_REF_PATTERN.test(clean)) params.set("task", clean.toUpperCase());
+  const query = params.toString();
+  return query === "" ? BOARD_HASH : `${BOARD_HASH}?${query}`;
+}
+
+function outcomeFromSearch(query: string): string | undefined {
+  if (query === "") return undefined;
+  const raw = new URLSearchParams(query).get("outcome")?.trim();
+  return raw !== undefined && DOC_REF_PATTERN.test(raw) ? raw.toUpperCase() : undefined;
 }
 
 /** The fragment for a channel with a Task open in its right sidebar (`#/c/<channel>?task=T-42`). */
@@ -352,7 +374,8 @@ export function placeFromHash(hash: string): Place | undefined {
   }
   if (path === BOARD_HASH) {
     const taskRef = taskFromSearch(query);
-    return taskRef === undefined ? { kind: "board" } : { kind: "board", taskRef };
+    const outcome = outcomeFromSearch(query);
+    return { kind: "board", ...(taskRef === undefined ? {} : { taskRef }), ...(outcome === undefined ? {} : { outcome }) };
   }
   if (path === DOCS_HASH) return docsPlaceFromSearch(query);
   if (path === RUNS_HASH && query === "") return { kind: "runs" };
@@ -386,7 +409,9 @@ export function placeFromHash(hash: string): Place | undefined {
   const doc = /^#\/d\/(D-[1-9]\d{0,14})$/i.exec(path)?.[1];
   if (doc !== undefined) {
     const section = searchParam(query, "section");
-    if (section === undefined) return { kind: "doc", ref: doc.toUpperCase() };
+    if (section === undefined) {
+      return new URLSearchParams(query).get("v") === "links" ? { kind: "doc", ref: doc.toUpperCase(), view: "links" } : { kind: "doc", ref: doc.toUpperCase() };
+    }
     const heading = searchParam(query, "heading");
     return { kind: "doc", ref: doc.toUpperCase(), section, ...(heading === undefined ? {} : { heading }) };
   }
@@ -480,3 +505,18 @@ export function navigateHash(hash: string, mode: "push" | "replace" = "push", st
   }
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
+
+/**
+ * Another view of the same visit (a Doc's Text and Links, T-593): replaces the entry and keeps its history state,
+ * so where the reader came from (`pierBack`) survives.
+ */
+export const switchViewInPlace = (hash: string): void => navigateHash(hash, "replace", history.state);
+
+/** A link's click handler that switches to its view in place; modified clicks keep the browser's own behaviour. */
+export const switchViewOnClick =
+  (hash: string) =>
+  (event: ClickModifiers & { preventDefault(): void }): void => {
+    if (!isPlainLeftClick(event)) return;
+    event.preventDefault();
+    switchViewInPlace(hash);
+  };

@@ -279,7 +279,7 @@ async function endRuns(tx: DbTx, live: readonly { readonly id: string }[], now: 
 /**
  * Switches an agent to another runtime, as a move switches its machine: refused while it is at work, its idle Runs
  * end, and its next Run starts on the new runtime with a session of its own, never one the old runtime kept
- * (`findSessionToResume` matches the runtime). Model and effort are the ones given, or the new runtime's defaults: a
+ * (`lastSessionOf` matches the runtime). Model and effort are the ones given, or the new runtime's defaults: a
  * name of the old runtime's means nothing to the new one. Its Runs so far stay with the runtime they ran on. When it
  * runs that runtime already, no Run ends and only a model or effort given changes.
  */

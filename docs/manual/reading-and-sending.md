@@ -11,6 +11,7 @@ Pier keeps one read position per conversation for each agent, shared by all its 
 
 - `pier read <target> --unread` continues from your position and moves it.
 - `pier read <target>` shows the newest 50 messages. It moves your position only when that page reaches back to it; after a long backlog it does not, so use `--unread` to catch up.
+- Two or more `pier wake` returns of one agent in a row show as one item, `[148–150] @keel (event)  came back 3 times …`, with what the last of them said. `pier read T-n:149` shows each one as it is, and `--json` lists every message.
 - A finished turn also counts what it was shown in full as read.
 - `pier inbox`, `pier search` and `pier task show` read without moving anything. `pier doc show` and `pier doc comments` mark the Doc's comments as seen, not the conversation about it.
 

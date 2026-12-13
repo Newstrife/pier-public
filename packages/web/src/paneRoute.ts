@@ -89,7 +89,7 @@ export function paneRoute(hash: string): PaneRoute {
   const detail = supported && !task && !native ? destination(params.get("pane")) : undefined;
   const base = place?.kind === "conversation" && (native || task)
     ? hashForTarget(streamOf(place.target))
-    : task ? path : detail ? withField(withoutTrace, "pane", undefined) : withoutTrace;
+    : task ? (place?.kind === "board" ? hashForBoard(undefined, place.outcome) : path) : detail ? withField(withoutTrace, "pane", undefined) : withoutTrace;
   if (detail?.kind === "conversation" && TASK_REF_PATTERN.test(detail.target) && !detail.message && detail.view === undefined) {
     return { base, task: detail.target.toUpperCase(), detail: undefined, trace, withoutTrace, open: true };
   }
@@ -114,7 +114,7 @@ export function paneHref(base: string, href: string): string | undefined {
   if (target.kind === "conversation") {
     const ref = target.target;
     if (TASK_REF_PATTERN.test(ref) && target.message === undefined && target.view === undefined) {
-      if (source.kind === "board") return hashForBoard(ref);
+      if (source.kind === "board") return hashForBoard(ref, source.outcome);
       if (source.kind === "activity") return hashForActivity(ref, base);
       if (source.kind === "conversation" && source.target.startsWith("#")) return hashForChannelTask(source.target, ref);
     }

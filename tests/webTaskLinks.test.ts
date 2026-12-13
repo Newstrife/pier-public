@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import type { DocResponse, SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Task Links (T-591)", () => {
@@ -101,6 +101,90 @@ describeWeb("Task Links (T-591)", () => {
       expect(await reply.isVisible()).toBe(false);
       await page.locator("[data-thread-links]").click();
       expect(await reply.inputValue()).toBe("a draft to keep");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("opens a Doc's Links: its Tasks under it drawn solid, and back to its text", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { agent } = workspace;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "The phone route", content: "# The phone route\n\nDo A.\n" });
+    const { task: part } = await api<TaskResponse>("POST", "/api/tasks", { title: "Fix the push", assignee: agent.handle, labels: { outcome: doc.ref } });
+    const { task: named } = await api<TaskResponse>("POST", "/api/tasks", { title: "Only reads it", assignee: agent.handle, brief: `Background: ${doc.ref}.` });
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      // The Doc's text is not on screen in its Links, so it is not marked read there.
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().includes(`/api/docs/${doc.ref}/read`)) reads.push(request.url());
+      });
+      await page.goto(`${server.url}/#/d/${doc.ref}?v=links`, { waitUntil: "networkidle" });
+      const graph = page.locator(`[data-links="${doc.ref}"] [data-links-graph]`);
+      await graph.locator(`[data-link-node="${named.ref}"]`).waitFor();
+      expect(await graph.locator(`[data-link-edge="${doc.ref} ${part.ref}"]`).getAttribute("stroke-dasharray")).toBeNull();
+      expect(await graph.locator(`[data-link-edge="${doc.ref} ${named.ref}"]`).getAttribute("stroke-dasharray")).toBe("5 4");
+      await page.waitForTimeout(1_000);
+      expect(reads).toEqual([]);
+      await page.locator("header[data-doc-toolbar]").getByRole("link", { name: "Text", exact: true }).click();
+      await page.waitForURL(`**/#/d/${doc.ref}`);
+      await page.locator("[data-doc-article]").waitFor();
+      await expect.poll(() => reads.length).toBeGreaterThan(0);
+      await page.locator("header[data-doc-toolbar]").getByRole("link", { name: "Links", exact: true }).click();
+      await page.waitForURL(`**/#/d/${doc.ref}?v=links`);
+      await graph.locator(`[data-link-node="${part.ref}"]`).waitFor();
+      // Public preview from the Links view shows the preview, not the graph.
+      await page.getByRole("button", { name: `More actions for ${doc.ref}` }).click();
+      await page.getByRole("menuitem", { name: "Public preview" }).click();
+      await page.waitForURL(`**/#/d/${doc.ref}`);
+      await page.getByLabel("Public Markdown body").waitFor();
+      expect(await graph.count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("follows the reader through a Doc's sections again after its Links", { timeout: 60_000 }, async ({ web: { api, browser, server, signIn } }) => {
+    const filler = Array.from({ length: 30 }, (_, line) => `Line ${line} of this part.`).join("\n\n");
+    const content = ["# A long route", ...["First", "Second", "Third", "Last"].map((part) => `## ${part} part\n\n${filler}`)].join("\n\n");
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "A long route", content });
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/d/${doc.ref}?v=links`, { waitUntil: "networkidle" });
+      await page.locator(`[data-links="${doc.ref}"]`).waitFor();
+      await page.locator("header[data-doc-toolbar]").getByRole("link", { name: "Text", exact: true }).click();
+      const article = page.locator("[data-doc-article]");
+      await article.waitFor();
+      await article.hover();
+      await page.mouse.wheel(0, 20_000);
+      await expect.poll(() => page.locator('[aria-current="location"]').first().innerText()).toBe("Last part");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps a phone's way back to Activity across a Doc's Links and Text", { timeout: 60_000 }, async ({ web: { api, browser, server, signIn } }) => {
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Opened from Activity", content: "# Opened from Activity\n" });
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/activity`, { waitUntil: "networkidle" });
+      // As Activity opens a row (`openFrom`).
+      await page.evaluate(`history.pushState({ pierBack: "#/activity" }, "", "#/d/${doc.ref}"); dispatchEvent(new PopStateEvent("popstate"))`);
+      const back = page.getByRole("link", { name: "Back to Activity" });
+      await back.waitFor();
+      for (const [view, hash] of [["Links", `#/d/${doc.ref}?v=links`], ["Text", `#/d/${doc.ref}`]] as const) {
+        await page.getByRole("button", { name: `More actions for ${doc.ref}` }).click();
+        await page.getByRole("menuitem", { name: view, exact: true }).click();
+        await expect.poll(() => new URL(page.url()).hash).toBe(hash);
+        await back.waitFor();
+      }
     } finally {
       await context.close();
     }

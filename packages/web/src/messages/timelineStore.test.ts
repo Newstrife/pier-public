@@ -708,6 +708,18 @@ describe("what the server announces", () => {
     expect([queries.getQueryState(key)?.isInvalidated, queries.getQueryState(day)?.isInvalidated]).toEqual([true, true]);
   });
 
+  it("refreshes a Doc's progress on an event in one of its Tasks' workrooms, closed ones too", async () => {
+    const { api } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const mine = ["tasks", "outcome", "D-4"];
+    const other = ["tasks", "outcome", "D-5"];
+    queries.setQueryData(["tasks", "open"], { tasks: [] });
+    queries.setQueryData(mine, { tasks: [{ workroom_conversation_id: "done-room" }] });
+    queries.setQueryData(other, { tasks: [{ workroom_conversation_id: "another" }] });
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "done-room" });
+    expect([queries.getQueryState(mine)?.isInvalidated, queries.getQueryState(other)?.isInvalidated]).toEqual([true, false]);
+  });
+
   it("a change to a Task: every list of Tasks, every single Task held, and the inbox summary, and nothing else", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");

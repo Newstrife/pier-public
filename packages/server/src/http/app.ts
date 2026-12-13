@@ -165,6 +165,9 @@ import { serveCollab } from "./collabRoutes.ts";
 import { serveAgentMcp } from "./agentMcpRoutes.ts";
 import { serveConversationUsage } from "./conversationUsageRoutes.ts";
 import { serveDocs } from "./docsRoutes.ts";
+import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
+import { serveMcp } from "./mcpRoutes.ts";
+import { httpMcpUpstream, type McpUpstream } from "../mcp/upstream.ts";
 import { serveSaved } from "./savedRoutes.ts";
 import { serveSidebar } from "./sidebarRoutes.ts";
 import { serveRefs } from "./refsRoutes.ts";
@@ -234,6 +237,10 @@ export interface AppDependencies {
   readonly attachmentsRoot?: string | undefined;
   /** Where attachments are kept, when not in attachmentsRoot: a bucket (attachments/store.ts). */
   readonly attachmentStore?: FileStore | undefined;
+  /** The remote MCP servers this server calls for agents (mcp/connections.ts). Without it there is none. */
+  readonly mcp?: McpConnections | undefined;
+  /** How those servers are called (mcp/upstream.ts). Without it, over HTTP. */
+  readonly mcpUpstream?: McpUpstream | undefined;
   /** Optional overrides for Doc public preview preflight (used in tests). */
   readonly publicPreviewOptions?: PublicPreviewOptions | undefined;
 }
@@ -269,6 +276,8 @@ export function createApp({
   memoryRoot,
   attachmentsRoot,
   attachmentStore,
+  mcp = NO_MCP_CONNECTIONS,
+  mcpUpstream = httpMcpUpstream(),
   runnerPackage,
   publicPreviewOptions,
 }: AppDependencies): Hono<Env> {
@@ -674,7 +683,7 @@ export function createApp({
   });
 
   app.get("/api/search", async (c) => c.json(await search(db, c.var.actor, valid(parseWith(searchQuerySchema, c.req.query())))));
-  serveRefs(app, { db });
+  serveRefs(app, { db, release });
 
   const tellReceipts = (changes: ReceiptChanges): void => {
     for (const conversationId of changes) onReceiptsChanged?.(conversationId);
@@ -784,7 +793,7 @@ export function createApp({
     // A Task is done once its work is merged: its open pull requests are read first, outside the transaction.
     const prs = body.status === "done" ? await checkPrsBeforeDone(db, taskPrs, c.var.actor, c.req.param("ref"), body.result) : undefined;
     const { change, notWoken } = await db.transaction(async (tx) => {
-      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs });
+      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp });
       return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
     });
     onTaskChanged?.(change);
@@ -810,7 +819,7 @@ export function createApp({
     app.post(`/api/tasks/:ref/${path}`, async (c) => {
       const body = valid(parseWith(taskDecisionBodySchema, await jsonBody(c.req)));
       const decide = () =>
-        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined }));
+        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, mcp, now: now() }));
       // Approving an admin agent's request to pause a runner or lift its pause changes it in the orchestrator's queue,
       // in the decision's transaction: the daemon hears once both have committed (tasks/waitingAction.ts).
       const changesPause = decision === "approved" && runnerPauses !== undefined && (await asksToChangePause(db, body.waiting_event_id));
@@ -849,6 +858,7 @@ export function createApp({
 
   serveCollab(app, { db, now, release });
   serveSaved(app, { db });
+  serveMcp(app, { db, mcp, upstream: mcpUpstream, now });
   serveConversationUsage(app, { db, runLogs });
   serveAgentMcp(app, { db, runLogs });
   serveSidebar(app, { db, onChannelsChanged, onActorsChanged, onDocChanged });

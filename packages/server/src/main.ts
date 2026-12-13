@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { attachmentStoreFromEnv, StorageConfigError } from "./attachments/store.ts";
+import { createMcpConnections, mcpConnectionsFromEnv } from "./mcp/connections.ts";
 import { setPassword } from "./auth/passwords.ts";
 import { addToChannel, createAgent, createChannel, createRunner, moveAgent, serverCommand } from "./admin.ts";
 import { AlreadyBootstrappedError, bootstrapWorkspace } from "./bootstrap.ts";
@@ -28,6 +29,9 @@ const USAGE = `Usage: pier-server <command>
                BUCKET_NAME: keep attachments in this S3 bucket instead, such as one fly storage create made; it then also needs
                AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, and AWS_REGION (default auto).
                Files already in PIER_DATA_DIR/attachments are copied with node packages/server/src/attachments/copyToBucket.ts.
+               PIER_MCP_SENTRY_ORG, PIER_MCP_SENTRY_PROJECT and PIER_MCP_SENTRY_TOKEN, all three or none: the Sentry project
+               agents may read through the server once the owner approves it, and the API token the server calls Sentry with.
+               The token stays on the server; give it only the scopes that read that one project.
                PIER_SLOW_OPERATION_MS (default 200): log HTTP requests and background ticks taking longer than this many milliseconds;
                a request_counts line each minute counts all of them, and the slow ones, per route.
                PIER_RUN_LEASE_SECONDS (default 600): a Run whose daemon reports nothing for this long is ended.
@@ -117,6 +121,13 @@ async function runServer(): Promise<void> {
     console.error(error.message);
     process.exit(1);
   }
+  let mcp;
+  try {
+    mcp = createMcpConnections(mcpConnectionsFromEnv(process.env));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
   const database = connectDatabase(databaseUrl());
   const server = await startServer({
     db: database.db,
@@ -131,6 +142,7 @@ async function runServer(): Promise<void> {
     webRoot: webBuilt ? webRoot : undefined,
     memoryRoot: join(dataDir, "memory"),
     attachmentStore,
+    mcp,
     runnerPackage: process.env.PIER_RUNNER_PACKAGE_DIR ? await loadRunnerPackage(process.env.PIER_RUNNER_PACKAGE_DIR) : undefined,
   });
   console.log(`Pier server listening on ${server.url}`);

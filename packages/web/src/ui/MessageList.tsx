@@ -784,10 +784,13 @@ function ActivityGroupRows({
   touchActiveSeq,
   onTouchSelect,
   onUserBodyResize,
+  locate,
 }: {
   readonly entries: readonly ActivityEntry[];
   readonly summary: string;
   readonly latestAt: string;
+  /** The message a link asks to be shown: when it is one of these, they are unfolded for it once, so it can be. */
+  readonly locate: LocateMessageRequest | undefined;
   readonly debugMessageId: string | undefined;
   readonly onDebug: MessageDebugHandler | undefined;
   readonly coarsePointer: boolean;
@@ -797,7 +800,15 @@ function ActivityGroupRows({
 }) {
   const { expanded: open, anchor, toggle } = useActivityFold(onUserBodyResize);
   const hasDebug = debugMessageId !== undefined && entries.some((entry) => entry.message.id === debugMessageId);
-  const expanded = open || hasDebug;
+  // Unfolded for each link to one of them, until the reader folds them again.
+  const [foldedAfter, setFoldedAfter] = useState<number | undefined>(undefined);
+  const forced = locate !== undefined && foldedAfter !== locate.nonce && entries.some((entry) => entry.message.conv_seq === locate.seq);
+  const expanded = open || hasDebug || forced;
+  const toggleGroup = (): void => {
+    if (!forced) return toggle();
+    setFoldedAfter(locate.nonce);
+    if (open) toggle();
+  };
   return (
     <>
       <li ref={anchor} data-conv-seq={expanded ? undefined : entries[0]?.message.conv_seq} className="px-3 py-0.5 sm:px-4">
@@ -807,7 +818,7 @@ function ActivityGroupRows({
           latestAt={latestAt}
           expanded={expanded}
           hasDebug={hasDebug}
-          toggle={toggle}
+          toggle={toggleGroup}
         />
       </li>
       {expanded && entries.map((entry) => (
@@ -1823,6 +1834,7 @@ export function MessageList({
                 ) : (
                   <ActivityGroupRows
                     key={item.id}
+                    locate={locateRequest}
                     onUserBodyResize={onUserBodyResize}
                     entries={item.entries}
                     summary={item.summary}
