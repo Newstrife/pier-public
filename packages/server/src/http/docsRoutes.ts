@@ -31,6 +31,7 @@ import {
   type DocResponse,
   type DocsResponse,
   type DocStatus,
+  type TaskWaitingActionReviewResponse,
   type EditDocResponse,
   type MarkDocReadResponse,
   type NotWoken,
@@ -42,6 +43,7 @@ import { requireOwnerWebSession } from "../auth/permissions.ts";
 import { findListedHome } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { createDoc, editDoc, submitDoc, updateDoc } from "../docs/changeDoc.ts";
+import { reviewWaitingAction } from "../tasks/waitingActionReview.ts";
 import { createComment, getCommentChange, listComments, markDocRead, publishReview, updateComment } from "../docs/comments.ts";
 import { getDocContent, listDocs } from "../docs/docView.ts";
 import {
@@ -245,6 +247,12 @@ export function serveDocs(
     onMessageSent?.(published.event);
     onDocChanged?.();
     return c.json(published.state, published.createdNewLink ? 201 : 200);
+  });
+
+  // What a Task's request to publish Docs holds, for the owner to review them on the Task's page (docs/publishRequest.ts).
+  app.get("/api/tasks/:ref/waiting-action", async (c) => {
+    const response: TaskWaitingActionReviewResponse = await db.transaction((tx) => reviewWaitingAction(tx, c.var.actor, c.req.param("ref")));
+    return c.json(response);
   });
 
   app.post("/api/docs/:ref/publication/revoke", async (c) => {

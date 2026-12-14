@@ -58,7 +58,6 @@ import {
   type UpdateTaskBody,
   type TaskAnswerBody,
   type ReopenTaskBody,
-  type TaskDecisionBody,
   type WebClientFrame,
   ACTOR_KINDS,
   ACTOR_ROLES,
@@ -86,13 +85,16 @@ import {
   UUID_PATTERN,
 } from "../protocol/index.ts";
 
-import { docFolder } from "./docs.ts";
+import { docFolder, publishDocsAction } from "./docs.ts";
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
+import { runtimeAccountRequestSchema, runtimeAccountResultSchema } from "./runtimeAccounts.ts";
 import { grantMcpAction } from "./mcp.ts";
 import { waitingOptions, waitingQuestions } from "./taskWaiting.ts";
+export { taskDecisionBodySchema } from "./taskWaiting.ts";
 
 export * from "./docs.ts";
 export { revokeMcpGrantBodySchema } from "./mcp.ts";
+export { runtimeAccountSwitchBodySchema } from "./runtimeAccounts.ts";
 export * from "./sidebar.ts";
 
 export const actorKindSchema = z.enum(ACTOR_KINDS);
@@ -391,6 +393,7 @@ const waitingAction = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("pause_runner"), runner: z.string().min(1).max(100), reason: z.string().trim().min(1).max(RUNNER_PAUSE_LIMITS.reason).optional() }),
   z.strictObject({ kind: z.literal("resume_runner"), runner: z.string().min(1).max(100) }),
   grantMcpAction,
+  publishDocsAction,
 ]);
 
 
@@ -408,11 +411,6 @@ export const updateTaskBodySchema: z.ZodType<UpdateTaskBody> = z.strictObject({
   add_dependencies: taskReferences.optional(),
   remove_dependencies: taskReferences.optional(),
   labels: z.record(labelName, labelValue.nullable()).refine(atMostLabels, tooManyLabels).optional(),
-});
-
-export const taskDecisionBodySchema: z.ZodType<TaskDecisionBody> = z.strictObject({
-  note: z.string().trim().min(1).max(MAX_TASK_NOTE_LENGTH).optional(),
-  waiting_event_id: z.string().regex(UUID_PATTERN, "waiting_event_id is a message id").optional(),
 });
 
 export const taskAnswerBodySchema: z.ZodType<TaskAnswerBody> = z.strictObject({
@@ -670,6 +668,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     turn_seq: turnSeq.optional(),
     context_tokens: z.number().int().min(0).nullable().optional(),
     ended_at: z.iso.datetime({ offset: true }).optional(),
+    account_switched: z.literal(true).optional(),
   }),
   z.object({
     type: z.literal("run:stopped"),
@@ -773,6 +772,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
   pongSchema,
   z.object({ type: z.literal("runner:draining") }),
   z.object({ type: z.literal("runtime:usage"), request_id: requestId, runtime: runtimeName, usage: runtimeUsageSchema }),
+  runtimeAccountResultSchema,
   z.object({
     type: z.literal("runtime:limit_reset_result"),
     request_id: requestId,
@@ -837,6 +837,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("runner:paused"), pause: runnerPauseSchema }),
   z.object({ type: z.literal("runner:resumed") }),
   z.object({ type: z.literal("runtime:usage_request"), request_id: requestId, runtime: runtimeName }),
+  runtimeAccountRequestSchema,
   z.object({
     type: z.literal("runtime:limit_reset"),
     request_id: requestId,

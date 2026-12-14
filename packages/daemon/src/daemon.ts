@@ -33,6 +33,7 @@ import {
   TASK_PR_WATCH_FEATURE,
   FRESH_SESSION_FEATURE,
   MCP_ENTRY_FEATURE,
+  RUNTIME_ACCOUNTS_FEATURE,
   RUN_CONTEXT_FEATURE,
   RUN_MCP_FEATURE,
   TASK_PRS_FEATURE,
@@ -44,7 +45,9 @@ import {
 
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
 import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
+import { LoginGate } from "./runtime/loginGate.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
+import { createRuntimeAccounts, type Exec } from "./runtime/runtimeAccounts.ts";
 import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } from "./runtimeModels.ts";
 import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 import { pierVersions } from "./release/pierVersions.ts";
@@ -71,6 +74,8 @@ export interface DaemonOptions {
   readonly buildSha?: string | undefined;
   /** How a runtime is loaded. Tests and the smoke check pass a scripted one. */
   readonly loadDriver?: (kind: RuntimeKind) => Promise<RuntimeDriver>;
+  /** How magpie and `claude auth status` are run to list and switch Claude accounts. Tests pass a scripted one. */
+  readonly accountsExec?: Exec;
   /** How an agent's memory is kept. Default: under git, exchanged with the server. */
   readonly openMemory?: RunSupervisorOptions["openMemory"];
   /** How long a session rests before it may be asked to tidy its agent's memory or shorten MEMORY.md. Default 10 seconds. */
@@ -174,7 +179,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   /** For each Run, the number of the last delivery of messages that reached this daemon. */
   const receivedThrough = new Map<string, number>();
   /** What the daemon has in hand outside any Run's frames: a paused runner is quiet only once these are done. */
-  const inFlight = { sideQuestions: 0, limitResets: 0, settles: 0 };
+  const inFlight = { sideQuestions: 0, limitResets: 0, settles: 0, accounts: 0 };
   const counted = async <T>(kind: keyof typeof inFlight, work: () => Promise<T>): Promise<T> => {
     inFlight[kind] += 1;
     try {
@@ -213,8 +218,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     runnerToken: options.runnerToken,
     daemon: { version: options.version, sha: options.buildSha },
   });
+  // Claude's sign-in, which a switch to another of the owner's accounts changes (runtimeAccounts.ts).
+  const claudeLogin = new LoginGate();
+  const accounts = createRuntimeAccounts({ gate: claudeLogin, ...(options.accountsExec === undefined ? {} : { exec: options.accountsExec }) });
   const supervisor = await startRunSupervisor({
     background,
+    loginOf: (kind) => (kind === "claude" ? claudeLogin : undefined),
     debug: { log: debugLog, version: options.version },
     versions,
     serverUrl: options.serverUrl,
@@ -263,7 +272,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
         background: background.list(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -392,6 +401,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
             ...(event.turnSeq === undefined ? {} : { turn_seq: event.turnSeq }),
             context_tokens: event.contextTokens,
             ended_at: new Date(event.endedAt).toISOString(),
+            ...(event.accountSwitched === true ? { account_switched: true } : {}),
           },
           { keep: true, repeatAs: `turn_end ${runId}` },
         );
@@ -674,7 +684,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   /** What keeps the daemon from being quiet: its Runs' own business, frames still being handled, requests in hand. */
   function standing() {
     const busy = supervisor.busy();
-    const quiet = busy.length === 0 && workByRun.size === 0 && inFlight.sideQuestions === 0 && inFlight.limitResets === 0 && inFlight.settles === 0;
+    const quiet = busy.length === 0 && workByRun.size === 0 && inFlight.sideQuestions === 0 && inFlight.limitResets === 0 && inFlight.settles === 0 && inFlight.accounts === 0;
     return { busy, quiet };
   }
 
@@ -694,7 +704,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
           quiet,
           released: drain.released === "yes",
           busy: busy.map((run) => ({ run_id: run.runId, agent: run.handle, task: run.taskRef ?? null, why: run.why })),
-          in_flight: { frames: workByRun.size, side_questions: inFlight.sideQuestions, limit_resets: inFlight.limitResets, settles: inFlight.settles },
+          in_flight: { frames: workByRun.size, side_questions: inFlight.sideQuestions, limit_resets: inFlight.limitResets, settles: inFlight.settles, accounts: inFlight.accounts },
         });
       })
       .catch((error: unknown) => console.error("Writing how the daemon stands while it drains failed.", error));
@@ -799,6 +809,19 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         break;
       case "runtime:limit_reset":
         spendReset(frame);
+        break;
+      case "runtime:account_request":
+        // Kept and sent again like a turn's end: a switch may have been made, and the server must learn so. An upgrade
+        // waits for it, so the daemon is not stopped between the switch and its answer.
+        counted("accounts", () =>
+          accounts.answer(frame, (result) => {
+            // A read under way may be of the account it was on: the next request reads anew.
+            if (result.outcome === "switched" || result.outcome === "unknown") usageReads.delete("claude");
+            link.send(result, { keep: true, repeatAs: `account_result ${frame.request_id}` });
+          }),
+        ).catch((error: unknown) => {
+          console.error(`Answering account request ${frame.request_id} failed.`, error);
+        });
         break;
       case "bg:stop":
         background.stop(frame.id).catch((error: unknown) => console.error(`Stopping background process ${frame.id} failed.`, error));

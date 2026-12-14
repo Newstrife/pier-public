@@ -461,8 +461,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });
@@ -1260,5 +1260,62 @@ onThisPlatform("a daemon whose runner is paused", () => {
     await untilStanding((status) => status !== undefined);
     await running.close();
     expect(await readDrainStatus(home)).toBeUndefined();
+  });
+});
+
+onThisPlatform("a switch of Claude's account, when the server asks for the owner (T-649)", () => {
+  const LISTED = JSON.stringify([
+    { agent: "claude", user: "ada@example.com", active: true },
+    { agent: "claude", user: "bob@example.com", active: false },
+  ]);
+  const accountsExec: DaemonOptions["accountsExec"] = async (_file, args) => ({
+    code: 0,
+    stdout: args[0] === "auth" ? JSON.stringify({ loggedIn: true, email: "bob@example.com" }) : args[1] === "switch" ? "✓" : LISTED,
+    stderr: "",
+    timedOut: false,
+    missing: false,
+  });
+
+  it("answers before the turn of a session opened on the old account ends, which says so; the answer is sent again after a lost connection", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver, { accountsExec });
+    expect(sentOf("runner:ready")[0]?.features).toContain("runtime_accounts");
+    start();
+    deliver("work on this");
+    await runtime.untilTurn(1);
+
+    server.send({ type: "runtime:account_request", request_id: "a-1", runtime: "claude", switch_to: "bob@example.com" });
+    await untilSent("runtime:account_result");
+    expect(sentOf("runtime:account_result")).toMatchObject([{ request_id: "a-1", outcome: "switched", from: "ada@example.com" }]);
+
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+    expect(sentOf("run:turn_end")).toMatchObject([{ run_id: RUN_ID, outcome: "ok", account_switched: true }]);
+    const order = server.frames().map((frame) => frame.type).filter((type) => type === "runtime:account_result" || type === "run:turn_end");
+    expect(order).toEqual(["runtime:account_result", "run:turn_end"]);
+
+    server.drop();
+    await untilSent("runner:ready", 2);
+    expect(server.connections[1]?.frames.map((frame) => frame.type)).toContain("runtime:account_result");
+  });
+
+  it("is not quiet for an upgrade while it switches, so it is not stopped before it has said how the switch went", async () => {
+    let switched: (() => void) | undefined;
+    const held: DaemonOptions["accountsExec"] = async (file, args, timeoutMs) => {
+      if (args[1] === "switch") await new Promise<void>((resolve) => (switched = resolve));
+      return accountsExec(file, args, timeoutMs);
+    };
+    const running = await daemon(heldTurns().driver, { accountsExec: held });
+    server.send({ type: "runner:paused", pause: PAUSE });
+    await untilStanding((status) => status?.released === true);
+
+    server.send({ type: "runtime:account_request", request_id: "a-2", runtime: "claude", switch_to: "bob@example.com" });
+    expect(await untilStanding((status) => status?.quiet === false)).toMatchObject({ in_flight: { accounts: 1 } });
+    expect(running.quiet()).toBe(false);
+
+    switched?.();
+    await untilSent("runtime:account_result");
+    expect(await untilStanding((status) => status?.quiet === true)).toMatchObject({ in_flight: { accounts: 0 } });
+    expect(sentOf("runtime:account_result")).toMatchObject([{ request_id: "a-2", outcome: "switched" }]);
   });
 });

@@ -41,6 +41,7 @@ export const PIER_COMMANDS = {
     "unarchive",
     "preview",
     "preview-draft",
+    "publish",
   ],
   attach: [],
   download: [],

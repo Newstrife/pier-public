@@ -7,6 +7,7 @@
  * - Raw HTML in Markdown is always escaped in HTML and emitted literally in `text/plain`.
  * - v1 degrades all user links and images in the Markdown body to reviewed plain text:
  *   no user `<a>`, no user `href`, no `<img>`, no `src`, and reference definitions never appear in output.
+ * - A ```mermaid block is drawn on the server into allowlisted inline SVG, or stays code (`publicDiagram.ts`).
  * - Long documents (`>= 3` top-level `h1`–`h3` sections) receive a zero-script Table of Contents
  *   generated solely from the approved Markdown AST (`href="#sec-<slug>"` -> unique `id="sec-<slug>"` in HTML).
  * - Used identically for the visitor routes (`/p/:token`, `/p/:token.txt`) and the owner/reviewer
@@ -19,6 +20,8 @@ import { unified } from "unified";
 
 import type { DegradedMarkdownTargetDto } from "@pier/shared/protocol";
 
+import { DiagramBudget, diagramSourceOf, PUBLIC_DIAGRAM_CSS, publicDiagramHtml } from "./publicDiagram.ts";
+
 const parser = unified().use(remarkParse).use(remarkGfm);
 
 /** Minimal structural shape of mdast nodes produced by remark-parse + remark-gfm. */
@@ -29,6 +32,7 @@ interface MdastNode {
   readonly alt?: string | null;
   readonly title?: string | null;
   readonly depth?: number;
+  readonly lang?: string | null;
   readonly ordered?: boolean | null;
   readonly start?: number | null;
   readonly checked?: boolean | null;
@@ -135,6 +139,8 @@ export function inspectPublicMarkdown(content: string): InspectedMarkdown {
   const images: (DegradedMarkdownTargetDto & { readonly title: string | null })[] = [];
   const codeBlockLines = new Set<number>();
   const renderedBlocks: RenderedTextBlock[] = [];
+  // The same diagrams, in the same order, as the page draws: preflight reads the words in them too.
+  const diagrams = new DiagramBudget();
 
   // Track which line numbers sit inside fenced/indented code blocks so findings carry `code_block`.
   const lines = content.split("\n");
@@ -155,6 +161,9 @@ export function inspectPublicMarkdown(content: string): InspectedMarkdown {
       markCodeLines(node);
       const text = node.value ?? "";
       if (text.trim() !== "") renderedBlocks.push({ text, line: nodeLine(node) });
+      const source = diagramSourceOf(node);
+      const drawn = source === undefined ? undefined : diagrams.draw(source);
+      for (const label of drawn?.texts ?? []) renderedBlocks.push({ text: label, line: nodeLine(node) });
     } else if (node.type === "html") {
       // Standalone block HTML is rendered verbatim as escaped visible text.
       const text = node.value ?? "";
@@ -269,6 +278,7 @@ function serializePublicMarkdownAst(
   headingIds: ReadonlyMap<MdastNode, string> = new Map(),
 ): string {
   const footnotes: { readonly label: string; readonly html: string }[] = [];
+  const diagrams = new DiagramBudget();
 
   const renderChildren = (node: MdastNode): string => (node.children ?? []).map(renderNode).join("");
 
@@ -327,8 +337,11 @@ function serializePublicMarkdownAst(
               : "";
         return `<li>${marker}${renderChildren(node)}</li>`;
       }
-      case "code":
+      case "code": {
+        const source = diagramSourceOf(node);
+        if (source !== undefined) return publicDiagramHtml(source, diagrams.draw(source), escapeHtml);
         return `<pre><code>${escapeHtml(node.value ?? "")}</code></pre>`;
+      }
       case "inlineCode":
         return `<code>${escapeHtml(node.value ?? "")}</code>`;
       case "thematicBreak":
@@ -741,7 +754,7 @@ body {
     page-break-inside: avoid;
   }
 }
-`.trim();
+${PUBLIC_DIAGRAM_CSS}`.trim();
 
 /**
  * View-Source harbour beacon comment placed at the top of public preview HTML documents.

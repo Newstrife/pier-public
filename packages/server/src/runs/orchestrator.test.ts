@@ -1355,6 +1355,51 @@ describe("a turn that reaches a limit of its account's (T-25)", () => {
     await setAgentRuntime(database.db, neighbour.id, "codex");
     expect((await api.agent(workspace.owner, neighbour.handle)).body.agent.usage_limit).toBeNull();
   });
+
+  it("ends with a switch to another account (T-649), and a session still on the old one neither sets nor ends a wait after it", async () => {
+    build({ defaultTaskSlots: 5 });
+    await ready();
+    const late = await anotherAgent();
+    const finishing = await anotherAgent();
+    await say(channel, `@${late.handle} @${finishing.handle} hello`);
+    await say(channel, `${mention} first`);
+    const [lateRun, finishingRun, onOld] = [await runIdOf(late.id), await runIdOf(finishing.id), await runIdOf(workspace.agentId)];
+    const oldTurnEnds = (runId: string, outcome: "ok" | "error", extra: { error_class?: string; resets_at?: string } = {}) =>
+      orchestrator.handleFrame(workspace.runnerId, { type: "run:turn_end", run_id: runId, outcome, usage: NO_USAGE, account_switched: true, ...extra });
+
+    // A, the account in use, reaches its limit; the owner switches the machine to B.
+    await limitReached(onOld, { resetsAt: new Date(now.getTime() + 2 * HOUR) });
+    expect(await limits()).toHaveLength(1);
+    await orchestrator.accountSwitched(workspace.runnerId, "claude");
+    expect(await limits()).toEqual([]);
+
+    // A session opened on A reports A's limit after the switch: no wait, and nothing against its agent.
+    await oldTurnEnds(lateRun, "error", { error_class: "quota", resets_at: new Date(now.getTime() + 5 * HOUR).toISOString() });
+    expect(await limits()).toEqual([]);
+    expect(await actorRow(database.db, late.id)).toMatchObject({ consecutiveFailures: 0, wakeBackoffUntil: null });
+
+    // The turns are done again, on B, which reaches its own limit.
+    sent = [];
+    await orchestrator.reconcile();
+    const onNew = starts().at(-1)?.run_id;
+    expect(onNew).toBeDefined();
+    await limitReached(onNew ?? "", { resetsAt: new Date(now.getTime() + 3 * HOUR) });
+
+    // A session still on A finishes a turn that settled its messages: B's wait stays.
+    await oldTurnEnds(finishingRun, "ok");
+    expect((await runOf(finishing.id))?.status).toBe("idle");
+    expect(await limits()).toMatchObject([{ credentialKey: `${workspace.runnerId}/claude`, strikes: 1, limitedUntil: new Date(now.getTime() + 3 * HOUR) }]);
+  });
+
+  it("is not ended by a switch on another machine or of another runtime", async () => {
+    const elsewhere = await agentOnAnotherMachine();
+    await say(channel, `${mention} first`);
+    await limitReached(await runIdOf(workspace.agentId));
+
+    await orchestrator.accountSwitched(elsewhere.runnerId, "claude");
+    await orchestrator.accountSwitched(workspace.runnerId, "codex");
+    expect(await limits()).toHaveLength(1);
+  });
 });
 
 describe("a limit or a used-up balance on Kimi Code and DeepSeek Harness (T-217)", () => {

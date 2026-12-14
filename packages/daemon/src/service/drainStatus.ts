@@ -45,8 +45,11 @@ export interface DrainStatus {
    */
   readonly released?: boolean;
   readonly busy: readonly BusyRun[];
-  /** What the daemon still has in hand outside any Run's session: frames being handled, side questions, limit resets, worktrees being settled. */
-  readonly in_flight: { readonly frames: number; readonly side_questions: number; readonly limit_resets: number; readonly settles: number };
+  /**
+   * What the daemon still has in hand outside any Run's session: frames being handled, side questions, limit resets,
+   * worktrees being settled, account requests (absent from a daemon older than T-649).
+   */
+  readonly in_flight: { readonly frames: number; readonly side_questions: number; readonly limit_resets: number; readonly settles: number; readonly accounts?: number };
 }
 
 let written = 0;

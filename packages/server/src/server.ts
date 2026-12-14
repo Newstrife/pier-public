@@ -28,6 +28,7 @@ import { createRunActivityRegistry } from "./runs/runActivity.ts";
 import { createWaitingWakesRegistry } from "./runs/waitingWakes.ts";
 import { createRunLogs } from "./runs/runLogs.ts";
 import { createSideQuestions } from "./runs/sideQuestions.ts";
+import { createRuntimeAccounts } from "./runs/runtimeAccounts.ts";
 import { createRuntimeUsage } from "./runs/runtimeUsage.ts";
 import { startReleaseAnnouncement } from "./tasks/announceRelease.ts";
 import { startPrWatch } from "./tasks/prWatch.ts";
@@ -93,6 +94,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
       }
       if (frame.type === "runtime:usage") return runtimeUsage.answered(runnerId, frame);
       if (frame.type === "runtime:limit_reset_result") return runtimeUsage.resetAnswered(runnerId, frame);
+      if (frame.type === "runtime:account_result") return runtimeAccounts.answered(runnerId, frame);
       if (frame.type === "runner:models") {
         recordRuntimeModels(options.db, runnerId, frame.runtimes).catch((error: unknown) => {
           console.error(`Recording the models of runner ${runnerId} failed:`, error);
@@ -108,6 +110,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
       if (frame.type === "runner:ready") {
         background.reported(runnerId, frame.background ?? []);
         taskPrs.ready(runnerId, frame.features);
+        runtimeAccounts.ready(runnerId, frame.features);
         runLogs.ready(runnerId, frame.features);
       }
       orchestrator.handleFrame(runnerId, frame).catch((error: unknown) => {
@@ -119,6 +122,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
       runLogs.disconnected(runnerId);
       taskPrs.disconnected(runnerId);
       runtimeUsage.disconnected(runnerId);
+      runtimeAccounts.disconnected(runnerId);
       sideQuestions.disconnected(runnerId).catch((error: unknown) => {
         console.error(`Ending the side questions of runner ${runnerId} failed:`, error);
       });
@@ -146,6 +150,17 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     // A reset ended an account's wait for its limit: its agents' turns may begin now, and the Runs page says so.
     onAccountFreed: () => {
       orchestrator.taskChanged();
+      browsers.runsChanged();
+    },
+  });
+  // The owner switched a machine's Claude account: the old account's waits end in order with the daemon's frames,
+  // and what was read of it is not shown again.
+  const runtimeAccounts = createRuntimeAccounts({
+    db: options.db,
+    send: (runnerId, frame) => daemons.send(runnerId, frame),
+    onSwitched: async (runnerId, runtime) => {
+      await orchestrator.accountSwitched(runnerId, runtime);
+      await runtimeUsage.forget(runnerId, runtime);
       browsers.runsChanged();
     },
   });
@@ -208,6 +223,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     taskPrs,
     sideQuestions,
     runtimeUsage,
+    runtimeAccounts,
     runActivity,
     waitingWakes,
     isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),

@@ -144,10 +144,11 @@ export interface TaskWaitingQuestion {
 
 /**
  * What an admin agent may ask an owner to approve, for the server to do once approved (docs/DESIGN.md §4.5, item 6):
- * make an agent; change an agent's model, effort or runner; pause a runner, or lift its pause. One kind is not an
- * admin agent's: `grant_mcp`, which the agent that has the Task asks from the Task's own Run, for itself (`mcp.ts`).
+ * make an agent; change an agent's model, effort or runner; pause a runner, or lift its pause. Two kinds are not an
+ * admin agent's: the agent that has the Task asks them from the Task's own Run: `grant_mcp`, for itself (`mcp.ts`),
+ * and `publish_docs`, to publish the public preview drafts of some Docs as they are when asked (§4.6).
  */
-export const TASK_WAITING_ACTION_KINDS = ["create_agent", "update_agent", "pause_runner", "resume_runner", "grant_mcp"] as const;
+export const TASK_WAITING_ACTION_KINDS = ["create_agent", "update_agent", "pause_runner", "resume_runner", "grant_mcp", "publish_docs"] as const;
 export type TaskWaitingActionKind = (typeof TASK_WAITING_ACTION_KINDS)[number];
 
 /**
@@ -186,7 +187,15 @@ export type TaskWaitingActionRequest =
       readonly connection: McpConnectionName;
       readonly tools: readonly string[];
       readonly for_agent?: boolean | undefined;
+    }
+  | {
+      /** Publish these Docs' saved public preview drafts (`D-12`), all or none, at most `MAX_PUBLISH_DOCS`. */
+      readonly kind: "publish_docs";
+      readonly docs: readonly string[];
     };
+
+/** A `publish_docs` request names at most this many Docs. */
+export const MAX_PUBLISH_DOCS = 20;
 
 /** What approving the request a Task waits for has the server do, when it does anything: its note says it in full. */
 export interface TaskWaitingActionDto {
@@ -393,6 +402,40 @@ export interface TaskDecisionBody {
    * since, the decision is refused. Left out, it is about what the Task waits for now.
    */
   readonly waiting_event_id?: string | undefined;
+  /**
+   * Approving a `publish_docs` request, which only a signed-in owner in the web app may: for each of its Docs, the
+   * preflight warnings confirmed on the Task's page (`warnings_sha256`, null when it showed none). Each Doc once.
+   */
+  readonly publish_ack?: readonly PublishAck[] | undefined;
+}
+
+/** One Doc of a `publish_docs` request as the owner saw it before approving. */
+export interface PublishAck {
+  readonly doc_id: string;
+  readonly warnings_sha256: string | null;
+}
+
+/** A Doc of a `publish_docs` request, as it was fixed when asked. */
+export interface PublishDocHeldDto {
+  readonly doc_id: string;
+  readonly ref: string;
+  readonly draft_revision: number;
+  readonly content_sha256: string;
+  /** The draft's one-time confirmation code then: saving, publishing or revoking since changes it. */
+  readonly approval_nonce: string;
+  /** Whether it had no public link then. */
+  readonly new_link: boolean;
+}
+
+/**
+ * `GET /api/tasks/:ref/waiting-action`, for the owner: what the request a Task waits for holds, when the note does
+ * not say it in full. For `publish_docs`, the Docs the owner sees, and how many of them they do not.
+ */
+export interface TaskWaitingActionReviewResponse {
+  readonly waiting_event_id: string;
+  readonly kind: TaskWaitingActionKind;
+  readonly docs?: readonly PublishDocHeldDto[] | undefined;
+  readonly unseen_docs?: number | undefined;
 }
 
 /**

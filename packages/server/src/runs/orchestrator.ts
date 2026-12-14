@@ -196,6 +196,8 @@ export interface Orchestrator {
   changePauseInOrder<T>(work: () => Promise<{ readonly value: T; readonly pause?: PauseChange | undefined }>): Promise<T>;
   /** Whether the runner is given work now: its daemon is connected and ready, speaks a protocol of the server's, and is neither shutting down nor paused. */
   acceptsWork(runnerId: string): boolean;
+  /** The runner's runtime was switched to another account (runtimeAccounts.ts): its old account's waits end, in order with its frames. */
+  accountSwitched(runnerId: string, runtime: string): Promise<void>;
   /** Only daemons that report a default can apply the owner's idle limit. */
   defaultIdleStopMinutes(runnerId: string): number | undefined;
   /** A message was stored. Running agents that should know are told; a pass follows. */
@@ -875,7 +877,7 @@ export function createOrchestrator({
    * it was told.
    */
   async function accountLimited(tx: DbTx, run: EndedRun, limit: ReachedLimit, now: Date): Promise<boolean> {
-    const credential = await credentialOfRun(tx, run.id);
+    const credential = limit.accountSwitched === true ? undefined : await credentialOfRun(tx, run.id);
     if (credential === undefined) return false;
     const recorded = await recordLimit(tx, credential, limit, config, now);
     if (!recorded.fresh || (recorded.strikes > 1 && !recorded.resetReported)) return false;
@@ -1147,7 +1149,7 @@ export function createOrchestrator({
         if (Object.keys(given).length > 0) await recordSuccess(tx, run.agentId);
         // Nor its account: every agent on it may start turns again. Not on a repeated report, which may come after
         // the account reached a limit anew.
-        if (advances) {
+        if (advances && frame.account_switched !== true) {
           const credential = await credentialOfRun(tx, frame.run_id);
           if (credential !== undefined) await clearLimit(tx, credential.key);
         }
@@ -1181,6 +1183,7 @@ export function createOrchestrator({
             reason: frame.reason === undefined || frame.reason === "" ? frame.error_class : frame.reason,
             resetsAt: frame.resets_at,
             limitType: frame.limit_type,
+            accountSwitched: frame.account_switched === true,
           }
         : undefined;
       await failRun(frame.run_id, why === "" ? `the turn ended ${frame.outcome}` : why, {
@@ -1496,6 +1499,12 @@ export function createOrchestrator({
     },
 
     acceptsWork: acceptsRuns,
+    accountSwitched(runnerId, runtime) {
+      return inOrder(async () => {
+        if (await db.transaction((tx) => clearLimit(tx, credentialKeyOf(runnerId, runtime)))) onRunsChanged?.();
+        requestPassInBackground();
+      });
+    },
     defaultIdleStopMinutes: (id) => readyRunners.get(id)?.idleDefault,
 
     messageSent(message) {

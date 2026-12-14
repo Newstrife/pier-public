@@ -152,11 +152,12 @@ class Stop extends Error {
 
 const describeBusy = (status: DrainStatus): string[] => {
   const lines = status.busy.map((run) => `@${run.agent}${run.task === null ? "" : ` on ${run.task}`} (Run ${run.run_id}): ${run.why}`);
-  const { frames, side_questions: asked, limit_resets: resets, settles } = status.in_flight;
+  const { frames, side_questions: asked, limit_resets: resets, settles, accounts = 0 } = status.in_flight;
   if (frames > 0) lines.push(`${frames} frame(s) from the server still being handled`);
   if (asked > 0) lines.push(`${asked} side question(s) being answered`);
   if (resets > 0) lines.push(`${resets} limit reset(s) being spent`);
   if (settles > 0) lines.push(`${settles} worktree(s) being settled`);
+  if (accounts > 0) lines.push(`${accounts} account request(s) being answered`);
   return lines;
 };
 

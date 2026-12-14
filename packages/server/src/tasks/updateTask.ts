@@ -57,6 +57,7 @@ import {
   WAITING_QUESTIONS_KEY,
 } from "./waitingOptions.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
+import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
 import { revokeTaskGrants } from "../mcp/grants.ts";
 import { heldActionOfEvent, isAdminAction, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
 import { reopenWorkspaces } from "./workspaces.ts";
@@ -112,9 +113,11 @@ export async function updateTask(
     readonly prs?: PrCheck | undefined;
     /** The remote MCP servers this server calls, for a request that asks for a grant (mcp/grants.ts). */
     readonly mcp?: McpConnections | undefined;
+    /** Preflight's settings, for a request to publish Docs (docs/publishRequest.ts). */
+    readonly publicPreview?: PublicPreviewOptions | undefined;
   } = {},
 ): Promise<TaskChange> {
-  const { lead, reopening, answering = false, prs, mcp = NO_MCP_CONNECTIONS } = options;
+  const { lead, reopening, answering = false, prs, mcp = NO_MCP_CONNECTIONS, publicPreview } = options;
   // The Task's row is locked until commit: two changes to one Task happen one after the other.
   // Not `FOR UPDATE`: that would also keep others from adding a dependency on this Task, whose
   // foreign key only needs the row to stay, and two Tasks made to depend on each other at the
@@ -288,6 +291,7 @@ export async function updateTask(
       mcp,
       task: { id: task.id, number: task.taskNumber, assigneeId },
       runTaskId: callersRun?.taskId,
+      preview: publicPreview,
     });
   }
   const waitingNote =

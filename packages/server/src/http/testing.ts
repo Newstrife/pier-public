@@ -56,6 +56,7 @@ import {
   type DayRecordsResponse,
   type CollabItemsResponse,
   type TaskResponse,
+  type TaskWaitingActionReviewResponse,
   type ThreadsResponse,
   type TasksResponse,
   type WakeResponse,
@@ -186,8 +187,10 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
         headers: credentials(caller),
       }),
     /** `approve` or `decline`. */
-    decideTask: (caller: Caller, reference: string, verb: "approve" | "decline", body: unknown = {}) =>
-      call<TaskResponse>(caller.token, "POST", `/api/tasks/${reference}/${verb}`, { body, headers: credentials(caller) }),
+    decideTask: (caller: PublicationCaller, reference: string, verb: "approve" | "decline", body: unknown = {}) =>
+      call<TaskResponse>(bearerOf(caller), "POST", `/api/tasks/${reference}/${verb}`, { body, headers: credentials(caller) }),
+    taskWaitingAction: (caller: PublicationCaller, reference: string) =>
+      call<TaskWaitingActionReviewResponse>(bearerOf(caller), "GET", `/api/tasks/${reference}/waiting-action`, { headers: credentials(caller) }),
     answerTask: (caller: Caller, reference: string, body: unknown, seen?: { upToSeq: number; messageIds?: readonly string[] }) =>
       call<TaskResponse & Partial<Pick<UnseenMessagesResponse, "unseen">>>(caller.token, "POST", `/api/tasks/${reference}/answer`, {
         body,

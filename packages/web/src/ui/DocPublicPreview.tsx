@@ -24,21 +24,12 @@ import {
   splitDocSections,
   type DraftFormValues,
 } from "../docs/publicPreview.ts";
+import { PREFLIGHT_RULE_LABEL } from "../tasks/publishReview.ts";
 import { ALERT, CHIP, DANGER_BUTTON, FIELD, formatTime, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, PAGE_NOTICE } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { messageOf, useDocPublication, useSession } from "./session.ts";
 
-const RULE_LABEL: Readonly<Record<PublicationPreflightFindingDto["rule"], string>> = {
-  credential: "Credential",
-  attachment_link: "Attachment link",
-  private_excerpt: "Private excerpt",
-  unsafe_url: "Unsafe URL",
-  local_path: "Local path",
-  email: "Email",
-  internal_host: "Internal host",
-  private_reference: "Private reference",
-  private_source_doc: "Private source",
-};
+const RULE_LABEL = PREFLIGHT_RULE_LABEL;
 
 const FIELD_LABEL: Readonly<Record<PublicationPreflightFindingDto["field"], string>> = {
   title: "title",

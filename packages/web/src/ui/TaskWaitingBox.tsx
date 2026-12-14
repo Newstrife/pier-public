@@ -13,6 +13,8 @@ import { QuestionCardForm } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { useCoarsePointer, useKeyboardViewport } from "./session.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
+import { PublishDocsReview } from "./PublishDocsReview.tsx";
+import { reviewedOnTaskPage } from "../tasks/publishReview.ts";
 
 const QUESTION_BOX = {
   person: "bg-signal-50/45 ring-signal-600/20 dark:bg-signal-950/30 dark:ring-signal-400/25",
@@ -152,6 +154,8 @@ export function TaskWaitingBox({
   const toggled = toggledFor !== null && toggledFor === request;
   const expanded = hasDecisionControls ? !toggled : toggled;
   const options = offeredOptions(task, { answerable, mayDecide });
+  // A request to publish Docs: its own review takes the place of every other way to decide.
+  const reviewHere = mayDecide && reviewedOnTaskPage(task);
   // Several questions asked at once (T-473): the one asked answers them on the card; anyone else may look at them.
   const questions = task.waiting_on === "answer" ? (task.waiting_questions ?? []) : [];
   const asksQuestions = questions.length > 0;
@@ -223,7 +227,9 @@ export function TaskWaitingBox({
       {asksQuestions && deciding === undefined && (
         <QuestionCardForm task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} />
       )}
-      {deciding !== undefined ? (
+      {reviewHere ? (
+        <PublishDocsReview task={task} mayDecide />
+      ) : deciding !== undefined ? (
         <div className="mt-2.5">
           <TaskDecisionForm
             deciding={deciding}

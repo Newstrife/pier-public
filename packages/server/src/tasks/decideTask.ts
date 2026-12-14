@@ -15,7 +15,7 @@
 
 import { eq } from "drizzle-orm";
 
-import { taskRef, type TaskDecision, type TaskDecisionBody } from "@pier/shared/protocol";
+import { taskRef, type PublishAck, type TaskDecision, type TaskDecisionBody } from "@pier/shared/protocol";
 
 import { isAdminAgent, requireOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
@@ -25,6 +25,8 @@ import { ForbiddenError, TaskConflictError, TaskNotFoundError } from "../errors.
 import { namedBy, visibleTaskIds } from "./taskView.ts";
 import { updateTask, type TaskChange } from "./updateTask.ts";
 import type { McpConnections } from "../mcp/connections.ts";
+import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
+import { refuseUnreviewedApproval } from "../docs/publishRequest.ts";
 import { carryOut, heldActionOfEvent, isAdminAction, lockRunsFirst, type CarriedOut } from "./waitingAction.ts";
 
 /** A decision, and what doing an admin agent's approved request came to, which the caller tells the orchestrator of. */
@@ -38,6 +40,8 @@ export interface DecideContext {
   readonly now?: Date | undefined;
   /** The remote MCP servers this server calls, for a request that asks for a grant. */
   readonly mcp?: McpConnections | undefined;
+  /** Preflight's settings, for a request to publish Docs. */
+  readonly publicPreview?: PublicPreviewOptions | undefined;
 }
 
 /**
@@ -72,6 +76,8 @@ export async function decideTask(
   if (asked !== undefined && decision === "approved" && body.waiting_event_id === undefined) {
     throw new TaskConflictError(`Approving ${ref} has the server do what it asks: approve it on its page, which shows the values, or name the request you saw (waiting_event_id).`);
   }
+  // Publishing Docs is approved only where their full text and warnings were shown, with what was seen of each.
+  if (asked?.held.kind === "publish_docs" && decision === "approved") refuseUnreviewedApproval(actor, ref, asked.held, body.publish_ack);
 
   const [recorded] = await tx
     .insert(taskDecisions)
@@ -90,7 +96,13 @@ export async function decideTask(
     // Runs before the agent's row, the order everywhere else (a Run's end locks its row, then its agent's): the Task's
     // Run, which updateTask below locks too, and the Runs of the agent the request changes, in one ascending order.
     await lockRunsFirst(tx, task.id, asked.held);
-    carriedOut = await doWhatWasAsked(tx, actor, asked, { eventId: task.waitingEventId, decisionId: recorded!.id, assigneeId: task.assigneeId }, context);
+    carriedOut = await doWhatWasAsked(
+      tx,
+      actor,
+      asked,
+      { eventId: task.waitingEventId, decisionId: recorded!.id, assigneeId: task.assigneeId, workroomConversationId: task.workroomConversationId, ack: body.publish_ack },
+      context,
+    );
   }
   const outcome = carriedOut === undefined ? "" : `\n\n${carriedOut.done ? "Done" : "Not done"}: ${carriedOut.said}`;
   const change = await updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `${decision}${task.waitingNote === null ? "" : `: ${task.waitingNote}`}${why}${outcome}` });
@@ -99,26 +111,34 @@ export async function decideTask(
 
 /**
  * Does what was asked, unless whoever asked may no longer ask it: an admin agent that is no admin any more, or, for a
- * grant, an agent that no longer has the Task or asked for another than itself.
+ * grant or publishing Docs, an agent that no longer has the Task (or, for a grant, asked for another than itself).
  */
 async function doWhatWasAsked(
   tx: DbTx,
   actor: Actor,
   asked: NonNullable<Awaited<ReturnType<typeof heldActionOfEvent>>>,
-  request: { readonly eventId: string | null; readonly decisionId: string; readonly assigneeId: string | null },
+  request: {
+    readonly eventId: string | null;
+    readonly decisionId: string;
+    readonly assigneeId: string | null;
+    readonly workroomConversationId: string;
+    readonly ack: readonly PublishAck[] | undefined;
+  },
   context: DecideContext,
 ): Promise<CarriedOut> {
   const [asker] = await tx.select({ handle: actors.handle, kind: actors.kind, role: actors.role }).from(actors).where(eq(actors.id, asked.askedById));
   const held = asked.held;
-  const forItself = held.kind === "grant_mcp" && asker?.kind === "agent" && held.agent.id === asked.askedById && request.assigneeId === asked.askedById;
+  const forItself =
+    (held.kind === "grant_mcp" || held.kind === "publish_docs") && asker?.kind === "agent" && held.agent.id === asked.askedById && request.assigneeId === asked.askedById;
   if (asker === undefined || !(isAdminAction(held.kind) ? isAdminAgent(asker) : forItself)) {
     const whom = `@${asker?.handle ?? "the agent that asked"}`;
-    return { done: false, said: isAdminAction(held.kind) ? `${whom} is no admin any more, so nothing was done.` : `${whom} no longer has this Task, so nothing was given.` };
+    return { done: false, said: isAdminAction(held.kind) ? `${whom} is no admin any more, so nothing was done.` : `${whom} no longer has this Task, so nothing was ${held.kind === "grant_mcp" ? "given" : "done"}.` };
   }
   return carryOut(tx, asked.held, {
     eventId: request.eventId ?? "",
     decisionId: request.decisionId,
     mcp: context.mcp,
+    publish: { ack: request.ack ?? [], workroomConversationId: request.workroomConversationId, preview: context.publicPreview },
     askedBy: asker.handle,
     approvedBy: actor,
     pausesRunners: context.pausesRunners,

@@ -26,7 +26,10 @@ const MAX_SOURCE_LINES = 800;
  * so they do not grow unchecked. Keep sorted by repository-relative path.
  */
 const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
-  "packages/daemon/src/daemon.ts": 878,
+  // T-649: Claude's login gate, and passing account requests and `account_switched` on; the work lives in runtime/runtimeAccounts.ts.
+  "packages/daemon/src/daemon.ts": 890,
+  // T-649: a session opened before a switch to another account is held from new turns and continued on the new one.
+  "packages/daemon/src/runs/runSession.ts": 822,
   // T-217: the kimi and dsh runtimes, and DeepSeek Harness told to upload no session log.
   // T-586: counts an input's parts where the transcript writes it, before it is cut (runs/contextParts.ts).
   // T-603: a transcript's tool entry keeps the MCP server the runtime named.
@@ -43,21 +46,23 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-577: the `push_outcomes` table and its check; recording and reading live in server/src/push/outcomes.ts.
   // T-602: the `mcp_grants` and `mcp_calls` tables; granting and calling live in server/src/mcp/.
   "packages/server/src/db/schema.ts": 1314,
-  "packages/server/src/docs/publicMarkdown.ts": 1261,
+  // T-666: the hooks that draw ```mermaid blocks; drawing and checking them live in server/src/docs/publicDiagram.ts.
+  "packages/server/src/docs/publicMarkdown.ts": 1274,
   "packages/server/src/docs/publicPreflight.ts": 956,
-  "packages/server/src/docs/publicPreview.ts": 873,
   // T-255: lowered from 1138 when the Docs' routes moved to http/docsRoutes.ts; a new domain's routes go in a `serveX` of their own.
   // T-251: serveCollab and its import; the routes live in http/collabRoutes.ts.
   // T-263: installs the route-template middleware before authentication and the public routes.
   // T-586: serveConversationUsage and its import; the routes live in http/conversationUsageRoutes.ts.
   // T-603: serveAgentMcp and its import; the route lives in http/agentMcpRoutes.ts.
   // T-602: passing the MCP connections to Task changes and decisions, and how upstream is called to its routes in http/mcpRoutes.ts.
-  "packages/server/src/http/app.ts": 930,
+  // T-649: serveRuntimeAccounts and its import; the routes live in http/runtimeAccountRoutes.ts.
+  "packages/server/src/http/app.ts": 935,
   // T-217: a Run is started only on the runtime its agent has now.
   // T-239: no Run starts for an agent archived since its need was found.
   // T-263: imports timing for reconcile passes and detaches work queued by HTTP requests.
   // T-602: a delivery says which remote MCP servers its Run may call; which those are is worked out in mcp/grants.ts.
-  "packages/server/src/runs/orchestrator.ts": 1562,
+  // T-649: a switch's ending of the old account's waits in the frame queue, and turn ends that say they were on that account.
+  "packages/server/src/runs/orchestrator.ts": 1571,
   // T-228: the Docs' request schemas moved to core/docs.ts.
   // T-217: `runtime` in the agent update body.
   // T-239: `archived=include` on GET /api/actors.
@@ -67,8 +72,11 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-577: `push_installation`, shared by both forms of the sign-in body.
   // T-602: one line each for the MCP grants' vocabulary and schemas, which live in mcp.ts beside it.
   // T-602: `mcp` on `run:deliver`.
-  "packages/shared/src/core/index.ts": 931,
+  // T-649: one line each for the account frames, which live in runtimeAccounts.ts beside it, and `account_switched`.
+  "packages/shared/src/core/index.ts": 936,
   "packages/shared/src/protocol/avatar.ts": 1309,
+  // T-649: the account frames in the unions, and `account_switched` on `run:turn_end`; they live in runtimeAccounts.ts.
+  "packages/shared/src/protocol/daemonFrames.ts": 805,
   // T-239: `archived_at` on an actor and an agent's details, and `not_woken_archived` on a sent message.
   // T-251: exporting protocol/collab.ts.
   // T-402: `mentions_all` on a message, and exporting protocol/mentions.ts.

@@ -69,6 +69,8 @@ export interface RuntimeUsage {
   read(actor: Actor, runnerId: string, runtime: string, options: { readonly refresh: boolean }): Promise<RuntimeUsageResponse>;
   /** Spends one of the account's limit resets, for the person Pier serves. */
   redeem(actor: Actor, runnerId: string, runtime: string, body: LimitResetBody): Promise<LimitResetResponse>;
+  /** The runtime was switched to another account (runtimeAccounts.ts): the old account's reads are dropped, and a read under way is not kept. */
+  forget(runnerId: string, runtime: string): Promise<void>;
   /** A daemon's `runtime:usage`. */
   answered(runnerId: string, frame: RuntimeUsageFrame): void;
   /** A daemon's `runtime:limit_reset_result`, also one that comes after the server stopped waiting. */
@@ -173,6 +175,8 @@ export function createRuntimeUsage({
   const attempts = new Map<string, Attempt>();
   /** Which attempt each reset request sent to a daemon belongs to. */
   const resetRequests = new Map<string, string>();
+  /** How often each machine's runtime was switched to another account: a read begun before a switch is the old account's. */
+  const switches = new Map<string, number>();
 
   const findRunner = async (runnerId: string): Promise<Runner> => {
     const [row] = isUuid(runnerId)
@@ -230,6 +234,7 @@ export function createRuntimeUsage({
     const underWay = reading.get(key);
     if (underWay !== undefined) return underWay;
     const requestId = randomUUID();
+    const account = switches.get(key) ?? 0;
     // One read at a time on a machine: each starts a runtime there, and a new machine's cards all ask at once. The
     // wait for the daemon begins when the request is sent.
     const ask = (): Promise<RuntimeUsageDto> =>
@@ -263,7 +268,10 @@ export function createRuntimeUsage({
     const read: Promise<Outcome> = asked
       .then(async (usage): Promise<Outcome> => {
         const done: Read = { usage, readAt: now() };
-        // Whoever waited for it is shown what is kept instead, which says a reset was spent since.
+        // Whoever waited for it is shown what is kept instead, which says a reset was spent since; never another account's.
+        if ((switches.get(key) ?? 0) !== account) {
+          return { read: { usage: { status: "unavailable", reason: "The account was switched while this was read. Refresh to read the new one." }, readAt: done.readAt } };
+        }
         if (reading.get(key) !== read) return { read: reads.get(key) ?? done };
         const before = reads.get(key);
         if (usage.status !== "available" && before?.usage.status === "available") {
@@ -405,6 +413,19 @@ export function createRuntimeUsage({
   };
 
   return {
+    async forget(runnerId, runtime) {
+      const key = credentialKeyOf(runnerId, runtime);
+      switches.set(key, (switches.get(key) ?? 0) + 1);
+      reads.delete(key);
+      failures.delete(key);
+      reading.delete(key);
+      try {
+        await db.delete(runtimeUsageSnapshots).where(and(eq(runtimeUsageSnapshots.runnerId, runnerId), eq(runtimeUsageSnapshots.runtime, runtime)));
+      } catch (error) {
+        console.error(`Dropping the ${runtime} usage of runner ${runnerId} after a switch failed:`, error);
+      }
+    },
+
     async cached(actor) {
       requireOwnerOrAdminAgent(actor);
       const rows = await db.select().from(runtimeUsageSnapshots);

@@ -38,6 +38,10 @@ export function whereToLook(command: string, args: readonly string[]): string | 
     case "doc": {
       if (verb === "list" || verb === "show" || verb === "comments" || verb === "preview") return undefined;
       if (verb === "create") return "pier doc list";
+      if (verb === "publish") {
+        const task = optionValue(rest, "task");
+        return task === undefined ? null : `pier task show ${task}`;
+      }
       const doc = rest.find((argument) => DOC.test(argument));
       if (doc === undefined) return null;
       if (verb === "comment" || verb === "review" || verb === "resolve") return `pier doc comments ${doc}`;

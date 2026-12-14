@@ -46,6 +46,7 @@ import type { DaemonRelease, PierVersions } from "../release/pierVersions.ts";
 import { releasesForRun, sessionReleases } from "../release/sessionReleases.ts";
 import { gitMemory, type AgentMemory } from "../memory/agentMemory.ts";
 import { json, startRunProxy, type LocalRequest, type ProxyAnswer } from "../proxy/runProxy.ts";
+import type { LoginGate } from "../runtime/loginGate.ts";
 import { loadRuntimeDriver } from "../runtime/oarAdapter.ts";
 import { taskStartPlace, type MadeWorkspace, type StartPlace } from "../workspaces/taskStartPlace.ts";
 import {
@@ -119,6 +120,8 @@ export interface RunSupervisorOptions {
   readonly onActivityChanged?: (runId: string) => void;
   /** How a runtime is loaded. Tests pass a scripted one. */
   readonly loadDriver?: (kind: RuntimeKind) => Promise<RuntimeDriver>;
+  /** The gate of the runtime's sign-in on this machine, where Pier may switch it to another account (loginGate.ts). */
+  readonly loginOf?: (kind: RuntimeKind) => LoginGate | undefined;
   /** Grace period for a Run's processes between SIGTERM and SIGKILL. */
   readonly killGraceMs?: number;
   /** How long a Run may sit quiet after a turn before it is stopped. Default `IDLE_LIMIT_MS`; 0: never. */
@@ -485,8 +488,10 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     }
     const transcript = await openTranscript(pierHome, runId);
     let supervised: SupervisedRun | undefined;
+    const login = options.loginOf?.(spec.runtime);
     const session = new RunSession({
       driver,
+      ...(login === undefined ? {} : { login }),
       onLog: (entry) => transcript.append(entry),
       onActivityChanged: () => options.onActivityChanged?.(runId),
       cwd: start.cwd,

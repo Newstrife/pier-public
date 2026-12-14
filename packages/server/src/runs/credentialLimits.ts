@@ -15,7 +15,8 @@
  * waits, no Run is issued for an agent on it, idle Runs get no deliveries, and turns at work are sent no more messages
  * or notices (the daemon would start a new turn with them in a session gone idle); turns already running end as they
  * do. The row is deleted when a turn on the account that really advanced a delivery ends normally; the daemon reporting
- * the same turn end twice does not count. A Codex limit reset the machine's owner spends (runtimeUsage.ts), answered
+ * the same turn end twice does not count. It is deleted too when the owner switches the machine's runtime to another
+ * account (runtimeAccounts.ts); a turn whose session is still on the old one says so, and neither sets nor ends a wait. A Codex limit reset the machine's owner spends (runtimeUsage.ts), answered
  * by the runtime with `reset`, deletes only the `quota` wait that stood when the attempt was first sent: a conditional
  * delete on `since`, `limited_until` and `strikes`, whose retries reuse the first values. A wait reached anew or
  * extended since, and a short `rate_limited` wait, are kept; `already_redeemed` deletes nothing.
@@ -64,6 +65,8 @@ export interface ReachedLimit {
   /** When the runtime said the limit resets, as it said it. */
   readonly resetsAt?: string | undefined;
   readonly limitType?: string | undefined;
+  /** Reached in a session still on an account the machine has switched from (`account_switched`): no wait of the machine's. */
+  readonly accountSwitched?: boolean | undefined;
 }
 
 export interface Credential {

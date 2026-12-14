@@ -17,6 +17,7 @@ import {
   type RuntimeEvent,
   type SessionState,
 } from "../runtime/runtimeSession.ts";
+import { LoginGate } from "../runtime/loginGate.ts";
 import { heldTurns, scriptedDriver, type ScriptedTurn } from "../runtime/testing.ts";
 import type { ChannelGuideSnapshot } from "@pier/shared/protocol";
 
@@ -2025,5 +2026,74 @@ describe("a delivery the server would have begin in a new session (T-629)", () =
 
     expect(runtime.sessions).toHaveLength(1);
     expect(first.prompts.at(-1)).not.toContain("You work in the Task's worktree.");
+  });
+});
+
+describe("a sign-in switched to another account (T-649)", () => {
+  it("continues a quiet session on the new sign-in before its next turn, and marks only the turns of the old one", async () => {
+    const login = new LoginGate();
+    const { runtime, first, session, events, until } = await afterOneTurn({ login });
+    expect(events.at(-1)).not.toHaveProperty("accountSwitched");
+
+    await login.switch(async (moved) => moved());
+    expect(await session.deliver({ text: "next", urgent: true })).toBe("started_turn");
+
+    const second = runtime.sessions[1] as FakeSession;
+    expect(first.disposed).toBe(true);
+    expect(second.options.resume).toBe("conversation-1");
+    expect(second.prompts[0]).toContain("next");
+    expect(second.prompts[0]).not.toMatch(MEMORY_BLOCK);
+    runtime.endTurn(second);
+    await until("turn_ended", 2);
+    expect(events.at(-1)).toMatchObject({ kind: "turn_ended" });
+    expect(events.at(-1)).not.toHaveProperty("accountSwitched");
+  });
+
+  it("holds what comes while a session on the old sign-in is at work, and gives it to one on the new sign-in after that turn", async () => {
+    const login = new LoginGate();
+    const runtime = fake();
+    const { session, events, until } = runSession(runtime.driver, { login });
+    expect(await session.deliver({ text: "first", urgent: true })).toBe("started_turn");
+    const first = runtime.sessions[0] as FakeSession;
+
+    await login.switch(async (moved) => moved());
+    expect(await session.deliver({ text: "while at work", urgent: true })).toBe("held");
+    expect(first.delivered).toEqual([]);
+
+    runtime.endTurn(first);
+    await until("turn_ended");
+    // The turn was on the account the session was opened with.
+    expect(events[0]).toMatchObject({ kind: "turn_ended", accountSwitched: true });
+    await vi.waitFor(() => expect(runtime.sessions).toHaveLength(2));
+    const second = runtime.sessions[1] as FakeSession;
+    expect(first.disposed).toBe(true);
+    expect(second.options.resume).toBe("conversation-1");
+    await vi.waitFor(() => expect(second.prompts[0]).toContain("while at work"));
+  });
+
+  it("opens no session while a switch is under way, and none of its turns are marked", async () => {
+    const login = new LoginGate();
+    const runtime = fake();
+    const { session, events, until } = runSession(runtime.driver, { login });
+    let finish!: () => void;
+    const switching = login.switch(
+      (moved) =>
+        new Promise<void>((resolve) => {
+          finish = () => {
+            moved();
+            resolve();
+          };
+        }),
+    );
+    const delivered = session.deliver({ text: "first", urgent: true });
+    await sleep(10);
+    expect(runtime.sessions).toHaveLength(0);
+
+    finish();
+    await switching;
+    expect(await delivered).toBe("started_turn");
+    runtime.endTurn(runtime.sessions[0] as FakeSession);
+    await until("turn_ended");
+    expect(events[0]).not.toHaveProperty("accountSwitched");
   });
 });

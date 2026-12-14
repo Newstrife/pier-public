@@ -137,6 +137,44 @@ describe("reading a runtime's usage on a computer", () => {
     expect(await usage.read(owner, workspace.runnerId, "codex", { refresh: true })).toEqual({ ...read, read_at: "2026-12-07T10:01:40.000Z" });
   });
 
+  it("forgets the old account's read after a switch (T-649): here, in the database, and a read under way", async () => {
+    const { usage, requests, answer, clock } = usageWith();
+    await usage.read(owner, workspace.runnerId, "claude", { refresh: false });
+    await usage.forget(workspace.runnerId, "claude");
+    expect((await usageWith().usage.cached(owner)).filter((each) => each.runner_id === workspace.runnerId)).toEqual([]);
+
+    answer.usage = () => ({ ...CLAUDE, account: "bob@example.com" });
+    expect(await usage.read(owner, workspace.runnerId, "claude", { refresh: false })).toMatchObject({ usage: { account: "bob@example.com" } });
+    expect(requests("runtime:usage_request")).toHaveLength(2);
+
+    // A read asked for before the switch answers with the old account: whoever waited for it is not shown that.
+    answer.usage = () => ({ ...CLAUDE, account: "ada@example.com" });
+    clock.now += 60_000;
+    const before = usage.read(owner, workspace.runnerId, "claude", { refresh: true });
+    while (requests("runtime:usage_request").length < 3) await new Promise((resolve) => setImmediate(resolve));
+    await usage.forget(workspace.runnerId, "claude");
+    expect((await before).usage).toEqual({ status: "unavailable", reason: "The account was switched while this was read. Refresh to read the new one." });
+
+    // Even when a read of the new account was asked for meanwhile, and waits behind the old one on the machine.
+    delete answer.usage;
+    clock.now += 60_000;
+    const old = usage.read(owner, workspace.runnerId, "claude", { refresh: true });
+    while (requests("runtime:usage_request").length < 4) await new Promise((resolve) => setImmediate(resolve));
+    await usage.forget(workspace.runnerId, "claude");
+    const fresh = usage.read(owner, workspace.runnerId, "claude", { refresh: false });
+    // The database answers one query at a time, in turn: past these, that read has looked it up and is asked for.
+    for (let turn = 0; turn < 5; turn += 1) await database.db.select().from(runners).limit(1);
+    const reply = (account: string) => {
+      const frame = requests("runtime:usage_request").at(-1) as Extract<ServerFrame, { type: "runtime:usage_request" }>;
+      usage.answered(workspace.runnerId, { type: "runtime:usage", request_id: frame.request_id, runtime: "claude", usage: { ...CLAUDE, account } });
+    };
+    reply("ada@example.com");
+    expect((await old).usage.status).toBe("unavailable");
+    while (requests("runtime:usage_request").length < 5) await new Promise((resolve) => setImmediate(resolve));
+    reply("bob@example.com");
+    expect((await fresh).usage).toMatchObject({ account: "bob@example.com" });
+  });
+
   it("keeps a first read that got no usage, until a refresh gets some", async () => {
     const { usage, requests, clock, answer } = usageWith();
     answer.usage = () => ({ status: "reauth_required", reason: "Log in to Codex again." });

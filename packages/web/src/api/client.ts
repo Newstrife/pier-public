@@ -44,6 +44,7 @@ import {
   type RunnersResponse,
   type SideQuestionDto,
   type LimitResetBody,
+  type RuntimeAccountsResponse,
   type LimitResetResponse,
   type RuntimeUsageResponse,
   type SavedIdsResponse,
@@ -80,6 +81,7 @@ import {
   type SubmitDocBody,
   type TaskAnswerBody,
   type TaskDecisionBody,
+  type TaskWaitingActionReviewResponse,
   type SubmitDocResponse,
   type InboxReadKind,
   type InboxResponse,
@@ -230,6 +232,8 @@ export interface Api {
   /** A runtime's account usage on a computer; `refresh` reads it again unless the last read is very recent. */
   runtimeUsage(runnerId: string, runtime: string, refresh: boolean): Promise<RuntimeUsageResponse>;
   spendLimitReset(runnerId: string, runtime: string, body: LimitResetBody): Promise<LimitResetResponse>;
+  runtimeAccounts(runnerId: string, runtime: string): Promise<RuntimeAccountsResponse>;
+  switchRuntimeAccount(runnerId: string, runtime: string, account: string): Promise<RuntimeAccountsResponse>;
   pairing(code: string): Promise<PairingResponse>;
   approvePairing(code: string, name: string): Promise<ApprovePairingResponse>;
   managedAgents(): Promise<ManagedAgentsResponse>;
@@ -341,6 +345,8 @@ export interface Api {
   answerTask(ref: string, body: TaskAnswerBody): Promise<TaskResponse>;
   /** Approves, or declines, what the Task waits for; either way it goes back to work. */
   decideTask(ref: string, verb: "approve" | "decline", body: TaskDecisionBody): Promise<TaskResponse>;
+  /** For the owner: what the request a Task waits for holds, such as the Docs a request to publish names. */
+  taskWaitingAction(ref: string): Promise<TaskWaitingActionReviewResponse>;
   /**
    * Visible Docs, newest 200 plus older pinned or unread ones; narrowed first, when given, to a folder and
    * those under it, a Home (by conversation id) and `active` or `archived`.
@@ -547,6 +553,9 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       call("GET", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}${refresh ? "?refresh=true" : ""}`),
     spendLimitReset: (runnerId, runtime, body) =>
       call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}/limit-reset`, body),
+    runtimeAccounts: (runnerId, runtime) => call("GET", `/api/runners/${encodeURIComponent(runnerId)}/runtime-accounts/${encodeURIComponent(runtime)}`),
+    switchRuntimeAccount: (runnerId, runtime, account) =>
+      call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-accounts/${encodeURIComponent(runtime)}/switch`, { account }),
     pairing: (code) => call("GET", `/api/pairings/${encodeURIComponent(code)}`),
     approvePairing: (code, name) => call("POST", `/api/pairings/${encodeURIComponent(code)}/approve`, { name }),
     managedAgents: () => call("GET", "/api/agents"),
@@ -651,6 +660,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     updateTask: (ref, body) => call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body),
     answerTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/answer`, body),
     decideTask: (ref, verb, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/${verb}`, body),
+    taskWaitingAction: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/waiting-action`),
     docs(query) {
       const params = new URLSearchParams();
       if (query?.folder !== undefined) params.set("folder", query.folder);

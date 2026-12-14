@@ -9,6 +9,7 @@ import type {
   RuntimeUsageResponse,
   RuntimeUsageWindowDto,
 } from "@pier/shared/protocol";
+import { SWITCHABLE_RUNTIMES } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
@@ -28,6 +29,7 @@ import {
 } from "../agents/runtimeUsage.ts";
 import { ALERT, CHIP, DANGER_BUTTON, formatTime, OUTLINE_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
+import { RuntimeAccounts } from "./RuntimeAccounts.tsx";
 import { LimitNotice } from "./Runs.tsx";
 import { COMPUTERS_QUERY, messageOf, useNow, useSession } from "./session.ts";
 
@@ -66,9 +68,10 @@ function UsageCard({
   readonly runtime: string;
   readonly limit: CredentialLimitDto | undefined;
 }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const queries = useQueryClient();
   const queryKey = ["runtime-usage", runner.id, runtime];
+  const switchable = me.kind === "human" && me.role === "owner" && SWITCHABLE_RUNTIMES.includes(runtime);
   const updateSummary = () => void queries.invalidateQueries({ queryKey: COMPUTERS_QUERY });
   // Each read starts the runtime on the computer, so the server reads it only the first time, or on Refresh, and
   // otherwise answers with the last read, however old. Asking the server again costs nothing on the computer.
@@ -130,6 +133,8 @@ function UsageCard({
         </button>
       </header>
       {data?.usage.status === "available" && data.usage.account !== undefined && <p className={`wrap-anywhere ${NOTE}`}>{data.usage.account}</p>}
+      {/* A switch: what was read of the old account is not shown again, and the new one is read on the next look. */}
+      {switchable && <RuntimeAccounts runner={runner} runtime={runtime} onSwitched={() => void queries.resetQueries({ queryKey }).then(updateSummary)} />}
       {limit !== undefined && Date.parse(limit.until) > now.getTime() && <LimitNotice limit={limit} className="mt-2" />}
 
       {data === undefined ? (

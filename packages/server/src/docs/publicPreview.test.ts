@@ -171,6 +171,25 @@ describe("preflight desensitization scanner", () => {
     expect(serialized).not.toContain("11223344556677889900aabbccdd");
   });
 
+  it("scans the words a drawn diagram shows, which only drawing reveals, as well as its source", async () => {
+    const workspace = await seed();
+    // Pele decodes `#95;` to `_`: the source holds no token, the drawing does.
+    const markdown = ["Intro", "", "```mermaid", "flowchart LR", '  A["pier#95;usr#95;abcdefghijklmnopqrstuvwxyz123456"] --> B', "```"].join("\n");
+    expect(markdown).not.toContain("pier_usr_");
+
+    const preflight = await runPublicationPreflight(database.db, {
+      actorId: workspace.ownerId,
+      title: "Diagram text check",
+      content: markdown,
+      byline: null,
+      sourceHomeKind: null,
+    });
+
+    expect(preflight.blocked).toBe(true);
+    expect(preflight.findings.some((item) => item.rule === "credential" && item.severity === "block")).toBe(true);
+    expect(JSON.stringify(preflight)).not.toContain("abcdefghijklmnopqrstuvwxyz123456");
+  });
+
   it("scopes private channel and DM excerpt checks strictly to caller visibility and never echoes DB casing", async () => {
     const workspace = await seed();
     const alice = await inTx((tx) => createActor(tx, "human", { role: "member" }));
@@ -573,7 +592,8 @@ describe("public preview lifecycle, isolation, revocation, and zero-wake boundar
     // Save draft with only the selected public subset of Doc A.
     const drafted = await api.saveDocPublicationDraft(workspace.owner, docA.ref, {
       title: "Doc A Public Preview",
-      content: "## Public Section\n\nMARKER_A_PUBLIC_ONLY\n\nRead [details](https://example.com/ref-link).",
+      content:
+        "## Public Section\n\nMARKER_A_PUBLIC_ONLY\n\nRead [details](https://example.com/ref-link).\n\n```mermaid\nflowchart LR\n  A[MARKER_A_DIAGRAM] --> B\n```",
       byline: "Pier Team",
       source_version: docA.version,
       expected_revision: 0,
@@ -633,6 +653,8 @@ describe("public preview lifecycle, isolation, revocation, and zero-wake boundar
     expect(html).toContain("Doc A Public Preview");
     expect(html).toContain("Pier Team");
     expect(html).toContain("MARKER_A_PUBLIC_ONLY");
+    // The diagram is drawn on the server, as the owner reviewed it (the HTML is the draft's, above).
+    expect(html).toMatch(/<figure class="pub-diagram">.*<svg [^>]*>.*MARKER_A_DIAGRAM.*<\/svg>/s);
     expect(html).toContain("details");
     // Must not expose hidden sections, comments, post-publish edits, Doc B, internal metadata, or active tags.
     expect(html).not.toContain("MARKER_A_HIDDEN_INTERNAL");

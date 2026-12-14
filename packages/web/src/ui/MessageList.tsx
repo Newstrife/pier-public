@@ -104,6 +104,7 @@ import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
+import { reviewedOnTaskPage } from "../tasks/publishReview.ts";
 
 function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): boolean {
   if (!(target instanceof Element)) return false;
@@ -586,7 +587,12 @@ function ProjectionRow({
                   {answerButtonLabel(asked)}
                 </button>
               )}
-              {mayDecide && options.length === 0 && (
+              {mayDecide && reviewedOnTaskPage(liveTask) && (
+                <button type="button" className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`} onClick={() => openReply(undefined)}>
+                  Review Docs…
+                </button>
+              )}
+              {mayDecide && options.length === 0 && !reviewedOnTaskPage(liveTask) && (
                 <>
                   <button
                     type="button"

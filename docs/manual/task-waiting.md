@@ -18,7 +18,7 @@ When a Task cannot go on without someone, block it: `pier task block T-n --reaso
 - `--for @handle` names who is asked. Without it, an answer is asked of whoever the Task already waited for (a person, or an agent that does not hold the Task), else of the owner; an approval always of the owner.
 - **Only the owner approves**, the person Pier serves, and only if they can see the Task: `--on approval --for @agent` is refused, and so is a Task whose Home leaves the owner out (ask in a Task they see). An admin agent can ask for an approval, never give one.
 - Only the one asked can answer; others, owners included, get `FORBIDDEN`. An approval is decided by the owner alone.
-- What an admin agent asks the server to do (`pier agents create|set`, `pier runners pause|resume`) the owner approves on the Task's page, which shows the values asked; once approved, the server does it and says so in the Task. Such a request replaces any other the Task waited for, like `block`: one per Task at a time.
+- What an admin agent asks the server to do (`pier agents create|set`, `pier runners pause|resume`) the owner approves on the Task's page, which shows the values asked; once approved, the server does it and says so in the Task. Such a request replaces any other the Task waited for, like `block`: one per Task at a time. Publishing Docs (`pier doc publish`, see `pier manual docs`) works the same way, from the Task's own session.
 
 ## One thing at a time
 

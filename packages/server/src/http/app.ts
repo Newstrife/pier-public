@@ -102,6 +102,7 @@ import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import type { RunLogs } from "../runs/runLogs.ts";
 import { checkPrsBeforeDone, type TaskPrs } from "../tasks/taskPrs.ts";
 import type { SideQuestions } from "../runs/sideQuestions.ts";
+import type { RuntimeAccounts } from "../runs/runtimeAccounts.ts";
 import type { RuntimeUsage } from "../runs/runtimeUsage.ts";
 import { approvePairing, claimPairing, findPairing, PAIRING_MINUTES, startPairing } from "../auth/runnerPairing.ts";
 import { authenticate, type Actor } from "../auth/tokens.ts";
@@ -162,6 +163,7 @@ import { loadManual, manualIndex, type ManualTopic } from "../manual/manual.ts";
 import { readChangelog, type RuntimeRelease } from "../release.ts";
 import { apiV1 } from "./apiV1.ts";
 import { serveCollab } from "./collabRoutes.ts";
+import { serveRuntimeAccounts } from "./runtimeAccountRoutes.ts";
 import { serveAgentMcp } from "./agentMcpRoutes.ts";
 import { serveConversationUsage } from "./conversationUsageRoutes.ts";
 import { serveDocs } from "./docsRoutes.ts";
@@ -209,6 +211,7 @@ export interface AppDependencies {
   readonly sideQuestions?: SideQuestions;
   /** The runtimes' account usage, asked of the computers' daemons. Without it there is none to read. */
   readonly runtimeUsage?: RuntimeUsage;
+  readonly runtimeAccounts?: RuntimeAccounts;
   /** Ephemeral one-line summaries of what live Runs are doing right now. */
   readonly runActivity?: RunActivityReader;
   /** What needs an agent but got no Run in the orchestrator's last pass. Without it nothing is listed as waiting. */
@@ -264,6 +267,7 @@ export function createApp({
   taskPrs,
   sideQuestions,
   runtimeUsage,
+  runtimeAccounts,
   runActivity,
   waitingWakes,
   isRunnerOnline,
@@ -793,7 +797,7 @@ export function createApp({
     // A Task is done once its work is merged: its open pull requests are read first, outside the transaction.
     const prs = body.status === "done" ? await checkPrsBeforeDone(db, taskPrs, c.var.actor, c.req.param("ref"), body.result) : undefined;
     const { change, notWoken } = await db.transaction(async (tx) => {
-      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp });
+      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp, publicPreview: publicPreviewOptions });
       return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
     });
     onTaskChanged?.(change);
@@ -819,9 +823,8 @@ export function createApp({
     app.post(`/api/tasks/:ref/${path}`, async (c) => {
       const body = valid(parseWith(taskDecisionBodySchema, await jsonBody(c.req)));
       const decide = () =>
-        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, mcp, now: now() }));
-      // Approving an admin agent's request to pause a runner or lift its pause changes it in the orchestrator's queue,
-      // in the decision's transaction: the daemon hears once both have committed (tasks/waitingAction.ts).
+        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, mcp, now: now(), publicPreview: publicPreviewOptions }));
+      // A runner's pause changes in the orchestrator's queue, in the decision's transaction (tasks/waitingAction.ts).
       const changesPause = decision === "approved" && runnerPauses !== undefined && (await asksToChangePause(db, body.waiting_event_id));
       const change = changesPause
         ? await runnerPauses.changePauseInOrder(async () => {
@@ -829,7 +832,8 @@ export function createApp({
             return { value: decided, pause: decided.carriedOut?.done === true ? decided.carriedOut.pause : undefined };
           })
         : await decide();
-      if (change.carriedOut?.done === true) for (const run of change.carriedOut.endedRuns) onRunEnded?.(run);
+      for (const run of change.carriedOut?.done === true ? change.carriedOut.endedRuns : []) onRunEnded?.(run);
+      for (const event of change.carriedOut?.done === true ? (change.carriedOut.events ?? []) : []) void [onMessageSent?.(event), onDocChanged?.()];
       onTaskChanged?.(change);
       const response: TaskResponse = { task: withTaskRelease(change.task, release) };
       return c.json(response);
@@ -857,6 +861,7 @@ export function createApp({
   });
 
   serveCollab(app, { db, now, release });
+  serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });
   serveMcp(app, { db, mcp, upstream: mcpUpstream, now });
   serveConversationUsage(app, { db, runLogs });

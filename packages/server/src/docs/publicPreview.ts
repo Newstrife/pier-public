@@ -17,7 +17,9 @@
  *
  * Security boundaries:
  * - Publishing and updating: a human owner, only from a web-app login session (`requireOwnerWebSession`); API
- *   tokens and agents cannot. Revoking and discarding a draft: a human owner (`requireOwner`).
+ *   tokens and agents cannot. An agent may ask for it in a Task it has, and the owner approves on the Task's page,
+ *   in a web-app session, with what was seen of each Doc (`publishRequest.ts`); both go through `publishReviewedDraft`.
+ *   Revoking and discarding a draft: a human owner (`requireOwner`).
  * - Approval is bound in one transaction to the exact `draft_revision`, `content_sha256` and `approval_nonce`
  *   reviewed on screen, plus fresh server preflight checks; a draft changed during review fails approval. The
  *   nonce is replaced once used, and on revoke, so a late retry neither publishes twice nor revives a revoked link.
@@ -46,7 +48,7 @@
  *   zero-remote-resource CSP.
  */
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Hono } from "hono";
@@ -59,7 +61,6 @@ import {
   type DocPublicationSummaryDto,
   type DocPublicLinkDto,
   type MessageDto,
-  type PublicationPreflightDto,
   type PublishDocBody,
   type SaveDocPublicationDraftBody,
 } from "@pier/shared/protocol";
@@ -70,13 +71,12 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, docPublicationDrafts, docPublications, docPublicLinks } from "../db/schema.ts";
 import {
   InvalidRequestError,
-  PublicationBlockedError,
   PublicationDraftChangedError,
-  PublicationWarningsUnconfirmedError,
 } from "../errors.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { lockDoc } from "./docLock.ts";
+import { applyAuthorPrivateExcerptBlock, canonicalPublicationSha256, normalizeByline, publishReviewedDraft } from "./publishDraft.ts";
 import { getDoc } from "./docView.ts";
 import {
   renderPublicPreviewDocument,
@@ -153,58 +153,10 @@ export interface PublicPreviewOptions {
   readonly coalescePreflight?: boolean | undefined;
 }
 
-function normalizeByline(byline: string | null | undefined): string | null {
-  if (byline === undefined || byline === null) return null;
-  const trimmed = byline.trim();
-  return trimmed === "" ? null : trimmed;
-}
-
-/** Canonical SHA-256 hex digest binding approval to the exact title, content, and byline. */
-export function canonicalPublicationSha256(artifact: {
-  readonly title: string;
-  readonly content: string;
-  readonly byline: string | null;
-}): string {
-  const payload = JSON.stringify({
-    title: artifact.title,
-    content: artifact.content,
-    byline: normalizeByline(artifact.byline),
-  });
-  return createHash("sha256").update(payload).digest("hex");
-}
-
 /** True when `path` belongs to the isolated public preview namespace (`/p` or `/p/...`). */
-export const isPublicPreviewPath = (path: string): boolean => path === "/p" || path.startsWith("/p/");
+export { canonicalPublicationSha256 } from "./publishDraft.ts";
 
-/**
- * Preserves a save-time private-conversation excerpt block recorded under the draft author's
- * visibility when viewed or approved by an actor (such as an owner) who cannot see that
- * private conversation—without revealing the conversation, line number, or matched text.
- */
-function applyAuthorPrivateExcerptBlock(
-  preflight: PublicationPreflightDto,
-  authorPrivateExcerptBlockedBy: readonly string[],
-): PublicationPreflightDto {
-  if (authorPrivateExcerptBlockedBy.length === 0 || hasPrivateConversationExcerptBlock(preflight)) {
-    return preflight;
-  }
-  return {
-    ...preflight,
-    blocked: true,
-    findings: [
-      {
-        severity: "block",
-        rule: "private_excerpt",
-        field: "source",
-        line: null,
-        excerpt: "Draft author's private conversation excerpt",
-        message:
-          "The draft author's save-time preflight detected a verbatim excerpt from a private conversation. Have the draft author remove it, or discard the draft and start fresh.",
-      },
-      ...preflight.findings,
-    ],
-  };
-}
+export const isPublicPreviewPath = (path: string): boolean => path === "/p" || path.startsWith("/p/");
 
 /** Reads the Doc's draft, preflight, exact visitor HTML preview, and active public link state. */
 export async function getDocPublicationState(
@@ -501,9 +453,7 @@ export interface PublishDocResult {
 
 /**
  * Approves the exact reviewed draft in one transaction: verifies owner + source
- * Doc visibility, confirms `draft_revision` and `content_sha256` match the locked
- * draft, enforces server preflight, freezes a new immutable `doc_publications` row,
- * and issues (or updates) the Doc's single active public link.
+ * Doc visibility, then publishes it as `publishReviewedDraft` does.
  */
 export async function publishDocPreview(
   tx: DbTx,
@@ -515,121 +465,20 @@ export async function publishDocPreview(
   requireOwnerWebSession(actor);
   const doc = await lockDoc(tx, actor, reference);
   const docDto = await getDoc(tx, actor.id, doc.id);
-
-  const [draft] = await tx
-    .select()
-    .from(docPublicationDrafts)
-    .where(and(eq(docPublicationDrafts.docId, doc.id), isNull(docPublicationDrafts.discardedAt)))
-    .for("update");
-
-  if (draft === undefined) {
-    throw new InvalidRequestError(`Save a public preview draft for ${doc.ref} before publishing.`);
-  }
-  const actualSha = canonicalPublicationSha256({ title: draft.title, content: draft.content, byline: draft.byline });
-  if (
-    draft.revision !== body.draft_revision ||
-    draft.contentSha256 !== body.content_sha256 ||
-    draft.approvalNonce !== body.approval_nonce ||
-    actualSha !== body.content_sha256
-  ) {
-    throw new PublicationDraftChangedError(doc.ref, {
-      current_revision: draft.revision,
-      current_sha256: draft.contentSha256,
-      current_approval_nonce: draft.approvalNonce,
-    });
-  }
-
-  const preflight = applyAuthorPrivateExcerptBlock(
-    await runPublicationPreflight(tx, {
-      actorId: actor.id,
-      title: draft.title,
-      content: draft.content,
-      byline: draft.byline,
-      sourceHomeKind: docDto.home?.kind ?? null,
-      allowedHosts: options.allowedHosts,
-      budget: options.preflightBudget,
-      coalesce: false,
-    }),
-    draft.authorPrivateExcerptBlockedBy,
+  const published = await publishReviewedDraft(
+    tx,
+    actor,
+    { ...doc, homeKind: docDto.home?.kind ?? null },
+    {
+      draftRevision: body.draft_revision,
+      contentSha256: body.content_sha256,
+      approvalNonce: body.approval_nonce,
+      acknowledgedWarningsSha256: body.acknowledged_warnings_sha256,
+    },
+    options,
   );
-  if (preflight.blocked) {
-    throw new PublicationBlockedError(doc.ref, { preflight });
-  }
-  if (
-    preflight.warnings_sha256 !== null &&
-    body.acknowledged_warnings_sha256 !== preflight.warnings_sha256
-  ) {
-    throw new PublicationWarningsUnconfirmedError(doc.ref, { preflight });
-  }
-
-  const [latest] = await tx
-    .select({ maxNumber: sql<number>`coalesce(max(${docPublications.publicationNumber}), 0)::int` })
-    .from(docPublications)
-    .where(eq(docPublications.docId, doc.id));
-  const publicationNumber = (latest?.maxNumber ?? 0) + 1;
-
-  const [createdPublication] = await tx
-    .insert(docPublications)
-    .values({
-      docId: doc.id,
-      publicationNumber,
-      sourceVersion: draft.sourceVersion,
-      draftRevision: draft.revision,
-      title: draft.title,
-      content: draft.content,
-      byline: draft.byline,
-      contentSha256: actualSha,
-      approvedBy: actor.id,
-    })
-    .returning({ id: docPublications.id });
-  if (createdPublication === undefined) throw new Error("INSERT doc_publications produced no row");
-
-  const [activeLink] = await tx
-    .select({ id: docPublicLinks.id })
-    .from(docPublicLinks)
-    .where(and(eq(docPublicLinks.docId, doc.id), isNull(docPublicLinks.revokedAt)))
-    .for("update");
-
-  let createdNewLink: boolean;
-  if (activeLink !== undefined) {
-    await tx
-      .update(docPublicLinks)
-      .set({ publicationId: createdPublication.id, updatedAt: sql`now()` })
-      .where(eq(docPublicLinks.id, activeLink.id));
-    createdNewLink = false;
-  } else {
-    const token = randomBytes(32).toString("base64url");
-    await tx.insert(docPublicLinks).values({
-      docId: doc.id,
-      publicationId: createdPublication.id,
-      tokenHash: hashToken(token),
-      shareToken: token,
-      createdBy: actor.id,
-    });
-    createdNewLink = true;
-  }
-
-  // Consume the one-time approval nonce so a delayed retry cannot re-publish or undo a later revocation.
-  await tx
-    .update(docPublicationDrafts)
-    .set({ approvalNonce: randomUUID() })
-    .where(eq(docPublicationDrafts.docId, doc.id));
-
-  // Audit event in the Doc's conversation: never includes the share token, URL, or published text, and wakes nobody.
-  const event = await appendMessage(tx, {
-    conversationId: doc.conversationId,
-    senderId: actor.id,
-    kind: "event",
-    content: createdNewLink
-      ? `Published public preview #${publicationNumber} of ${doc.ref} (from version ${draft.sourceVersion})`
-      : `Updated public preview of ${doc.ref} to #${publicationNumber} (from version ${draft.sourceVersion})`,
-    wakeDepth: doc.wakeDepth,
-    countsUnread: false,
-    breaksFreshness: false,
-  });
-
   const state = await getDocPublicationState(tx, actor, doc.id, { ...options, coalescePreflight: false });
-  return { state, createdNewLink, event: toMessageDto({ ...event, senderHandle: actor.handle }) };
+  return { state, createdNewLink: published.createdNewLink, event: published.event };
 }
 
 export interface RevokeDocPublicLinkResult {

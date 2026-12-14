@@ -121,7 +121,7 @@ describe("the Docs the Board offers to show on their own", () => {
         task(3, "waiting", { labels: { outcome: "D-63" }, waiting_for: "ada" }),
         task(4, "done", { labels: { outcome: "D-90" } }),
         task(5, "todo", { labels: { outcome: "d-82" } }),
-        task(6, "todo", { labels: { milestone: "hm-app" } }),
+        task(6, "todo", { labels: { milestone: "web-app" } }),
       ],
       "ada",
     );
@@ -129,7 +129,7 @@ describe("the Docs the Board offers to show on their own", () => {
       { doc: "D-63", open: 1, onYou: 1 },
       { doc: "D-82", open: 2, onYou: 0 },
     ]);
-    expect(outcomeOptionLabel(options[0] ?? { doc: "", open: 0, onYou: 0 }, "HeyMoney review")).toBe("D-63 HeyMoney review · 1 open · 1 waits on you");
+    expect(outcomeOptionLabel(options[0] ?? { doc: "", open: 0, onYou: 0 }, "Launch review")).toBe("D-63 Launch review · 1 open · 1 waits on you");
     expect(outcomeOptionLabel({ doc: "D-82", open: 2, onYou: 0 }, undefined)).toBe("D-82 · 2 open");
   });
 });

@@ -1,6 +1,6 @@
 ---
 title: Docs
-description: Reading a Doc a section at a time, editing it by quoting, the refusals you may meet (comments you have not seen, others' text, settled Docs) and how to get past each, comments and reviews, folders and archiving, and channel guides.
+description: Reading a Doc a section at a time, editing it by quoting, the refusals you may meet (comments you have not seen, others' text, settled Docs) and how to get past each, comments and reviews, asking the owner to publish Docs, folders and archiving, and channel guides.
 ---
 
 # Docs
@@ -56,6 +56,19 @@ Writing the whole Doc with `--file <path> --base <version>` is for your own Docs
 - `pier doc list` groups the Docs by folder; `pier doc list pier` shows only `pier` and the folders under it (not `pierx`). `pier search --folder pier <words>` searches only those Docs and their conversations.
 - `pier doc archive D-8` takes a Doc out of `pier doc list` and the page's Active list, for drafts something else replaced and one-off reports. `pier doc list --archived` lists those. `pier doc unarchive D-8` makes it working; on a Doc that is not archived it changes nothing. A settled or working Doc can be archived; an archived one must be unarchived before `settle` or `reopen`.
 - `mv`, `archive` and `unarchive` take several Docs. Each is changed on its own: one that fails is reported, the others still change, and the command then exits non-zero, so run it again with the failed ones.
+
+## Publishing Docs
+
+A Doc's public preview is a separate text at a link that opens without logging in: save it with `pier doc preview-draft D-12`, look at it and its preflight findings with `pier doc preview D-12`. Only the owner publishes. To have Docs published, ask in a Task you have, from its session:
+
+```bash
+pier doc publish D-12 D-14 --task T-3 --why "The first two articles of the series"
+```
+
+- The Task then waits for the owner's approval, like `pier task block --on approval`, and replaces what it waited for before. One request takes up to 20 Docs, each with a saved draft that preflight does not block; a blocked one is refused with its rule, so fix the draft and ask again.
+- Each draft is held as it is when you ask. The owner reads every one in full, with its warnings, on the Task's page and approves there; then all are published, or none. Saving a draft again, or the owner publishing or revoking one meanwhile, makes the approval publish nothing (`Not done: Doc 2 of 3 changed…`): ask again.
+- What the Task's readers see says only how many Docs, never which. Do not name a private Doc in `--why` either.
+- You never see a link's address; the owner copies it from the Doc's page. Revoking stays the owner's, on the Doc's page.
 
 ## Channel guides
 

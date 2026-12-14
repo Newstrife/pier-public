@@ -11,6 +11,8 @@
  * - While a turn runs, ordinary deliveries collapse into one notice until the
  *   agent reads its conversations. Urgent ones always get through.
  * - Nothing is sent while the runtime compacts its context; it is held until the compaction ends.
+ * - A session opened before the machine's sign-in was switched to another account (loginGate.ts) is not given a new
+ *   turn: what comes while it is at work is held, and the next turn goes to a session continued on the new sign-in.
  * - A runtime that will not take input gets one new session and one more try, then the Run is reported failed.
  * - A session idle past its limit is reported, so that its process can be stopped.
  * - A session that has been at rest for a while may be given one turn of its own to look after its agent's
@@ -25,6 +27,7 @@ import type { RunDeliverFrame, RunLogEntry } from "@pier/shared/protocol";
 import type { SessionGuides, GuideState } from "../guide/sessionGuides.ts";
 import type { AgentMemory, NoteOutcome } from "../memory/agentMemory.ts";
 import type { ReleaseBlock, RunReleases } from "../release/sessionReleases.ts";
+import type { LoginGate } from "../runtime/loginGate.ts";
 import {
   addModelUsage,
   addUsage,
@@ -61,6 +64,8 @@ export interface RunSessionOptions {
   readonly resume?: string;
   /** The server's entry for a remote MCP server the Run may call (`Delivery.mcp`), as a session is given it. */
   readonly mcpEntry?: (connection: string) => McpServerEntry;
+  /** The gate of the runtime's sign-in, where Pier may switch it: sessions are opened through it. */
+  readonly login?: LoginGate;
   /** The agent's memory: shown to the session, and brought up to date around each of its turns. */
   readonly memory?: AgentMemory;
   /** Which version of its channel's guide each session has been shown. Absent: no guide is shown. */
@@ -113,6 +118,8 @@ export type RunSessionEvent =
       readonly turnSeq?: number;
       readonly contextTokens: number | null;
       readonly endedAt: number;
+      /** The session was opened on a sign-in the machine has since switched from: the turn was on that account. */
+      readonly accountSwitched?: true;
     }
   /**
    * A turn began: with input from the server or the daemon, or the runtime went straight on with what it had queued.
@@ -190,6 +197,8 @@ interface OpenSession {
   maintenanceTurn: boolean;
   /** The remote MCP servers it was opened with an entry for, and the tools each had for it then. */
   readonly mcp: readonly McpCallable[];
+  /** The generation of the sign-in it was opened on (loginGate.ts). */
+  readonly login: number;
 }
 
 type McpCallable = NonNullable<RunDeliverFrame["mcp"]>[number];
@@ -373,7 +382,8 @@ export class RunSession {
       if (this.#unreadNoticePending) return "folded";
       this.#unreadNoticePending = true;
     }
-    if (state === "compacting") {
+    // Kept for the next turn, which a session on the sign-in the machine is on now takes.
+    if (state === "compacting" || this.#onEarlierLogin(busy)) {
       this.#held.push(delivery);
       return "held";
     }
@@ -438,8 +448,9 @@ export class RunSession {
         // A process that ended while idle is no refusal: it gets a new session without using up the retry.
         if (this.#open?.exited === true) await this.#disposeOpenSession();
         if (attempt === "first" && delivery.freshSession === true) await this.#leaveQuietSession();
-        // A tool the open session has not read: closed and continued, to read them again. Kept when not quiet.
-        if (attempt === "first" && this.#open !== null && hasNewTool(this.#mcp, this.#open.mcp) && this.#isQuiet(this.#open)) await this.#disposeOpenSession();
+        // A tool the open session has not read, or a sign-in switched since it opened: closed and continued. Kept when not quiet.
+        const stale = this.#open !== null && (hasNewTool(this.#mcp, this.#open.mcp) || this.#onEarlierLogin(this.#open));
+        if (attempt === "first" && stale && this.#open !== null && this.#isQuiet(this.#open)) await this.#disposeOpenSession();
         open = this.#open ?? (await this.#openSession());
       } catch (error) {
         // A session the runtime refused for a cause it names, such as a used-up limit, is reported by that cause.
@@ -481,6 +492,12 @@ export class RunSession {
     this.#resume = undefined;
     // Said again: the new session does not know where it works, or why.
     this.#startNoteGiven = false;
+  }
+
+  /** The machine's sign-in was switched since the session opened: it is still on the account it was opened with. */
+  #onEarlierLogin(open: OpenSession): boolean {
+    const { login } = this.#options;
+    return login !== undefined && open.login !== login.generation();
   }
 
   /** Nothing of the session's would be lost by closing it: no turn, no input waiting for it, no task of the runtime's. */
@@ -557,7 +574,7 @@ ${withAbove}`;
   async #tidyMemoryAtRest(open: OpenSession): Promise<void> {
     const { memory } = this.#options;
     const atRest =
-      !this.#closed && !this.#draining && open === this.#open && !open.exited && open.session.state() === "idle" && this.#held.length === 0;
+      !this.#closed && !this.#draining && open === this.#open && !open.exited && open.session.state() === "idle" && this.#held.length === 0 && !this.#onEarlierLogin(open);
     if (memory === undefined || !atRest) return;
     const note = await memory.takeMaintenance(open.session.id);
     if (note === undefined) return;
@@ -620,17 +637,20 @@ ${withAbove}`;
       if (holder.open !== undefined) this.#onRuntimeEvent(holder.open, event);
     };
 
-    let session: RuntimeSession;
     let resumed = this.#resume !== undefined;
-    try {
-      session = await driver.open(resumed ? { ...base, resume: this.#resume as string } : base, onEvent);
-    } catch (error) {
-      if (!(resumed && error instanceof ResumeTargetMissingError)) throw error;
-      // The runtime no longer has the conversation. A new one, with the memory index, is the best that is left.
-      resumed = false;
-      this.#resume = undefined;
-      session = await driver.open(base, onEvent);
-    }
+    const open = async (): Promise<RuntimeSession> => {
+      try {
+        return await driver.open(resumed ? { ...base, resume: this.#resume as string } : base, onEvent);
+      } catch (error) {
+        if (!(resumed && error instanceof ResumeTargetMissingError)) throw error;
+        // The runtime no longer has the conversation. A new one, with the memory index, is the best that is left.
+        resumed = false;
+        this.#resume = undefined;
+        return await driver.open(base, onEvent);
+      }
+    };
+    const { login: gate } = this.#options;
+    const { value: session, generation: login } = gate === undefined ? { value: await open(), generation: 0 } : await gate.open(open);
     holder.open = {
       session,
       awaitsFirstInput: !resumed,
@@ -639,6 +659,7 @@ ${withAbove}`;
       maintenanceTurn: false,
       memorySeenAs: resumed ? (this.#resume as string) : session.id,
       mcp,
+      login,
     };
     this.#open = holder.open;
     // Known before the session has any input: a Run that ends before its first turn leaves the record behind.
@@ -726,6 +747,7 @@ ${withAbove}`;
       ...(this.#turnReportedOpen ? { turnSeq: this.#turnSeq } : {}),
       contextTokens: open.session.contextTokens?.() ?? null,
       endedAt,
+      ...(this.#onEarlierLogin(open) ? { accountSwitched: true as const } : {}),
     });
     this.#turnReportedOpen = false;
     if (open.turnOpen) this.#reportTurnBegan();

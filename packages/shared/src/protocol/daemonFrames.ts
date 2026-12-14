@@ -9,6 +9,7 @@
  */
 
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
+import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "./runtimeAccounts.ts";
 import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
 import type { ContextInputPart, RunContextPartsDto, RunMcpReading } from "./usage.ts";
 
@@ -407,6 +408,7 @@ export type ServerFrame =
   | TaskPrWatchRequestFrame
   | RuntimeUsageRequestFrame
   | RuntimeLimitResetFrame
+  | RuntimeAccountRequestFrame
   | RunSideQuestionFrame
   | RunnerWelcomeFrame
   | RunnerPausedFrame
@@ -551,6 +553,8 @@ export interface RunTurnEndFrame {
    * report repeated after a reconnection still dates the turn to its real end.
    */
   readonly ended_at?: string | undefined;
+  /** Its session was opened before a switch to another account (runtimeAccounts.ts): its limit or success is that account's. */
+  readonly account_switched?: true | undefined;
 }
 
 /** The Run's processes are gone. */
@@ -797,4 +801,5 @@ export type DaemonFrame =
   | RunnerModelsFrame
   | RunnerMachineFrame
   | RuntimeUsageFrame
-  | RuntimeLimitResetResultFrame;
+  | RuntimeLimitResetResultFrame
+  | RuntimeAccountResultFrame;

@@ -29,7 +29,9 @@ import {
   type SaveDocPublicationDraftBody,
   type SubmitDocBody,
   type SubmitDocResponse,
+  type TaskResponse,
   type UpdateDocBody,
+  type UpdateTaskBody,
   type PierVerb,
   PIER_COMMANDS,
   verbOf,
@@ -99,6 +101,8 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
       --title <text>               public title (default: the Doc's current title)
       --byline <text>              optional public byline (empty string clears it)
       --source-version <v>         source Doc version this draft was selected from
+  publish <D-n...> --task <T-n>  Ask the owner to publish these Docs' saved drafts, all or none (at most 20)
+      --why <text>                 why, added to the request; name no private Doc in it
 
 Each --old must occur exactly once in the Doc. An edit that does not is refused on its
 own; the others still apply. When none applies, the Doc is printed as it is: quote from it.
@@ -556,6 +560,32 @@ async function previewDraft({ client, show }: DocContext, args: string[]): Promi
   return EXIT.done;
 }
 
+/**
+ * Asks the owner, in a Task the agent has, to publish these Docs' saved drafts as they are now (docs/DESIGN.md §4.6;
+ * server: docs/publishRequest.ts). The owner approves it on the Task's page, where each draft is shown in full.
+ */
+async function publish({ client, show }: DocContext, args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { task: { type: "string" }, why: { type: "string" } } });
+  const task = values.task?.toUpperCase();
+  if (task === undefined || !/^T-\d+$/.test(task) || positionals.length === 0) {
+    throw new UsageError("Name the Docs and the Task you ask in: pier doc publish D-12 D-14 --task T-3. Save each draft first with pier doc preview-draft.");
+  }
+  const docs = positionals.map((ref) => ref.toUpperCase());
+  const bad = docs.find((ref) => !/^D-\d+$/.test(ref));
+  if (bad !== undefined) throw new UsageError(`Name each Doc as D-<n>, not "${bad}".`);
+  const body: UpdateTaskBody = {
+    status: "waiting",
+    waiting_on: "approval",
+    waiting_action: { kind: "publish_docs", docs },
+    ...(values.why === undefined || values.why.trim() === "" ? {} : { waiting_note: values.why }),
+  };
+  show(await client.patch<TaskResponse>(`/api/tasks/${task}`, body), (response) =>
+    `Asked; ${task} waits for the owner, who reads each draft in full on its page. Approved, every Doc is published and you are woken there;\n` +
+    `if one of them changes before then, none is, and you ask again.\n${response.task.waiting_note ?? ""}`.trimEnd(),
+  );
+  return EXIT.done;
+}
+
 const COMMANDS: Record<PierVerb<"doc">, (context: DocContext, args: string[]) => Promise<number>> = {
   create,
   list,
@@ -572,6 +602,7 @@ const COMMANDS: Record<PierVerb<"doc">, (context: DocContext, args: string[]) =>
   unarchive: setArchived(false),
   preview,
   "preview-draft": previewDraft,
+  publish,
 };
 
 export function docCommand(context: DocContext, args: string[]): Promise<number> {

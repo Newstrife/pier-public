@@ -34,6 +34,7 @@ import {
 import { BoardIcon } from "./BoardIcon.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
+import { reviewedOnTaskPage } from "../tasks/publishReview.ts";
 
 const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-300";
 const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-sky-800 dark:text-sky-300";
@@ -213,7 +214,12 @@ export function Card({
                     {answerButtonLabel(asked)}
                   </button>
                 )}
-                {mayDecide && options.length === 0 && (
+                {mayDecide && reviewedOnTaskPage(task) && (
+                  <button type="button" className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`} onClick={() => onOpenReply(task.ref, undefined, request)}>
+                    Review Docs…
+                  </button>
+                )}
+                {mayDecide && options.length === 0 && !reviewedOnTaskPage(task) && (
                   <>
                     <button
                       type="button"
