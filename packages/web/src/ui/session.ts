@@ -195,6 +195,15 @@ export function useAgentMcp(handle: string, enabled: boolean) {
   return useQuery({ queryKey: ["agent-mcp", handle], queryFn: () => api.agentMcp(handle), enabled, retry: false, staleTime: 60_000 });
 }
 
+/**
+ * The grants to call remote MCP servers that hold (T-602). Read again when a Task changes and after one is revoked
+ * here, and each minute while shown: one that expires, or is revoked from the command line, changes no Task.
+ */
+export function useMcpGrants(enabled: boolean) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["mcp-grants"], queryFn: () => api.mcpGrants(), enabled, staleTime: 30_000, refetchInterval: 60_000 });
+}
+
 export function useAgentReview(period: ReviewPeriod) {
   const { api } = useSession();
   return useQuery({

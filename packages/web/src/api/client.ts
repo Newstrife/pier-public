@@ -9,6 +9,9 @@ import {
   type ActorsResponse,
   type AgentDetailsResponse,
   type AgentMcpResponse,
+  type McpGrantsResponse,
+  type RevokeMcpGrantBody,
+  type RevokeMcpGrantResponse,
   type AgentUsageResponse,
   type ConversationContextResponse,
   type ConversationPeersResponse,
@@ -195,6 +198,9 @@ export interface Api {
   agentUsage(handle: string, options?: { readonly period?: UsagePeriod; readonly group?: string | null }): Promise<AgentUsageResponse>;
   /** Which MCP tools an agent's Runs of the last 30 days called, read from their machines. The owner and admin agents. */
   agentMcp(handle: string): Promise<AgentMcpResponse>;
+  /** The grants to call remote MCP servers that hold: every agent's for the owner (T-602). */
+  mcpGrants(): Promise<McpGrantsResponse>;
+  revokeMcpGrant(body: RevokeMcpGrantBody): Promise<RevokeMcpGrantResponse>;
   /** What the Runs started for a conversation spent, by every agent: the header badge's summary. */
   conversationUsageSummary(conversationId: string): Promise<ConversationUsageSummaryResponse>;
   /** The same, with how each Run began and what led to it. */
@@ -494,6 +500,8 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       return call("GET", `/api/agents/${encodeURIComponent(handle)}/usage${suffix}`);
     },
     agentMcp: (handle) => call("GET", `/api/agents/${encodeURIComponent(handle)}/mcp`),
+    mcpGrants: () => call("GET", "/api/mcp/grants"),
+    revokeMcpGrant: (body) => call("POST", "/api/mcp/grants/revoke", body),
     conversationUsageSummary: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/summary`),
     conversationUsage: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage`),
     conversationContext: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/context`),

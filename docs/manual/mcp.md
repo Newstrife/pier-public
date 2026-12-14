@@ -34,7 +34,7 @@ A Task waits for one request at a time. Asking again replaces the grant **whole*
 ## What ends a grant
 
 - Its days are over.
-- The owner revokes it (`pier mcp revoke @you sentry`, with `--task T-12` for a Task's grant).
+- The owner revokes it (`pier mcp revoke @you sentry`, with `--task T-12` for a Task's grant, or Revoke under Remote MCP grants on your page in the web app).
 - The Task is closed or handed on (a Task's grant only).
 - You are archived.
 - The server calls the service as another account than the grant was approved for.

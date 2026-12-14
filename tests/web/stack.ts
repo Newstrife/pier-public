@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { webkit, type Page } from "playwright";
 
 import { createPgliteDatabase, seedWorkspace, type WorkspaceNames } from "../../packages/server/src/db/testing.ts";
+import type { McpConnections } from "../../packages/server/src/mcp/connections.ts";
 import type { RuntimeRelease } from "../../packages/server/src/release.ts";
 import { startServer } from "../../packages/server/src/server.ts";
 
@@ -21,6 +22,8 @@ export interface WebStackOptions {
   readonly writableWebRoot?: boolean;
   /** Fixed names for the seeded owner, agent and channel; random by default. */
   readonly names?: WorkspaceNames;
+  /** The remote MCP servers the server calls for agents; none by default. */
+  readonly mcp?: McpConnections;
 }
 
 /** Starts the stack; disposing the returned stack stops everything and removes its files. */
@@ -46,6 +49,7 @@ export async function startWebStack(options: WebStackOptions) {
     memoryRoot,
     attachmentsRoot,
     release: options.release,
+    mcp: options.mcp,
     orchestrator: { reconcileIntervalMs: 600_000 },
   });
   startup.defer(() => server.close());

@@ -455,9 +455,10 @@ export async function applyChange(
       { queryKey: ["manage", "agents"] },
     );
   }
-  // Every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary.
+  // Every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary. A Task that is
+  // approved, closed or handed on also gives or ends a grant to call a remote MCP server (T-602).
   if (event.type === "task:updated") {
-    return refresher.refresh({ queryKey: ["tasks"] }, { queryKey: ["inbox"] });
+    return refresher.refresh({ queryKey: ["tasks"] }, { queryKey: ["inbox"] }, { queryKey: ["mcp-grants"] });
   }
   // Every Doc the page holds, listed or open, with its comments, plus Doc rows on an open Activity stream.
   if (event.type === "doc:updated") {

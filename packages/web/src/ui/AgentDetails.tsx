@@ -24,6 +24,7 @@ import { hashForConversation, hashForDebug, hashForTarget, MANAGE_HASH, RUNS_HAS
 import { askEntry } from "../runs/sideQuestion.ts";
 import { buildAgentWorkSnapshot, type AgentWorkSnapshot, type SlotRunEntry } from "../runs/slots.ts";
 import { AgentMcp } from "./AgentMcp.tsx";
+import { AgentMcpGrants } from "./AgentMcpGrants.tsx";
 import { AgentMemory } from "./AgentMemory.tsx";
 import { AgentRunsSection, AgentUsageSection, useAgentUsageController } from "./AgentUsage.tsx";
 import {
@@ -427,6 +428,7 @@ function DetailsBody({
                 </dl>
               </section>
 
+              <AgentMcpGrants handle={agent.handle} />
               <AgentMcp handle={agent.handle} />
               {/* 4. Quick 7-day Activity Glance & Section Shortcuts */}
               <AgentActivityGlance

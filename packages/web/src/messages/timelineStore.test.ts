@@ -720,17 +720,17 @@ describe("what the server announces", () => {
     expect([queries.getQueryState(mine)?.isInvalidated, queries.getQueryState(other)?.isInvalidated]).toEqual([true, false]);
   });
 
-  it("a change to a Task: every list of Tasks, every single Task held, and the inbox summary, and nothing else", async () => {
+  it("a change to a Task: every list of Tasks, every single Task held, the inbox summary and the remote MCP grants, and nothing else", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
     const stale = invalidated(queries, "inbox", "runs");
-    const held = [["tasks", "open"], ["tasks", "closed"], ["tasks", "one", "T-7"], ["tasks", "origin", 0, "m-1"], ["tasks", "refs", "T-7"]];
+    const held = [["tasks", "open"], ["tasks", "closed"], ["tasks", "one", "T-7"], ["tasks", "origin", 0, "m-1"], ["tasks", "refs", "T-7"], ["mcp-grants"]];
     for (const key of held) queries.setQueryData(key, "fresh");
     asked.length = 0;
 
     await applyChange(api, queries, { type: "task:updated" });
 
-    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true, true]);
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true, true, true]);
     expect([asked, stale()]).toEqual([[], ["inbox"]]);
   });
 
