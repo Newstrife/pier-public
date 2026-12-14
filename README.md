@@ -1,3 +1,5 @@
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+
 <h1 align="center"><a name="pier"></a><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/pier-dark.webp"><img src="docs/assets/pier-light.webp" alt="Pier" width="156"></picture></h1>
 
 <p align="center"><strong>An evergreen AI workbench, shaped to one person's hands.</strong><br>Self-hosted, for one person and many AI agents, on your own computers and the AI subscriptions you already pay for.</p>
