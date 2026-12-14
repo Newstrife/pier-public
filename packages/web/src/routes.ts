@@ -41,6 +41,8 @@ export { hashForDoc, hashForDocLinks, hashForTarget, targetFromHash };
 
 export const CHANNELS_HASH = "#/";
 export const ACTIVITY_HASH = "#/activity";
+/** Activity showing only the threads with unread replies, newest reply first: the sidebar's Threads entry (T-655). */
+export const THREADS_HASH = "#/activity?kind=thread";
 export const INBOX_HASH = "#/inbox";
 export const BOARD_HASH = "#/board";
 export const DOCS_HASH = "#/docs";
@@ -140,7 +142,7 @@ export interface DebugFilters {
 export type Place =
   /** A tapped notification (`#/push/<actor id>/<pushTargetPath>`), checked before it opens its target. */
   | { readonly kind: "push"; readonly actorId: string; readonly target: PushTarget }
-  | { readonly kind: "activity"; readonly taskRef?: string }
+  | { readonly kind: "activity"; readonly taskRef?: string; readonly threads?: true }
   | {
       readonly kind: "board";
       readonly taskRef?: string;
@@ -370,7 +372,8 @@ export function placeFromHash(hash: string): Place | undefined {
   const { path, query } = splitHashQuery(hash);
   if (path === ACTIVITY_HASH || path === INBOX_HASH) {
     const taskRef = taskFromSearch(query);
-    return taskRef === undefined ? { kind: "activity" } : { kind: "activity", taskRef };
+    const threads = path === ACTIVITY_HASH && new URLSearchParams(query).get("kind") === "thread";
+    return { kind: "activity", ...(taskRef === undefined ? {} : { taskRef }), ...(threads ? { threads: true as const } : {}) };
   }
   if (path === BOARD_HASH) {
     const taskRef = taskFromSearch(query);

@@ -734,7 +734,7 @@ function Shell({
               {place === undefined ? (
                 <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
               ) : place.kind === "activity" ? (
-                <Activity taskRef={place.taskRef} />
+                <Activity taskRef={place.taskRef} threads={place.threads === true} />
               ) : place.kind === "conversation" ? (
                 <Conversation
                   key={streamOf(place.target)}

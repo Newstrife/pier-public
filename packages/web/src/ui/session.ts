@@ -144,6 +144,14 @@ export function useDocInbox(enabled = true) {
   const { api } = useSession();
   return useQuery({ queryKey: ["inbox", "docs"], queryFn: () => api.inboxDocs(), enabled });
 }
+/**
+ * Threads with unread replies (`GET /api/inbox?kind=thread`), invalidated together with `["inbox"]`. The channel's reply
+ * bars, the sidebar's thread marks and its Threads entry all read this one list, so they agree (T-655).
+ */
+export function useThreadInbox() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["inbox", "threads"], queryFn: () => api.inboxThreads() });
+}
 /** Participated threads, Tasks, and Docs (`include_read=true`), invalidated together with `["inbox"]`. */
 export function useActivity() {
   const { api } = useSession();

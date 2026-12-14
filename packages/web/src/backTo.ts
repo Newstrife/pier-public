@@ -8,11 +8,12 @@
  * keeps its usual parent.
  */
 
-import { ACTIVITY_HASH, CHANNELS_HASH, INBOX_HASH, navigateHash } from "./routes.ts";
+import { ACTIVITY_HASH, CHANNELS_HASH, INBOX_HASH, navigateHash, THREADS_HASH } from "./routes.ts";
 
 const RETURNABLE: ReadonlyMap<string, string> = new Map([
   [ACTIVITY_HASH, "Back to Activity"],
   [INBOX_HASH, "Back to Activity"],
+  [THREADS_HASH, "Back to Threads"],
   [CHANNELS_HASH, "Back to all conversations"],
 ]);
 

@@ -16,7 +16,10 @@ import {
   filterActivityRows,
   groupActivityRows,
   isMentionRequest,
+  listsUnreadThreads,
   stepActivityTarget,
+  UNREAD_THREADS_FILTER,
+  unreadThreadRows,
   type ActivityFilter,
   type ActivityKindFilter,
 } from "../activityFeed.ts";
@@ -26,7 +29,8 @@ import { useLiveWork } from "./useLiveWork.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
 import { openFrom } from "../backTo.ts";
-import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick } from "../routes.ts";
+import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick, navigateHash, THREADS_HASH } from "../routes.ts";
+
 import {
   Avatar,
   BackLink,
@@ -42,11 +46,13 @@ import {
 import { ActivityMentionRow } from "./ActivityMentionRow.tsx";
 import { ActivityRequestRow } from "./ActivityRequestRow.tsx";
 import { ActivityRow } from "./ActivityRow.tsx";
-import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession } from "./session.ts";
+import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession, useThreadInbox } from "./session.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 
 export interface ActivityProps {
   readonly taskRef?: string | undefined;
+  /** Opened as the sidebar's Threads entry (`#/activity?kind=thread`): the unread threads, newest reply first. */
+  readonly threads?: boolean | undefined;
 }
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
@@ -87,7 +93,7 @@ function WorkingAgents({ log }: { readonly log: HarbourWatchLog }) {
  * What waits on the reader comes first; below it, what is new, by calendar day. Where each Task stands is the
  * Board's to show (T-547).
  */
-export function Activity({ taskRef }: ActivityProps) {
+export function Activity({ taskRef, threads = false }: ActivityProps) {
   const activity = useActivity();
   const { sources, actors: actorsQuery, runs: runsQuery, open, waiting, wakes } = useLiveWork();
   const checkOlderDocs = activity.hasNextPage && (activity.data?.pages[0]?.docs?.needs_me ?? 0) > 0;
@@ -97,13 +103,28 @@ export function Activity({ taskRef }: ActivityProps) {
   const { show, detail, open: hasRightPane } = usePane();
   const selected = taskRef ?? (detail?.kind === "doc" ? detail.ref : detail?.target);
   const baseHash =
-    typeof location !== "undefined" && location.hash.startsWith(INBOX_HASH) ? INBOX_HASH : ACTIVITY_HASH;
+    typeof location !== "undefined" && location.hash.startsWith(INBOX_HASH) ? INBOX_HASH : threads ? THREADS_HASH : ACTIVITY_HASH;
 
-  const { api } = useSession();
+  const { api, me } = useSession();
   // Coming back from a page a row opened on a phone: the same filter, scroll position and row.
   const [returning] = useState(() => returningActivity(api));
   const pendingReturn = useRef(returning);
-  const [filter, setFilter] = useState<ActivityFilter>(pendingReturn.current?.filter ?? DEFAULT_ACTIVITY_FILTER);
+  const [filter, setFilter] = useState<ActivityFilter>(
+    pendingReturn.current?.filter ?? (threads ? UNREAD_THREADS_FILTER : DEFAULT_ACTIVITY_FILTER),
+  );
+  // The sidebar's Threads entry and Activity's own Threads filter name the same view, and the address says which:
+  // following the entry selects the filter, and choosing a filter here puts the address in step (T-655).
+  useEffect(() => {
+    setFilter((current) =>
+      threads ? (current.kind === "thread" ? current : UNREAD_THREADS_FILTER) : current.kind === "thread" ? { ...current, kind: "all" } : current,
+    );
+  }, [threads]);
+  const chooseKind = (kind: ActivityKindFilter) => {
+    setFilter((current) => ({ ...current, kind }));
+    if (baseHash !== INBOX_HASH && (kind === "thread") !== threads) navigateHash(kind === "thread" ? THREADS_HASH : ACTIVITY_HASH, "replace");
+  };
+  const unreadThreads = listsUnreadThreads(filter);
+  const threadInbox = useThreadInbox();
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     listRef.current?.scrollTo(0, 0);
@@ -141,7 +162,8 @@ export function Activity({ taskRef }: ActivityProps) {
   }, [selected, hasRightPane, focusRow]);
 
   const { effective: displayTimeZone } = useDisplayTimeZone();
-  const rows = useMemo(
+  const runsNow = sources.runs;
+  const timelineRows = useMemo(
     () => buildActivityRows({
       pages: activity.data?.pages ?? [], work: sources,
       unreadDocs: checkOlderDocs ? unreadDocs?.entries : undefined,
@@ -149,6 +171,11 @@ export function Activity({ taskRef }: ActivityProps) {
     }).map((row) => row.target === selected ? { ...row, selected: true } : row),
     [activity.data, sources, checkOlderDocs, unreadDocs, taskRef, selected, nowMs, displayTimeZone],
   );
+  const threadRows = useMemo(
+    () => unreadThreads ? unreadThreadRows(threadInbox.data?.entries, { myHandle: me.handle, runs: runsNow, timeZone: displayTimeZone }) : undefined,
+    [unreadThreads, threadInbox.data, me.handle, runsNow, displayTimeZone],
+  );
+  const rows = threadRows?.map((row) => row.target === selected ? { ...row, selected: true } : row) ?? timelineRows;
   const requestCount = countRequests(rows, filter.kind);
   const requestError = waiting.isError || waiting.data?.truncated === true || (checkOlderDocs && olderDocs.isError);
   const requestsReady = !requestError && !activity.isError && activity.data !== undefined &&
@@ -276,7 +303,7 @@ export function Activity({ taskRef }: ActivityProps) {
   }, [focusRow, selected, visibleTargets, show, hasRightPane]);
 
   const onlyRequests = filter.onlyRequests === true;
-  const hasOlder = activity.hasNextPage && !onlyRequests;
+  const hasOlder = activity.hasNextPage && !onlyRequests && !unreadThreads;
   const requests = dayGroups.find((group) => group.key === "requests")?.rows ?? [];
   // Questions and Doc comments, then mentions and messages in a box of their own (T-585); `groupActivityRows` orders
   // them so, which keyboard stepping follows.
@@ -324,7 +351,7 @@ export function Activity({ taskRef }: ActivityProps) {
                         key={option.value}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => setFilter((current) => ({ ...current, kind: option.value }))}
+                        onClick={() => chooseKind(option.value)}
                         className={segmentClass(active)}
                       >
                         {option.label}
@@ -355,7 +382,13 @@ export function Activity({ taskRef }: ActivityProps) {
                 <button type="button" className={PRIMARY_BUTTON} onClick={() => void activity.refetch()}>Try again</button>
               </div>
             )}
-            <section aria-label="Waiting on you" data-activity-day="Waiting on you">
+            {unreadThreads && threadInbox.isError && (
+              <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+                {messageOf(threadInbox.error)}
+                <button type="button" className={PRIMARY_BUTTON} onClick={() => void threadInbox.refetch()}>Try again</button>
+              </div>
+            )}
+            {!unreadThreads && <section aria-label="Waiting on you" data-activity-day="Waiting on you">
               <div className="mb-2 flex flex-wrap items-center gap-2 px-0.5">
                 <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink-900 @[34rem]:text-base dark:text-ink-100">
                   Waiting on you
@@ -391,11 +424,13 @@ export function Activity({ taskRef }: ActivityProps) {
                   ))}
                 </ul>
               )}
-            </section>
-            {!onlyRequests && timeline.length === 0 && !activity.isError && (
+            </section>}
+            {!onlyRequests && timeline.length === 0 && !(unreadThreads ? threadInbox.isError : activity.isError) && (
               <div className={EMPTY_LIST}>
-                {requestError ? "Some requests could not be loaded." : activity.isPending || !requestsReady || (!ready && !incomplete)
-                  ? "Loading…" : describeEmptyActivityFilter(filter)}
+                {unreadThreads
+                  ? threadInbox.data === undefined ? "Loading…" : "No unread threads."
+                  : requestError ? "Some requests could not be loaded." : activity.isPending || !requestsReady || (!ready && !incomplete)
+                    ? "Loading…" : describeEmptyActivityFilter(filter)}
                 {(filter.onlyAttention || filter.kind !== "all") && (
                   <div className="mt-3">
                     <button

@@ -50,8 +50,27 @@ describe("replying in a thread", () => {
       ["topic", 2, 2],
     ]);
     expect((await api.threads(other, channel)).body).toEqual({
-      threads: [{ seq: topic.conv_seq, target: thread, replies: 2, chat_replies: 2 }],
+      threads: [{
+        seq: topic.conv_seq, target: thread, replies: 2, chat_replies: 2,
+        last_reply_at: second.created_at, repliers: [owner.handle, other.handle],
+      }],
     });
+  });
+
+  it("names a thread's three newest repliers, the last one first", async () => {
+    const { owner, agent, channelName } = await seed();
+    const [ada, bob] = [await human(), await human()];
+    const channel = `#${channelName}`;
+    const topic = await say(owner, channel, "topic");
+    const thread = `${channel}:${topic.conv_seq}`;
+    await say(ada, thread, "one");
+    await say(owner, thread, "two");
+    await say(bob, thread, "three");
+    await say(ada, thread, "four");
+    const last = (await api.send(agent, thread, { content: "five", force: true })).body.message;
+
+    const [listed] = (await api.threads(owner, channel)).body.threads;
+    expect(listed).toMatchObject({ chat_replies: 5, last_reply_at: last.created_at, repliers: [agent.handle, ada.handle, bob.handle] });
   });
 
   it("lists the latest 500 threads in order, including threads with only events", async () => {
@@ -87,6 +106,7 @@ describe("replying in a thread", () => {
     const listed = await api.threads(owner, `#${channelName}`);
     expect(listed.body.threads).toEqual(topics.slice(1, -1).toReversed().map(({ convSeq }) => ({
       seq: convSeq, target: `#${channelName}:${convSeq}`, replies: 1, chat_replies: convSeq % 2 === 0 ? 1 : 0,
+      ...(convSeq % 2 === 0 ? { last_reply_at: expect.any(String), repliers: [owner.handle] } : { last_reply_at: null, repliers: [] }),
     })));
   });
 
@@ -171,12 +191,21 @@ describe("replying in a thread", () => {
     expect((await api.threads(owner, channel)).body).toEqual({
       threads: [
         // Each Task said in the thread when it was made, and again when it was done.
-        { seq: mixedRoot.conv_seq, target: `${channel}:${mixedRoot.conv_seq}`, replies: 3, chat_replies: 1 },
+        {
+          seq: mixedRoot.conv_seq,
+          target: `${channel}:${mixedRoot.conv_seq}`,
+          replies: 3,
+          chat_replies: 1,
+          last_reply_at: expect.any(String),
+          repliers: [owner.handle],
+        },
         {
           seq: projectionOnlyRoot.conv_seq,
           target: `${channel}:${projectionOnlyRoot.conv_seq}`,
           replies: 4,
           chat_replies: 0,
+          last_reply_at: null,
+          repliers: [],
         },
       ],
     });

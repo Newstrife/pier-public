@@ -1,0 +1,93 @@
+/**
+ * Threads with unread replies, as `GET /api/inbox?kind=thread` lists them (T-655). The reply bars in a channel, the
+ * thread marks beside channels and direct conversations in the sidebar, and the sidebar's Threads entry all read
+ * this one list, so the three agree on what is unread and clear together once a thread is read. Which threads count
+ * (followed ones, and a mention of the reader in one they have a read cursor for) is the server's to decide.
+ */
+
+import type { InboxEntry } from "@pier/shared/protocol";
+
+import { threadOf } from "../routes.ts";
+
+const isUnread = (entry: Pick<InboxEntry, "unread" | "unread_capped">): boolean => entry.unread > 0 || entry.unread_capped;
+
+const timeOf = (iso: string | null | undefined): number => {
+  const at = Date.parse(iso ?? "");
+  return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+};
+
+/** The threads with unread replies, each once (by conversation id), the one with the latest reply first. */
+export function unreadThreadEntries(entries: readonly InboxEntry[] | undefined): readonly InboxEntry[] {
+  if (entries === undefined) return [];
+  const byId = new Map<string, InboxEntry>();
+  for (const entry of entries) {
+    if (entry.conversation.kind !== "thread" || !isUnread(entry)) continue;
+    const seen = byId.get(entry.conversation.id);
+    if (seen === undefined || timeOf(entry.last_chat_at) > timeOf(seen.last_chat_at)) byId.set(entry.conversation.id, entry);
+  }
+  return [...byId.values()].toSorted(
+    (a, b) => timeOf(b.last_chat_at) - timeOf(a.last_chat_at) || a.conversation.target.localeCompare(b.conversation.target),
+  );
+}
+
+/** How many threads have unread replies, and whether one of them mentions the reader. */
+export interface ThreadUnreadMark {
+  readonly threads: number;
+  readonly mentioned: boolean;
+}
+
+const addTo = (mark: ThreadUnreadMark | undefined, entry: InboxEntry): ThreadUnreadMark => ({
+  threads: (mark?.threads ?? 0) + 1,
+  mentioned: (mark?.mentioned ?? false) || entry.mentioned,
+});
+
+/**
+ * For each channel or direct conversation (`#general`, `@keel`), its threads with unread replies, leaving out the thread
+ * open now (`openTarget`, such as `#general:12`) so the mark does not flash while that thread is marked read.
+ * Threads of an archived channel, addressed by id, belong to no sidebar row and are left out.
+ */
+export function threadUnreadByParent(
+  entries: readonly InboxEntry[] | undefined,
+  openTarget?: string | undefined,
+): ReadonlyMap<string, ThreadUnreadMark> {
+  const result = new Map<string, ThreadUnreadMark>();
+  for (const entry of unreadThreadEntries(entries)) {
+    if (entry.conversation.target === openTarget) continue;
+    const parent = threadOf(entry.conversation.target)?.channel;
+    if (parent === undefined) continue;
+    result.set(parent, addTo(result.get(parent), entry));
+  }
+  return result;
+}
+
+/** The sidebar's Threads entry: every thread with unread replies, the open one left out; undefined when none. */
+export function threadsEntryMark(
+  entries: readonly InboxEntry[] | undefined,
+  openTarget?: string | undefined,
+): ThreadUnreadMark | undefined {
+  let mark: ThreadUnreadMark | undefined;
+  for (const entry of unreadThreadEntries(entries)) {
+    if (entry.conversation.target !== openTarget) mark = addTo(mark, entry);
+  }
+  return mark;
+}
+
+/** The unread threads under one channel or direct conversation (`parent`), by the `conv_seq` of the message each is under. */
+export function threadInboxBySeq(
+  entries: readonly InboxEntry[] | undefined,
+  parent: string | undefined,
+): ReadonlyMap<number, InboxEntry> {
+  const result = new Map<number, InboxEntry>();
+  if (parent === undefined) return result;
+  for (const entry of unreadThreadEntries(entries)) {
+    const parsed = threadOf(entry.conversation.target);
+    if (parsed?.channel === parent) result.set(parsed.seq, entry);
+  }
+  return result;
+}
+
+/** A sentence for a thread mark's tooltip and screen readers. */
+export function describeThreadUnreadMark(mark: ThreadUnreadMark): string {
+  const threads = mark.threads === 1 ? "1 thread has" : `${mark.threads} threads have`;
+  return `${threads} new replies${mark.mentioned ? ", one mentions you" : ""}`;
+}

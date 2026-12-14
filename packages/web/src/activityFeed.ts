@@ -19,6 +19,7 @@ import {
 
 import type { ActivityRequest } from "./activityRequests.ts";
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
+import { unreadThreadEntries } from "./messages/threadInbox.ts";
 import { withMessage } from "./routeHash.ts";
 import { hashForConversation, hashForDoc, hashForTarget } from "./routes.ts";
 import { statusLabel, waitsOnMe as waitsForViewer } from "./tasks/board.ts";
@@ -656,4 +657,27 @@ export function stepActivityTarget(
   }
   const nextIndex = Math.max(0, Math.min(targets.length - 1, index + delta));
   return targets[nextIndex];
+}
+
+/** Activity as the sidebar's Threads entry opens it: threads, unread only. */
+export const UNREAD_THREADS_FILTER: ActivityFilter = { kind: "thread", onlyAttention: true };
+
+/** True when Activity lists the unread threads from this module rather than its own pages (`unreadThreadRows`). */
+export const listsUnreadThreads = (filter: ActivityFilter): boolean =>
+  filter.kind === "thread" && filter.onlyAttention && filter.onlyRequests !== true;
+
+/**
+ * Activity's rows for the unread threads: every one, however far back (Activity's own pages may not reach it), the
+ * latest reply first. A mention or a message to the reader still opens at that message but is not pinned above the
+ * rest, and a thread leaves the list as soon as it is read, even while it is open.
+ */
+export function unreadThreadRows(
+  entries: readonly InboxEntry[] | undefined,
+  options: { readonly myHandle: string; readonly runs?: readonly RunDto[] | undefined; readonly timeZone?: string | undefined },
+): readonly ActivityRowView[] {
+  const working = activeRunsByConversationId(options.runs ?? []);
+  return unreadThreadEntries(entries).map((entry) => ({
+    ...describeActivityRow(entry, { myHandle: options.myHandle, workingByConversationId: working, timeZone: options.timeZone }),
+    group: undefined,
+  }));
 }

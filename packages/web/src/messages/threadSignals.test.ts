@@ -4,6 +4,7 @@ import type { ActiveRunStatus, RunDto } from "@pier/shared/protocol";
 
 import {
   activeThreadRunsBySeq,
+  describeLastReply,
   describeThreadLink,
   describeThreadRepliesHeading,
   formatChannelComposerPlaceholder,
@@ -11,6 +12,7 @@ import {
   resolveEffectiveThreadCounts,
   resolveThreadCounts,
   summarizeChannelHeaderThreadWork,
+  replyBarAvatars,
   summarizeChannelHeaderUnreadThreads,
 } from "./threadSignals.ts";
 
@@ -392,5 +394,32 @@ describe("describeThreadRepliesHeading & formatThreadComposerPlaceholder", () =>
   it("shortens channel composer placeholder on phone-width viewports without changing wider screens", () => {
     expect(formatChannelComposerPlaceholder("#pier-dogfooding", false)).toBe("Start a new topic in #pier-dogfooding…");
     expect(formatChannelComposerPlaceholder("#pier-dogfooding", true)).toBe("Start a new topic…");
+  });
+});
+
+describe("reply bar (T-655)", () => {
+  const now = Date.parse("2026-12-14T09:30:00.000Z");
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+
+  it("says how long ago the last reply came, then its date and time", () => {
+    expect(describeLastReply(ago(0.5), now, "UTC")).toBe("just now");
+    expect(describeLastReply(ago(5), now, "UTC")).toBe("5 min ago");
+    expect(describeLastReply(ago(59), now, "UTC")).toBe("59 min ago");
+    expect(describeLastReply(ago(3 * 60 + 10), now, "UTC")).toBe("3 h ago");
+    // Before midnight in the reader's zone: a date, not hours.
+    expect(describeLastReply(ago(10 * 60), now, "UTC")).not.toMatch(/ago$/);
+    // A clock a little ahead of the server's still says just now.
+    expect(describeLastReply(new Date(now + 30_000).toISOString(), now, "UTC")).toBe("just now");
+  });
+
+  it("says nothing for a thread without replies, or from an older server", () => {
+    expect(describeLastReply(null, now)).toBeUndefined();
+    expect(describeLastReply(undefined, now)).toBeUndefined();
+    expect(describeLastReply("not a time", now)).toBeUndefined();
+  });
+
+  it("shows at most three repliers, newest first as the server lists them", () => {
+    expect(replyBarAvatars(["keel", "ada", "bob", "marlow"])).toEqual(["keel", "ada", "bob"]);
+    expect(replyBarAvatars(undefined)).toEqual([]);
   });
 });

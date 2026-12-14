@@ -38,6 +38,7 @@ import {
   taskRefFromHref,
   threadOf,
   threadTarget,
+  THREADS_HASH,
 } from "./routes.ts";
 
 describe("the place in the URL", () => {
@@ -80,6 +81,10 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/activity?task=t-112")).toEqual({ kind: "activity", taskRef: "T-112" });
     expect(placeFromHash("#/inbox?task=t-112")).toEqual({ kind: "activity", taskRef: "T-112" });
     expect(placeFromHash("#/activity?task=T-0")).toEqual({ kind: "activity" });
+    // The sidebar's Threads entry (T-655): Activity with its unread threads.
+    expect(placeFromHash(THREADS_HASH)).toEqual({ kind: "activity", threads: true });
+    expect(placeFromHash("#/activity?kind=thread&task=t-3")).toEqual({ kind: "activity", taskRef: "T-3", threads: true });
+    expect(placeFromHash("#/activity?kind=task")).toEqual({ kind: "activity" });
     expect(placeFromHash(BOARD_HASH)).toEqual({ kind: "board" });
     expect(placeFromHash(RUNS_HASH)).toEqual({ kind: "runs" });
     // A link to the retired Agent DMs page opens the collaboration map.

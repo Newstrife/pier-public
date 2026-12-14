@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { taskNumberOf, type InboxEntry, type MessageDto } from "@pier/shared/protocol";
+import { taskNumberOf, type MessageDto } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
 import { resolveChannelThreadCopyHref, resolveChannelThreadHref, resolveChannelView } from "../channels/channelAddress.ts";
@@ -14,6 +14,7 @@ import {
   summarizeChannelHeaderUnreadThreads,
 } from "../messages/threadSignals.ts";
 import { detailParent, streamAddress } from "../messages/keptChat.ts";
+import { threadInboxBySeq as threadInboxBySeqOf } from "../messages/threadInbox.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import {
   addSent,
@@ -63,7 +64,7 @@ import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskFlowSlot, Laz
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { type LocateMessageRequest, MessageList, type ThreadControls } from "./MessageList.tsx";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
-import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useInbox, useLookOnRefresh, useRuns, useSession, useTask } from "./session.ts";
+import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useLookOnRefresh, useRuns, useSession, useTask, useThreadInbox } from "./session.ts";
 import { SaveAllowedContext } from "./savedActions.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
@@ -231,21 +232,15 @@ function Stream({
     queryFn: () => api.threads(addressTarget),
     enabled: supportsThreads,
   });
-  const inboxEntries = useInbox().data?.entries;
+  const threadInboxEntries = useThreadInbox().data?.entries;
   const listedThreads = useMemo(
     () => new Map(threadList.data?.threads.map((thread) => [thread.seq, thread])),
     [threadList.data],
   );
-  const threadInboxBySeq = useMemo(() => {
-    const map = new Map<number, InboxEntry>();
-    if (threadParent === undefined || inboxEntries === undefined) return map;
-    for (const entry of inboxEntries) {
-      if (entry.conversation.kind !== "thread") continue;
-      const parsed = threadOf(entry.conversation.target);
-      if (parsed?.channel === threadParent) map.set(parsed.seq, entry);
-    }
-    return map;
-  }, [threadParent, inboxEntries]);
+  const threadInboxBySeq = useMemo(
+    () => threadInboxBySeqOf(threadInboxEntries, threadParent),
+    [threadParent, threadInboxEntries],
+  );
   const threadRunsBySeq = useMemo(
     () => (threadParent !== undefined ? activeThreadRunsBySeq(threadParent, runs) : new Map()),
     [threadParent, runs],
@@ -314,6 +309,10 @@ function Stream({
         ? {
             // The list of threads is fetched again whenever anything changes; until it is, the message says.
             counts: (message) => resolveThreadCounts(listedThreads.get(message.conv_seq), message),
+            summary: (seq) => {
+              const listed = listedThreads.get(seq);
+              return listed === undefined ? undefined : { lastReplyAt: listed.last_reply_at, repliers: listed.repliers };
+            },
             ...(readOnly
               ? {}
               : {

@@ -724,48 +724,43 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
       },
     ];
 
-    // Elsewhere (`#dev`): `@pick` combines main (1) + thread (2) = 3 with mention and newest thread preview; `@sam` surfaces its 3 thread unreads.
+    // Elsewhere (`#dev`): `@pick` counts its main stream (1) alone; its thread's 2 (with the mention) are marked apart
+    // (T-655). The preview is still the newest unread message. `@sam` has unread replies only in a thread: no count.
     const fromElsewhere = buildDmInboxSummaryByTarget(entries, "#dev");
     expect(fromElsewhere.get("@pick")).toEqual({
-      unread: 3,
+      unread: 1,
       unread_capped: false,
-      mentioned: true,
-      threadUnread: 2,
+      mentioned: false,
       last_chat_at: "2026-12-10T07:05:00.000Z",
       last_message: { sender_handle: "pick", kind: "chat", text: "Thread reply" },
     });
     expect(fromElsewhere.get("@sam")).toEqual({
-      unread: 3,
+      unread: 0,
       unread_capped: false,
       mentioned: false,
-      threadUnread: 3,
       last_chat_at: "2026-12-10T07:06:00.000Z",
       last_message: { sender_handle: "sam", kind: "chat", text: "Only in thread" },
     });
     expect(fromElsewhere.has("#dev")).toBe(false);
 
-    // Reading `@pick` main stream suppresses only main unread (1), keeping `@pick:12`'s 2 thread unreads visible.
+    // Reading `@pick` main stream leaves out its count so it does not flash.
     const readingMain = buildDmInboxSummaryByTarget(entries, "@pick");
-    expect(readingMain.get("@pick")).toMatchObject({ unread: 2, mentioned: true, threadUnread: 2 });
+    expect(readingMain.get("@pick")).toMatchObject({ unread: 0, mentioned: false });
 
-    // Reading `@sam:4` directly suppresses `@sam:4`'s unread badge so it does not flash.
-    const readingOnlyThread = buildDmInboxSummaryByTarget(entries, "@sam:4");
-    expect(readingOnlyThread.get("@sam")).toMatchObject({ unread: 0, threadUnread: 0 });
-
-    // `summarizeMobileChannelsTab` honors `dmInboxByTarget` when provided, keeping unread DM threads visible while on `@pick`.
+    // `summarizeMobileChannelsTab` honors `dmInboxByTarget` when provided: the DM's main stream alone.
     expect(
       summarizeMobileChannelsTab({
         channels: [],
         others: [{ handle: "pick" }],
         inboxByTarget: new Map(),
-        dmInboxByTarget: readingMain,
+        dmInboxByTarget: fromElsewhere,
         channelWorking: new Map(),
         workingHandles: new Set(),
-        openTarget: "@pick",
+        openTarget: "#dev",
         openSideTask: undefined,
       }),
     ).toEqual({
-      unread: { count: 2, capped: false, mentioned: true },
+      unread: { count: 1, capped: false, mentioned: false },
       working: undefined,
     });
   });

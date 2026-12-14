@@ -96,7 +96,10 @@ describe("a thread under a direct message", () => {
       ["Two things: the token, and the deploy.", 2],
     ]);
     expect((await api.threads(owner, `@${agent.handle}`)).body).toEqual({
-      threads: [{ seq: root.conv_seq, target: `@${agent.handle}:${root.conv_seq}`, replies: 2, chat_replies: 2 }],
+      threads: [{
+        seq: root.conv_seq, target: `@${agent.handle}:${root.conv_seq}`, replies: 2, chat_replies: 2,
+        last_reply_at: answer.created_at, repliers: [agent.handle, owner.handle],
+      }],
     });
     expect((await api.threads(agent, dmId)).body.threads.map((thread) => thread.target)).toEqual([`@${owner.handle}:${root.conv_seq}`]);
 

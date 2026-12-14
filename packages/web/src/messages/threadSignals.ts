@@ -12,10 +12,13 @@
 import { isRunAtWork, type InboxEntry, type MessageDto, type RunDto } from "@pier/shared/protocol";
 
 import { hashForTarget, threadOf } from "../routes.ts";
+import { formatTime, sameCalendarDay } from "../time.ts";
 
 export interface ListedThreadCount {
   readonly replies: number;
   readonly chat_replies?: number | undefined;
+  readonly last_reply_at?: string | null | undefined;
+  readonly repliers?: readonly string[] | undefined;
 }
 
 export interface ThreadReplyCounts {
@@ -166,6 +169,33 @@ export function describeThreadLink(input: ThreadLinkInput): ThreadLinkPresentati
     prominent: false,
     label: "Reply in thread",
   };
+}
+
+/** At most this many replier avatars on a reply bar. */
+export const MAX_REPLY_BAR_AVATARS = 3;
+
+/**
+ * How long ago the last reply came, for a reply bar after `Last reply`: `just now`, `5 min ago`, `3 h ago` the same
+ * day, then the date and time. Undefined when the thread has no reply (only Task updates) or an older server did not say.
+ */
+export function describeLastReply(
+  lastReplyAt: string | null | undefined,
+  nowMs: number,
+  timeZone?: string | undefined,
+): string | undefined {
+  if (lastReplyAt === null || lastReplyAt === undefined) return undefined;
+  const at = Date.parse(lastReplyAt);
+  if (!Number.isFinite(at)) return undefined;
+  const minutes = Math.floor(Math.max(0, nowMs - at) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (sameCalendarDay(new Date(at), new Date(nowMs), timeZone)) return `${Math.floor(minutes / 60)} h ago`;
+  return formatTime(lastReplyAt, new Date(nowMs), timeZone);
+}
+
+/** The repliers a reply bar shows avatars for, newest first; none from an older server. */
+export function replyBarAvatars(repliers: readonly string[] | undefined): readonly string[] {
+  return (repliers ?? []).slice(0, MAX_REPLY_BAR_AVATARS);
 }
 
 function formatCompactHandles(handles: readonly string[], maxShown = 2): string {

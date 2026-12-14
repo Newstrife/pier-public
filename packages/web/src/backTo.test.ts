@@ -7,6 +7,8 @@ describe("back to the list a page was opened from", () => {
     expect(pushedFrom({ pierBack: "#/activity" })).toBe("#/activity");
     expect(pushedFrom({ pierBack: "#/inbox", pierPane: "#/x" })).toBe("#/inbox");
     expect(pushedFrom({ pierBack: "#/" })).toBe("#/");
+    expect(pushedFrom({ pierBack: "#/activity?kind=thread" })).toBe("#/activity?kind=thread");
+    expect(pushedFrom({ pierBack: "#/activity?kind=task" })).toBeUndefined();
     expect(pushedFrom({ pierBack: "#/board" })).toBeUndefined();
     expect(pushedFrom({ pierBack: 3 })).toBeUndefined();
     expect(pushedFrom(null)).toBeUndefined();
@@ -16,6 +18,7 @@ describe("back to the list a page was opened from", () => {
   it("names the list in the back control", () => {
     expect(backLabelFor("#/activity")).toBe("Back to Activity");
     expect(backLabelFor("#/")).toBe("Back to all conversations");
+    expect(backLabelFor("#/activity?kind=thread")).toBe("Back to Threads");
     expect(isReturnableList("#/activity")).toBe(true);
     expect(isReturnableList("#/docs")).toBe(false);
   });

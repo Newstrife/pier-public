@@ -1477,11 +1477,11 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       // Verify graded ThreadLinks on the 4 rows:
       const readLink = page.locator(`a[data-thread-trigger="${readRoot.message.conv_seq}"]`);
       await expect.poll(async () => readLink.getAttribute("data-thread-tone")).toBe("read");
-      expect((await readLink.textContent())?.trim()).toBe("2 replies");
+      expect((await readLink.locator("[data-reply-count]").textContent())?.trim()).toBe("2 replies");
 
       const unreadLink = page.locator(`a[data-thread-trigger="${unreadRoot.message.conv_seq}"]`);
       await expect.poll(async () => unreadLink.getAttribute("data-thread-tone")).toBe("unread");
-      expect((await unreadLink.textContent())?.trim()).toBe("3 replies · 2 new");
+      expect((await unreadLink.locator("[data-reply-count]").textContent())?.trim()).toBe("3 replies · 2 new");
 
       const mentionedLink = page.locator(`a[data-thread-trigger="${mentionedRoot.message.conv_seq}"]`);
       await expect.poll(async () => mentionedLink.getAttribute("data-thread-tone")).toBe("mentioned");
@@ -1502,14 +1502,18 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect((await projectionLink.textContent())?.trim()).toBe("Reply in thread");
       expect((await projectionRow.textContent()) ?? "").not.toContain("4 replies");
 
-      // Reply badges (`read`, `unread`, `mentioned`) share the same compact chip height as `OriginTaskChips` (`T-138`).
+      // Reply bars (`read`, `unread`, `mentioned`) are as wide as their message's text, so a click anywhere opens the
+      // thread (T-655); Task chips stay compact (`T-138`).
       const desktopTaskChipBox = await projectionRow.locator("a[data-origin-task]").first().boundingBox();
       expect(desktopTaskChipBox).not.toBeNull();
       expect(desktopTaskChipBox!.height).toBeLessThanOrEqual(22);
-      for (const replyBadge of [readLink, unreadLink, mentionedLink]) {
-        const badgeBox = await replyBadge.boundingBox();
-        expect(badgeBox).not.toBeNull();
-        expect(Math.abs(badgeBox!.height - desktopTaskChipBox!.height)).toBeLessThanOrEqual(1);
+      for (const replyBar of [readLink, unreadLink, mentionedLink]) {
+        const barBox = await replyBar.boundingBox();
+        const bodyBox = await page.locator(`li[data-conv-seq="${await replyBar.getAttribute("data-thread-trigger")}"] > div.min-w-0`).boundingBox();
+        expect(barBox).not.toBeNull();
+        expect(bodyBox).not.toBeNull();
+        expect(barBox!.width).toBeGreaterThanOrEqual(bodyBox!.width - 1);
+        expect(barBox!.height).toBeLessThanOrEqual(40);
       }
 
       // T-133: Channel welcome card, desktop quick-open thread toolbar action on existing threads,
@@ -1602,9 +1606,12 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(mobileTaskChipBox).not.toBeNull();
       expect(mobileTaskChipBox!.height).toBeLessThanOrEqual(22);
       for (const seq of [readRoot.message.conv_seq, unreadRoot.message.conv_seq, mentionedRoot.message.conv_seq]) {
-        const badgeBox = await mPage.locator(`a[data-thread-trigger="${seq}"]`).boundingBox();
-        expect(badgeBox).not.toBeNull();
-        expect(Math.abs(badgeBox!.height - mobileTaskChipBox!.height)).toBeLessThanOrEqual(1);
+        // The row: on a phone a message shown without its sender's name keeps its menu at the bar's end.
+        const barBox = await mPage.locator(`[data-reply-bar-row="${seq}"]`).boundingBox();
+        const bodyBox = await mPage.locator(`li[data-conv-seq="${seq}"] > div.min-w-0`).boundingBox();
+        expect(barBox).not.toBeNull();
+        expect(barBox!.width).toBeGreaterThanOrEqual(bodyBox!.width - 1);
+        expect(barBox!.height).toBeLessThanOrEqual(44);
       }
       const mHeaderUnreadBox = await mPage
         .locator(`[data-header-unread-threads="${mentionedRoot.message.conv_seq}"]`)
@@ -3301,7 +3308,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       const unreadOnly = page.getByRole("button", { name: /Unread & waiting/ });
       expect(await unreadOnly.getAttribute("aria-pressed")).toBe("false");
       await unreadOnly.click();
-      await page.getByText("No unread threads in loaded activity.").waitFor();
+      await page.getByText("No unread threads.").waitFor();
       await page.getByRole("button", { name: "Show read" }).click();
       expect(await page.locator(`a[data-activity-target="${readThread}"]`).count()).toBe(1);
     } finally {

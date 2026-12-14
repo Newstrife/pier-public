@@ -406,8 +406,6 @@ export interface DmInboxSummary {
   readonly unread: number;
   readonly unread_capped: boolean;
   readonly mentioned: boolean;
-  /** Unread messages specifically inside threads under this direct message (`@handle:<seq>`). */
-  readonly threadUnread: number;
   readonly last_chat_at: string | null;
   readonly last_message?: InboxLastMessage | undefined;
 }
@@ -419,10 +417,9 @@ const dmEntryTimeMs = (iso: string | null | undefined): number => {
 };
 
 /**
- * Aggregates inbox unread state for each direct message (`@handle`) across both its main
- * stream and any followed DM threads (`@handle:<seq>`), suppressing only the exact
- * conversation currently open (`openTarget`) so unread threads stay visible while reading
- * the DM main stream and vice versa.
+ * Inbox unread state for each direct message (`@handle`). The count is its main stream's alone, left out while that
+ * stream is open (`openTarget`); unread threads under it (`@handle:<seq>`) are marked apart from the count
+ * (`threadUnreadByParent`, T-655). The preview is still the newest unread message of either.
  */
 export function buildDmInboxSummaryByTarget(
   entries: readonly InboxEntry[] | undefined,
@@ -437,8 +434,6 @@ export function buildDmInboxSummaryByTarget(
       rawUnread: number;
       capped: boolean;
       mentioned: boolean;
-      rawThreadUnread: number;
-      threadCapped: boolean;
       bestHasUnread: boolean;
       bestTimeMs: number;
       lastChatAt: string | null;
@@ -463,8 +458,6 @@ export function buildDmInboxSummaryByTarget(
         rawUnread: 0,
         capped: false,
         mentioned: false,
-        rawThreadUnread: 0,
-        threadCapped: false,
         bestHasUnread: false,
         bestTimeMs: Number.NEGATIVE_INFINITY,
         lastChatAt: null,
@@ -475,14 +468,10 @@ export function buildDmInboxSummaryByTarget(
 
     const isOpen = openTarget !== undefined && entry.conversation.target === openTarget;
     const hasUnread = !isOpen && (entry.unread > 0 || entry.unread_capped);
-    if (hasUnread) {
+    if (hasUnread && !isThread) {
       acc.rawUnread += entry.unread;
       if (entry.unread_capped) acc.capped = true;
       if (entry.mentioned) acc.mentioned = true;
-      if (isThread) {
-        acc.rawThreadUnread += entry.unread;
-        if (entry.unread_capped) acc.threadCapped = true;
-      }
     }
 
     const timeMs = dmEntryTimeMs(entry.last_chat_at);
@@ -501,15 +490,10 @@ export function buildDmInboxSummaryByTarget(
   for (const [dmTarget, acc] of accumulators) {
     const unreadCapped = acc.capped || acc.rawUnread > COLLAPSED_UNREAD_CAP;
     const unread = Math.min(COLLAPSED_UNREAD_CAP, unreadCapped ? Math.max(acc.rawUnread, COLLAPSED_UNREAD_CAP) : acc.rawUnread);
-    const threadUnread = Math.min(
-      COLLAPSED_UNREAD_CAP,
-      acc.threadCapped ? Math.max(acc.rawThreadUnread, COLLAPSED_UNREAD_CAP) : acc.rawThreadUnread,
-    );
     result.set(dmTarget, {
       unread,
       unread_capped: unreadCapped,
       mentioned: acc.mentioned,
-      threadUnread,
       last_chat_at: acc.lastChatAt,
       ...(acc.lastMessage === undefined ? {} : { last_message: acc.lastMessage }),
     });

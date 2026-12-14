@@ -6,8 +6,8 @@ import type { ActorDto, ChannelsResponse, DocDto, InboxEntry } from "@pier/share
 import {
   sidebarActionIndicator,
   sidebarActivityIndicator,
-  type SidebarActionIndicator,
 } from "../messages/inboxSummary.ts";
+import { threadsEntryMark, threadUnreadByParent, type ThreadUnreadMark } from "../messages/threadInbox.ts";
 import {
   ACTIVITY_HASH,
   BOARD_HASH,
@@ -17,6 +17,7 @@ import {
   SAVED_HASH,
   SEARCH_HASH,
   streamOf,
+  THREADS_HASH,
   type Place,
 } from "../routes.ts";
 import { buildDmWorkingLabels, type MobileInboxLookupEntry } from "../mobileSidebar.ts";
@@ -34,7 +35,6 @@ import { isApplePlatform } from "../keyboard.ts";
 import { DesktopSidebar } from "./DesktopSidebar.tsx";
 import type { Liveness } from "../sync/eventSocket.ts";
 import {
-  ActionBadge,
   Avatar,
   ChannelIcon,
   type ChannelVisibilityKind,
@@ -52,6 +52,8 @@ import { saveBlobAs } from "./ImagePreview.tsx";
 import type { SortableItemProps } from "./useSortableList.ts";
 import { MENU_ITEM, POP, reportFailure, SURFACE } from "./kit.tsx";
 import { SidebarSection } from "./SidebarSection.tsx";
+import { ThreadMark } from "./ThreadMark.tsx";
+import { NavItem, rowIcon, rowTone } from "./SidebarNavItem.tsx";
 import { MobileConversationList } from "./MobileConversationList.tsx";
 import { StaleReleaseBanner, useReleaseState } from "./ReleaseInfo.tsx";
 import { SORTABLE_ROW, SortableRows, useSidebarSections } from "./SidebarOrder.tsx";
@@ -62,6 +64,7 @@ import {
   useRuns,
   useSession,
   useSidebarCollapsed,
+  useThreadInbox,
 } from "./session.ts";
 
 export const LIVENESS: Record<Liveness, { readonly label: string; readonly dot: string }> = {
@@ -80,56 +83,11 @@ const unreadOf = (
     ? undefined
     : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
 
-const rowTone = (open: boolean, hasAttention: boolean, quiet = false): string =>
-  open
-    ? "bg-[#54233f] font-semibold text-white dark:bg-[#633350] [&_[role=status]>span]:bg-[#debaff]"
-    : `hover:bg-ink-200/60 hover:text-ink-900 dark:hover:bg-ink-800 dark:hover:text-white ${
-        hasAttention
-          ? "font-semibold text-ink-900 dark:text-white"
-          : quiet
-            ? "text-ink-400 dark:text-ink-500"
-            : "font-[485] text-ink-700 dark:text-ink-300"
-      }`;
-
-const rowIcon = (open: boolean) => `size-4 shrink-0 ${open ? "text-signal-200" : "text-ink-500 dark:text-ink-400"}`;
-
 const CONVERSATION_ROW =
   "peer flex min-h-8 focus-visible:-outline-offset-2 min-w-0 flex-1 items-center gap-2.5 rounded-[7px] px-2.25 py-1 text-sm transition-colors pointer-coarse:min-h-11 pointer-fine:group-hover:pr-8 pointer-fine:group-focus-within:pr-8";
 
 const PIN_BUTTON =
   "pointer-coarse:hidden absolute right-1 inline-flex size-6 items-center justify-center rounded text-ink-400 opacity-0 transition-[opacity,color,background-color] group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-ink-200 hover:text-ink-800 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:outline-none peer-data-sidebar-open:bg-ink-100 dark:text-ink-500 dark:hover:bg-ink-700 dark:hover:text-ink-100 dark:peer-data-sidebar-open:bg-ink-900";
-
-interface NavItemProps {
-  readonly href: string;
-  readonly open: boolean;
-  readonly sigil: "activity" | "board" | "docs" | "saved" | "search";
-  readonly label: string;
-  readonly action?: SidebarActionIndicator | undefined;
-}
-
-function NavItem({ href, open, sigil, label, action }: NavItemProps) {
-  const hasAttention = action?.kind === "count";
-  const compact = sigil !== "activity" && sigil !== "board";
-  const style = compact
-    ? "justify-center gap-1.5 px-1.5 text-[13px] @max-[17rem]:flex-col @max-[17rem]:gap-0.5 @max-[17rem]:py-1 @max-[17rem]:text-xs"
-    : "gap-2.5 px-2.25 text-sm pointer-coarse:min-h-11";
-  return (
-    <li>
-      <a
-        href={href} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
-        aria-current={open ? "page" : undefined}
-        className={`group flex min-h-8 items-center rounded-[7px] transition-colors ${style} ${rowTone(open, hasAttention)}`}
-      >
-        <span className="flex items-center gap-1">
-          <Icon name={sigil} className={rowIcon(open)} />
-          {compact && <ActionBadge indicator={action} />}
-        </span>
-        <span>{label}</span>
-        {!compact && <ActionBadge indicator={action} suffix={sigil === "activity" ? "total" : "for you"} />}
-      </a>
-    </li>
-  );
-}
 
 function ChannelSidebarItem({
   channel,
@@ -138,6 +96,7 @@ function ChannelSidebarItem({
   pinned,
   working,
   unread: all,
+  threads,
   sortable,
   onTogglePin,
 }: {
@@ -147,6 +106,7 @@ function ChannelSidebarItem({
   readonly pinned: boolean;
   readonly working?: string | undefined;
   readonly unread?: Unread | undefined;
+  readonly threads?: ThreadUnreadMark | undefined;
   readonly sortable?: SortableItemProps | undefined;
   onTogglePin(channel: ListedChannel): void;
 }) {
@@ -169,6 +129,7 @@ function ChannelSidebarItem({
         />
         <span className="truncate" title={channel.target}>{label}</span>
         {kind === "private" && <span className="sr-only"> (private channel)</span>}
+        <ThreadMark mark={threads} open={open} />
         {working !== undefined && <Working label={working} />}
         <UnreadBadge unread={unread} className="ml-auto" sidebar />
       </a>
@@ -247,6 +208,7 @@ function DirectMessageSidebarItem({
   pinned,
   working,
   unread,
+  threads,
   sortable,
   onTogglePin,
 }: {
@@ -256,6 +218,7 @@ function DirectMessageSidebarItem({
   readonly pinned: boolean;
   readonly working: string | undefined;
   readonly unread: Unread | undefined;
+  readonly threads?: ThreadUnreadMark | undefined;
   readonly sortable?: SortableItemProps | undefined;
   onTogglePin(actor: ActorDto): void;
 }) {
@@ -272,6 +235,7 @@ function DirectMessageSidebarItem({
         <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon" : "tiny"} seed={actor.avatar_seed} />
         <span className="truncate" title={`@${actor.handle}`}>{actor.handle}</span>
         {isAgent && <span className="sr-only"> (agent)</span>}
+        <ThreadMark mark={threads} open={open} />
         {working !== undefined && <Working label={working} />}
         <UnreadBadge unread={unread} className="ml-auto" sidebar />
       </a>
@@ -469,9 +433,13 @@ export function Sidebar({
     }
     return merged;
   }, [inbox, inboxResponse?.entries]);
+  const threadInboxEntries = useThreadInbox().data?.entries;
+  const threadMarks = useMemo(() => threadUnreadByParent(threadInboxEntries, openTarget), [threadInboxEntries, openTarget]);
+  const threadsMark = threadsEntryMark(threadInboxEntries, openTarget);
   const openDocRef = place?.kind === "doc" ? place.ref.toUpperCase() : undefined;
   const openPinnedDoc = openDocRef !== undefined && pinnedDocRefSet.has(openDocRef);
-  const activityOpen = place?.kind === "activity";
+  const threadsOpen = place?.kind === "activity" && place.threads === true;
+  const activityOpen = place?.kind === "activity" && !threadsOpen;
   const boardOpen = place?.kind === "board" || place?.kind === "today";
   const docsOpen = place?.kind === "docs" || (place?.kind === "doc" && !openPinnedDoc);
   const activityAction = sidebarActivityIndicator(inboxResponse);
@@ -594,6 +562,8 @@ export function Sidebar({
           channelWorking={channelWorking}
           dmWorking={dmWorking}
           workingHandles={working}
+          threadMarks={threadMarks}
+          threadsMark={threadsMark}
           sections={sections}
           onToggleSection={toggleSection}
         />
@@ -621,6 +591,10 @@ export function Sidebar({
         <div className="shrink-0 border-b border-ink-200 px-2.25 pt-1.25 pb-1.5 dark:border-ink-800">
           <ul>
             <NavItem href={ACTIVITY_HASH} open={activityOpen} sigil="activity" label="Activity" action={activityAction} />
+            <NavItem
+              href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
+              unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}
+            />
             <NavItem href={BOARD_HASH} open={boardOpen} sigil="board" label="Board" action={boardAction} />
           </ul>
           <ul className="mt-1 flex items-stretch justify-between px-0.5 @max-[17rem]:*:flex-1">
@@ -648,6 +622,7 @@ export function Sidebar({
                       pinned
                       working={channelWorking.get(entry.channel.id)}
                       unread={unreadOf(inbox.get(entry.channel.target))}
+                      threads={threadMarks.get(entry.channel.target)}
                       onTogglePin={handleToggleChannelPinFromRow}
                       sortable={itemProps(entry.key)}
                     />
@@ -672,6 +647,7 @@ export function Sidebar({
                       pinned
                       working={working.has(entry.actor.handle) ? `@${entry.actor.handle} is working` : undefined}
                       unread={unreadOf(dmInboxByTarget.get(`@${entry.actor.handle}`))}
+                      threads={threadMarks.get(`@${entry.actor.handle}`)}
                       onTogglePin={handleToggleDmPinFromRow}
                       sortable={itemProps(entry.key)}
                     />
@@ -697,6 +673,7 @@ export function Sidebar({
                     pinned={false}
                     working={channelWorking.get(channel.id)}
                     unread={unreadOf(inbox.get(channel.target))}
+                    threads={threadMarks.get(channel.target)}
                     onTogglePin={handleToggleChannelPinFromRow}
                     sortable={itemProps(channel.id)}
                   />
@@ -721,6 +698,7 @@ export function Sidebar({
                     pinned={false}
                     working={working.has(actor.handle) ? `@${actor.handle} is working` : undefined}
                     unread={unreadOf(dmInboxByTarget.get(`@${actor.handle}`))}
+                    threads={threadMarks.get(`@${actor.handle}`)}
                     onTogglePin={handleToggleDmPinFromRow}
                     sortable={itemProps(actor.id)}
                   />

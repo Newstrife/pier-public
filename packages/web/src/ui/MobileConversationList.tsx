@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type MouseEvent } from "react";
 
 import type { ActorDto, ChannelsResponse, DocDto } from "@pier/shared/protocol";
 
@@ -10,7 +10,8 @@ import {
   type MobileRowDetails,
 } from "../mobileSidebar.ts";
 import { openFrom } from "../backTo.ts";
-import { CHANNELS_HASH, hashForDoc, hashForSearch, hashForTarget, isPlainLeftClick, RUNS_HASH } from "../routes.ts";
+import { describeThreadUnreadMark, type ThreadUnreadMark } from "../messages/threadInbox.ts";
+import { CHANNELS_HASH, hashForDoc, hashForSearch, hashForTarget, isPlainLeftClick, RUNS_HASH, THREADS_HASH } from "../routes.ts";
 import {
   channelBareName,
   summarizeCollapsedSection,
@@ -27,6 +28,7 @@ import { MobileSidebarReorder } from "./MobileSidebarReorder.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 import type { SidebarSections } from "./SidebarOrder.tsx";
 import { LIVENESS } from "./Sidebar.tsx";
+import { ThreadMark } from "./ThreadMark.tsx";
 
 type ListedChannel = ChannelsResponse["channels"][number];
 
@@ -37,6 +39,8 @@ type RowItem = MobileRowDetails & (
 );
 
 const ROW_ICON = "size-6 p-0.5 text-ink-500 dark:text-ink-400";
+/** Unread threads by the channel or direct conversation they are under (`threadUnreadByParent`). */
+const ThreadMarks = createContext<ReadonlyMap<string, ThreadUnreadMark>>(new Map());
 const ROW_LINK =
   "rounded-lg transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-800/70 dark:active:bg-ink-800";
 
@@ -57,6 +61,7 @@ function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activ
       ? hashForDoc(item.doc.ref)
       : hashForTarget(`@${item.actor.handle}`);
   const label = item.kind === "channel" ? channelBareName(item.channel) : item.kind === "doc" ? item.doc.title : item.actor.handle;
+  const threads = useContext(ThreadMarks).get(item.kind === "channel" ? item.channel.target : item.kind === "dm" ? `@${item.actor.handle}` : "");
   const isPrivate = item.kind === "channel" ? item.channel.kind === "private" : item.kind === "doc" && item.doc.home?.kind === "private";
   const showWorker = working !== undefined && item.kind !== "dm" && preview === undefined;
   const tone = unread !== undefined
@@ -84,6 +89,7 @@ function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activ
                 {isPrivate && <span className="sr-only"> (private channel)</span>}
                 {item.kind === "dm" && item.actor.kind === "agent" && <span className="sr-only"> (agent)</span>}
               </span>
+              <ThreadMark mark={threads} open={false} />
               {working !== undefined && !showWorker && (
                 <span
                   role="status"
@@ -120,11 +126,13 @@ function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activ
 
 function MobileDmTile({ item }: { readonly item: MobileDmItem<ActorDto> }) {
   const { actor, unread, working } = item;
+  const threads = useContext(ThreadMarks).get(item.target);
   const isAgent = actor.kind === "agent";
   const ariaParts = [`@${actor.handle}`];
   if (isAgent) ariaParts.push("agent");
   if (working !== undefined) ariaParts.push("working");
   if (unread !== undefined) ariaParts.push(describeMobileUnread(unread));
+  if (threads !== undefined) ariaParts.push(describeThreadUnreadMark(threads));
 
   return (
     <li className="min-w-0">
@@ -148,6 +156,7 @@ function MobileDmTile({ item }: { readonly item: MobileDmItem<ActorDto> }) {
           )}
         </span>
         <span className="truncate">{actor.handle}</span>
+        <ThreadMark mark={threads} open={false} />
         <MobileUnreadBadge unread={unread} compact />
       </a>
     </li>
@@ -168,6 +177,9 @@ export interface MobileConversationListProps {
   readonly channelWorking: ReadonlyMap<string, string>;
   readonly dmWorking: ReadonlyMap<string, string>;
   readonly workingHandles: ReadonlySet<string>;
+  /** Unread threads by the channel or direct conversation they are under, and all of them for the Threads row. */
+  readonly threadMarks: ReadonlyMap<string, ThreadUnreadMark>;
+  readonly threadsMark: ThreadUnreadMark | undefined;
   /** The three sections in the owner's order, and how to change it (Reorder). */
   readonly sections: SidebarSections;
   onToggleSection(section: SidebarSectionId): void;
@@ -211,6 +223,8 @@ export function MobileConversationList({
   channelWorking,
   dmWorking,
   workingHandles,
+  threadMarks,
+  threadsMark,
   sections,
   onToggleSection,
 }: MobileConversationListProps) {
@@ -412,7 +426,8 @@ export function MobileConversationList({
             </div>
           )
         ) : (
-          <>
+          <ThreadMarks value={threadMarks}>
+            <ThreadsRow mark={threadsMark} />
             {model.active.length > 0 && (
               <section data-mobile-active-section="">
                 <h2 className={SECTION_HEADING}>
@@ -472,9 +487,26 @@ export function MobileConversationList({
                 </ul>
               </SidebarSection>
             )}
-          </>
+          </ThreadMarks>
         )}
       </div>
     </>
+  );
+}
+
+/** At the top of a phone's conversation list: every thread with new replies, in Activity (T-655). */
+function ThreadsRow({ mark }: { readonly mark: ThreadUnreadMark | undefined }) {
+  return (
+    <ul>
+      <li>
+        <a href={THREADS_HASH} data-mobile-threads="" className={`${ROW_LINK} flex min-h-[34px] items-center gap-2.5 px-1 py-1`}>
+          <Icon name="thread" className={ROW_ICON} />
+          <span className={`min-w-0 flex-1 truncate text-[15px] leading-5 ${mark === undefined ? "font-medium text-ink-800 dark:text-ink-100" : "font-semibold text-ink-900 dark:text-white"}`}>
+            Threads
+          </span>
+          <MobileUnreadBadge unread={mark === undefined ? undefined : { count: mark.threads, capped: false, mentioned: mark.mentioned }} />
+        </a>
+      </li>
+    </ul>
   );
 }

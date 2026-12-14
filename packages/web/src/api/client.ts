@@ -260,6 +260,8 @@ export interface Api {
   inbox(): Promise<InboxResponse>;
   /** All visible unread Docs for the caller (`GET /api/inbox?kind=doc`), independent of non-Doc inbox volume. */
   inboxDocs(): Promise<InboxResponse>;
+  /** All visible threads with unread replies for the caller (`GET /api/inbox?kind=thread`), however much else is unread. */
+  inboxThreads(): Promise<InboxResponse>;
   /** All visible threads, Tasks and Docs the caller participates in, newest activity first. */
   activity(query?: ActivityQuery): Promise<InboxResponse>;
   pushSettings(installation: string): Promise<PushSettings>;
@@ -565,6 +567,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     setSidebarOrder: (body) => call("PUT", "/api/sidebar/order", body),
     inbox: () => call("GET", "/api/inbox"),
     inboxDocs: () => call("GET", "/api/inbox?kind=doc"),
+    inboxThreads: () => call("GET", "/api/inbox?kind=thread"),
     activity(query = {}) {
       const params = new URLSearchParams({ include_read: "true" });
       if (query.before !== undefined) params.set("before", query.before);

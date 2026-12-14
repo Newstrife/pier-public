@@ -227,6 +227,10 @@ export interface ThreadsResponse {
     readonly replies: number;
     /** How many of the thread's entries are `chat` replies (`0` when all are Task projections or events). Absent from an older server. */
     readonly chat_replies?: number | undefined;
+    /** When the newest `chat` reply was sent, or `null` when the thread has none. Absent from an older server. */
+    readonly last_reply_at?: string | null | undefined;
+    /** Handles of the thread's newest `chat` repliers, at most 3, the one who replied last first. Absent from an older server. */
+    readonly repliers?: readonly string[] | undefined;
   }[];
 }
 

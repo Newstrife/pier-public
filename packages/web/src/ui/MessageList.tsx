@@ -99,6 +99,7 @@ import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
 import { ActivitySummary, ReleaseRow, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
 import { usePaneCovered } from "./PaneContext.ts";
+import { ReplyBar, type ThreadSummary } from "./ReplyBar.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
@@ -117,6 +118,8 @@ export interface ThreadControls {
   counts(message: MessageDto): ThreadReplyCounts;
   inbox?(seq: number): Pick<InboxEntry, "unread" | "unread_capped" | "mentioned"> | undefined;
   working?(seq: number): ThreadWorkingSummary | undefined;
+  /** The thread's newest repliers and last reply time, when `/threads` says. */
+  summary?(seq: number): ThreadSummary | undefined;
   /** The `conv_seq` of the message whose thread is open beside the list, if any. */
   readonly open: number | undefined;
   /** When true (archived channel), existing threads remain readable while starting new threads is suppressed. */
@@ -300,7 +303,7 @@ export function OriginTaskChips({
 
 const THREAD_CHIP = `${CHIP} max-w-full min-w-0 gap-1 no-underline transition-colors`;
 
-/** Under a message: graded compact thread badge matching `OriginTaskChips` (quiet read, active open, unread dot, red `@` mention, or hover/tap starter). */
+/** On a message without replies: the hover or tap action that starts a thread. A thread with replies has a `ReplyBar`. */
 function ThreadLink({
   seq,
   presentation,
@@ -315,82 +318,6 @@ function ThreadLink({
   const open = threads.open === seq;
   const href = threads.href(seq);
   if (href === undefined) return null;
-
-  if (presentation.tone === "starter") {
-    return (
-      <a
-        href={href}
-        data-thread-trigger={seq}
-        data-thread-tone={presentation.tone}
-        data-pane-link="thread"
-        aria-current={open ? "true" : undefined}
-        className={
-          starterPlacement === "touchBar"
-            ? `${THREAD_CHIP} bg-white text-ink-700 shadow-2xs ring-ink-300/80 active:bg-ink-100 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700`
-            : "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-ink-600 no-underline transition-colors hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700/70 dark:hover:text-ink-100"
-        }
-      >
-        <Icon name="thread" className={starterPlacement === "touchBar" ? "size-3 text-ink-400 dark:text-ink-400" : "size-3.5 text-ink-400 dark:text-ink-400"} />
-        <span>{presentation.label}</span>
-      </a>
-    );
-  }
-
-  if (presentation.tone === "mentioned") {
-    return (
-      <a
-        href={href}
-        data-thread-trigger={seq}
-        data-thread-tone={presentation.tone}
-        data-pane-link="thread"
-        aria-label={presentation.ariaLabel}
-        aria-current={open ? "true" : undefined}
-        className={`${THREAD_CHIP} bg-red-50 text-red-700 ring-red-600/25 hover:bg-red-100 dark:bg-red-950/60 dark:text-red-300 dark:ring-red-400/35 dark:hover:bg-red-900/50`}
-      >
-        <span
-          aria-hidden="true"
-          className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full bg-red-600 text-[9.5px] leading-none font-bold text-white"
-        >
-          @
-        </span>
-        <span className="truncate font-semibold tabular-nums">{presentation.label}</span>
-      </a>
-    );
-  }
-
-  if (presentation.tone === "unread") {
-    return (
-      <a
-        href={href}
-        data-thread-trigger={seq}
-        data-thread-tone={presentation.tone}
-        data-pane-link="thread"
-        aria-current={open ? "true" : undefined}
-        className={`${THREAD_CHIP} bg-signal-50/60 text-signal-800 ring-signal-500/20 hover:bg-signal-100 dark:bg-signal-950/40 dark:text-signal-200 dark:ring-signal-400/25 dark:hover:bg-signal-900/60`}
-      >
-        <Icon name="thread" className="size-3" />
-        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-signal-500" />
-        <span className="truncate font-semibold tabular-nums">{presentation.label}</span>
-      </a>
-    );
-  }
-
-  if (presentation.tone === "open") {
-    return (
-      <a
-        href={href}
-        data-thread-trigger={seq}
-        data-thread-tone={presentation.tone}
-        data-pane-link="thread"
-        aria-current="true"
-        className={`${THREAD_CHIP} bg-white text-signal-700 shadow-2xs ring-signal-500/55 hover:bg-signal-50/70 dark:bg-ink-900 dark:text-signal-300 dark:ring-signal-400/55 dark:hover:bg-ink-800`}
-      >
-        <Icon name="thread" className="size-3 text-signal-600 dark:text-signal-400" />
-        <span className="truncate font-semibold tabular-nums">{presentation.label}</span>
-      </a>
-    );
-  }
-
   return (
     <a
       href={href}
@@ -398,10 +325,14 @@ function ThreadLink({
       data-thread-tone={presentation.tone}
       data-pane-link="thread"
       aria-current={open ? "true" : undefined}
-      className={`${THREAD_CHIP} ${TONE.neutral} hover:bg-ink-100 hover:text-ink-900 dark:hover:bg-ink-800 dark:hover:text-white`}
+      className={
+        starterPlacement === "touchBar"
+          ? `${THREAD_CHIP} bg-white text-ink-700 shadow-2xs ring-ink-300/80 active:bg-ink-100 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700`
+          : "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-ink-600 no-underline transition-colors hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700/70 dark:hover:text-ink-100"
+      }
     >
-      <Icon name="thread" className="size-3 text-ink-400 dark:text-ink-400" />
-      <span className="truncate tabular-nums">{presentation.label}</span>
+      <Icon name="thread" className={starterPlacement === "touchBar" ? "size-3 text-ink-400 dark:text-ink-400" : "size-3.5 text-ink-400 dark:text-ink-400"} />
+      <span>{presentation.label}</span>
     </a>
   );
 }
@@ -941,18 +872,22 @@ function ChatRow({
       : enclosingThreadHash !== undefined
         ? { hash: enclosingThreadHash, label: "Copy thread link" }
         : undefined;
+  // On a phone a message with replies opens its thread wherever it is tapped (T-655); its menu sits beside the reply bar.
   const showTouchActionRow =
-    coarsePointer && (touchSelected || menuSelected) && (isStarterThread || continued);
+    coarsePointer && (touchSelected || menuSelected) && (isStarterThread || continued) && !hasPersistentThreadLink;
+  const tapOpensThread = coarsePointer && hasPersistentThreadLink;
 
   const onRowClick =
-    coarsePointer && onTouchSelect !== undefined && (isStarterThread || continued)
+    tapOpensThread || (coarsePointer && onTouchSelect !== undefined && (isStarterThread || continued))
       ? (event: MouseEvent<HTMLLIElement>): void => {
           if (event.defaultPrevented || isInteractiveRowTarget(event.target, event.currentTarget)) return;
           const selection = window.getSelection();
           if (selection !== null && !selection.isCollapsed) return;
-          onTouchSelect(message.conv_seq);
+          if (tapOpensThread) event.currentTarget.querySelector<HTMLAnchorElement>("a[data-reply-bar]")?.click();
+          else onTouchSelect?.(message.conv_seq);
         }
       : undefined;
+  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || inlineReceipt !== null;
 
   return (
     <li
@@ -1048,11 +983,31 @@ function ChatRow({
           rowRef={rowRef}
           onUserResize={onUserBodyResize}
         />
-        {hasPersistentFooter && (
-          <div className={`${hasPersistentChips ? "mt-1.5" : "mt-1"} flex flex-wrap items-center gap-x-3 gap-y-1`}>
-            {hasPersistentThreadLink && threads !== undefined && threadPresentation !== undefined && (
-              <ThreadLink seq={message.conv_seq} presentation={threadPresentation} threads={threads} />
-            )}
+        {hasPersistentThreadLink && threads !== undefined && threadHref !== undefined && threadPresentation !== undefined && (
+          <div className="mt-1.5 flex">
+            <ReplyBar
+              seq={message.conv_seq}
+              href={threadHref}
+              presentation={threadPresentation}
+              summary={threads.summary?.(message.conv_seq)}
+              actors={actors}
+              open={threadOpen}
+              after={coarsePointer && continued ? (
+                <MessageMoreMenu
+                  message={message}
+                  selected={menuSelected}
+                  onDebug={onDebug}
+                  onReceipts={rowOnReceipts}
+                  copyText={message.content}
+                  copyLink={copyLink}
+                  variant="touchBar"
+                />
+              ) : undefined}
+            />
+          </div>
+        )}
+        {hasOtherChips && (
+          <div className={`${hasPersistentThreadLink ? "mt-1" : hasPersistentChips ? "mt-1.5" : "mt-1"} flex flex-wrap items-center gap-x-3 gap-y-1`}>
             {threads !== undefined && threadWorking !== undefined && (
               <ThreadWorkingIndicator working={threadWorking} threads={threads} />
             )}
