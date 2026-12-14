@@ -65,7 +65,8 @@ export function messageFromHash(hash: string): number | undefined {
 /**
  * The fragment a reference opens (T-212): `T-42:5` the Task's workroom at message 5, `D-12:5` the Doc's
  * conversation at message 5, `#general:12` the channel with the thread under message 12 beside it, `#general:12:3` that
- * thread at reply 3, `dm:a+b:7[:2]` the same in the viewer's direct conversation. Undefined for a `dm:` reference
+ * thread at reply 3, `dm:a+b:7` the viewer's direct conversation at message 7, and `dm:a+b:7:2` reply 2 of a thread
+ * kept under that message from before T-669. Undefined for a `dm:` reference
  * the viewer is not one of the two of.
  */
 export function hashForRef(ref: PierRef, viewer: string | undefined): string | undefined {
@@ -80,7 +81,10 @@ export function hashForRef(ref: PierRef, viewer: string | undefined): string | u
     case "dm": {
       const me = viewer?.trim().toLowerCase();
       const other = me === ref.first ? ref.second : me === ref.second ? ref.first : undefined;
-      return other === undefined ? undefined : withMessage(hashForTarget(`@${other}:${ref.seq}`), ref.reply);
+      if (other === undefined) return undefined;
+      // A direct conversation has no threads (T-669): message 7 is in the conversation; only a reply cited as
+      // `dm:a+b:7:2` is in a thread kept from before.
+      return ref.reply === undefined ? withMessage(hashForTarget(`@${other}`), ref.seq) : withMessage(hashForTarget(`@${other}:${ref.seq}`), ref.reply);
     }
   }
 }

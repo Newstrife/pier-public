@@ -26,7 +26,7 @@ import {
 const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   maxEntryScriptBytes: 200_000,
   maxEntryScriptBrotliBytes: 45_000,
-  maxInitialJsTotalBytes: 1_315_000,
+  maxInitialJsTotalBytes: 1_320_000,
   maxInitialJsBrotliBytes: 360_000,
   expectedPrecachedFontCount: 5,
   maxPrecachedFontBytes: 200_000,

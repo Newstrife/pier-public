@@ -9,18 +9,14 @@
  * by its own conversation. `actors.role` is `owner`, `admin` or `member`; there is no guest role. Agent memory has a
  * rule of its own (docs/DESIGN.md §4.4).
  *
- * Threads under direct messages. A top-level message of a channel or a DM has a thread; a reply in a thread, or a
- * message in a Task's workroom or a Doc's conversation, does not, and no Task or Doc has a thread as its Home. The
- * thread under message 12 of a DM is `@handle:12`, `@handle` being the other one, so the same thread reads `@bob:12`
- * to alice and `@alice:12` to bob, and each writes to it as it is shown to them. `@handle:<seq>` resolves only within
- * the caller's own DM with `@handle`: a third person's `@bob:12` is their own DM with bob. Links meant for someone
- * else use the immutable `<thread id>` or `<DM id>:<seq>`, which a third person gets the same answer for as for one
- * that does not exist. When the thread is made, both members of the DM follow it in the same transaction (besides
- * the root's author and whom it names, as in a channel), so the first reply reaches the other one and wakes an agent
- * as the same words in the DM would; after that, following is as in any thread (§4.5 item 1). Mentions there reach
- * only the two and pull no one in, and a person's message there counts the other one among its receipts'
- * recipients. A Task made from a top-level DM message reports into the DM; one made from a message in its thread
- * reports into that thread.
+ * Direct conversations have no threads (T-669). A DM is a direct conversation and nothing more: work that others may
+ * need later belongs in a channel, where everyone can cite it. A top-level message of a channel has a thread; a
+ * reply in a thread, or a message in a Task's workroom or a Doc's conversation, does not, and no Task or Doc has a
+ * thread as its Home. Threads made under DM messages from T-184 until T-669 stay, read-only: `@handle:12` (the other
+ * one's handle, so the same thread reads `@bob:12` to alice and `@alice:12` to bob, resolved only within the
+ * caller's own DM) and `<DM id>:12` still read them, as do their attachments, but nothing is sent, attached or
+ * watched there any more (`refuseDirectThread`), and no new one is made. A Task made from a message in one reports
+ * into the DM.
  *
  * The owner reads others' DMs, read-only (T-235). Pier serves one person, so a DM between two others (two agents,
  * in practice) hides nothing from the owner. Putting the owner in `visibleTo` would bring these DMs into the owner's
@@ -211,7 +207,7 @@ export function parseTarget(text: string): Target {
     if (HANDLE_PATTERN.test(handle)) return { type: "dm", handle };
   }
   throw new InvalidRequestError(
-    `"${text}" does not name a conversation. Use #channel, #channel:<number> for the thread under a message, @handle, @handle:<number> for the thread under a direct message, T-<number> for a Task's workroom, D-<number> for a Doc's conversation, or a conversation id.`,
+    `"${text}" does not name a conversation. Use #channel, #channel:<number> for the thread under a message, @handle for a direct conversation, T-<number> for a Task's workroom, D-<number> for a Doc's conversation, or a conversation id.`,
   );
 }
 
@@ -270,6 +266,8 @@ export type VisibleConversation = Pick<
   "id" | "kind" | "name" | "archivedAt" | "lastSeq"
 > & {
   readonly rootId: string;
+  /** The kind of `rootId`: for a thread, of the conversation it is under. */
+  readonly rootKind: string;
   readonly target: string;
   /**
    * Set only when the actor is not one of the two of a direct conversation, or of the one a thread is under, and
@@ -355,6 +353,7 @@ export async function findConversation(
       rootArchivedAt: root.archivedAt,
       lastSeq: conversations.lastSeq,
       rootId: root.id,
+      rootKind: root.kind,
       target: targetFor(actorId),
       // Literal SQL, as in `targetFor`: rows the `where` lets through are seen unless only `observable` let them.
       seen: options.observe === true
@@ -392,10 +391,9 @@ export async function findConversation(
 const threadParent = alias(conversations, "thread_parent");
 
 /**
- * The id of the thread under `message` of `parentId` (a channel or a direct conversation), made if it has none yet.
- * Whoever wrote the message, and whoever it named, follow the thread from its start, and under a direct message
- * both of its two, so replies and Task reports under it reach them. Only when it is made: one who stopped following
- * it later stays so. Safe to race (`uq_thread_per_message`).
+ * The id of the thread under `message` of channel `parentId`, made if it has none yet. Whoever wrote the message,
+ * and whoever it named, follow the thread from its start, so replies and Task reports under it reach them. Only
+ * when it is made: one who stopped following it later stays so. Safe to race (`uq_thread_per_message`).
  */
 export async function ensureThreadForMessage(
   tx: DbTx,
@@ -422,10 +420,7 @@ export async function ensureThreadForMessage(
   return { id: existing.id, created: false };
 }
 
-/**
- * Subscribes the root message's author and anyone it named, not those its `@all` alone reached, to a newly created thread, and under a direct message
- * both of its two: what either says there reaches the other, as it does in the direct conversation itself.
- */
+/** Subscribes the root message's author and anyone it named, not those its `@all` alone reached, to a newly created thread. */
 export async function followNewThread(
   tx: DbTx,
   threadId: string,
@@ -434,25 +429,17 @@ export async function followNewThread(
   const [parent] = await tx.select({ mentions: messages.mentions, metadata: messages.metadata }).from(messages).where(eq(messages.id, message.id));
   // Those the message's `@all` reached follow it only if it names them too (messages/mentionAll.ts).
   const named = parent === undefined ? [] : (mentionAllOf(parent.metadata)?.named ?? parent.mentions);
-  const inDirect = await tx
-    .select({ actorId: conversationMembers.actorId })
-    .from(conversations)
-    .innerJoin(threadParent, and(eq(threadParent.id, conversations.parentConversationId), eq(threadParent.kind, "dm")))
-    .innerJoin(conversationMembers, eq(conversationMembers.conversationId, threadParent.id))
-    .where(eq(conversations.id, threadId));
-  await follow(tx, [...new Set([message.senderId, ...named, ...inDirect.map((row) => row.actorId)])], threadId);
+  await follow(tx, [...new Set([message.senderId, ...named])], threadId);
 }
 
 /**
- * The thread `#name:<seq>` or `@handle:<seq>` names, made if the message has none yet. Only the message of a
- * channel or of a direct conversation has a thread: a Task's or a Doc's conversation is one already, and a thread
- * has none of its own.
+ * The thread `#name:<seq>` names, made if the message has none yet. Only the message of a channel has a thread: a
+ * Task's or a Doc's conversation is one already, a thread has none of its own, and a direct conversation has none
+ * (T-669), so `@handle:<seq>` is refused here as `refuseDirectThread` refuses it.
  *
- * Whoever wrote the message, and whoever it named, follow the thread from its
- * start, and under a direct message both of its two, so replies to it reach them, and wake them when they are an
- * agent, without a mention.
- * Safe to race: a message has at most one thread (`uq_thread_per_message`), and
- * the loser of the race uses the winner's.
+ * Whoever wrote the message, and whoever it named, follow the thread from its start, so replies to it reach them,
+ * and wake them when they are an agent, without a mention. Safe to race: a message has at most one thread
+ * (`uq_thread_per_message`), and the loser of the race uses the winner's.
  */
 export async function ensureThread(
   tx: DbTx,
@@ -466,7 +453,8 @@ export async function ensureThread(
 /**
  * The conversation a thread target's thread is under, and the message it is under, whether or not the thread exists
  * yet: refused as `ensureThread` refuses, when the actor does not see that conversation, it has no threads, it is
- * archived, or it has no message of that number.
+ * archived, or it has no message of that number. Only for writing: a direct conversation, which has threads only to
+ * read (T-669), is refused once the caller is known to see it.
  */
 export async function threadRootMessage(
   tx: DbTx,
@@ -477,6 +465,7 @@ export async function threadRootMessage(
   const parent = await findConversation(tx, actorId, parentTarget);
   if (parent === undefined || !isThreadParent(parent.kind)) throw new ConversationNotFoundError(parentText);
   if (parent.archivedAt !== null) throw new ConversationArchivedError(parentText);
+  if (parent.kind === "dm") throw directThreadRefusal(`${parent.target}:${target.seq}`, parent.target);
 
   const [message] = await tx
     .select({ id: messages.id, senderId: messages.senderId })
@@ -486,9 +475,28 @@ export async function threadRootMessage(
   return { parent, message };
 }
 
-/** True for a kind of conversation whose messages have threads: a channel, private or not, or a direct conversation. */
+/**
+ * True for a kind of conversation whose messages may have threads to read: a channel, private or not, or a direct
+ * conversation, whose threads from before T-669 are kept read-only.
+ */
 export function isThreadParent(kind: string): boolean {
   return (THREAD_PARENT_KINDS as readonly string[]).includes(kind);
+}
+
+/** Why nothing is written to a thread under a direct message (T-669), naming the direct conversation to write to instead. */
+export function directThreadRefusal(targetText: string, direct: string): InvalidRequestError {
+  return new InvalidRequestError(
+    `${targetText} would be a thread under a direct message, and direct conversations have no threads: reply in ${direct} itself. Talk that others may need later belongs in a channel, where you call people with @.`,
+  );
+}
+
+/**
+ * Refuses to write to `conversation` when it is a thread under a direct message: those from before T-669 are kept
+ * to read only. Called once the writer is known to see it, so the refusal tells nothing about what it does not see.
+ */
+export function refuseDirectThread(conversation: VisibleConversation, targetText: string): void {
+  if (conversation.kind !== "thread" || conversation.rootKind !== "dm") return;
+  throw directThreadRefusal(targetText, conversation.target.replace(/:\d+$/, ""));
 }
 
 /**

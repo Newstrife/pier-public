@@ -320,10 +320,12 @@ function Stream({
                   working: (seq: number) => threadRunsBySeq.get(seq),
                 }),
             open: trace === undefined ? openThread : undefined,
-            readOnly,
+            // A direct conversation has no threads (T-669): nothing starts one, and one kept from before only opens.
+            readOnly: readOnly || isDm,
             href: (seq) => {
               const listed = listedThreads.get(seq);
               const parentMessage = timeline.data?.messages.find((each) => each.conv_seq === seq);
+              if (isDm && listed === undefined && (parentMessage?.thread_replies ?? 0) === 0) return undefined;
               return resolveChannelThreadHref(seq, listed, {
                 isArchived: readOnly,
                 openChannel: threadParent,
@@ -334,6 +336,7 @@ function Stream({
             copyHref: (seq) => {
               const listed = listedThreads.get(seq);
               const parentMessage = timeline.data?.messages.find((each) => each.conv_seq === seq);
+              if (isDm && listed === undefined && (parentMessage?.thread_replies ?? 0) === 0) return undefined;
               return resolveChannelThreadCopyHref(seq, listed, {
                 isArchived: readOnly,
                 isDm,

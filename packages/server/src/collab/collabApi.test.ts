@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CollabEdgeDto, CollabResponse } from "@pier/shared/protocol";
 
 import type { Database, DbTx } from "../db/client.ts";
-import { createActor, createConversation, createPgliteDatabase, seedWorkspace, type TestActor } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, legacyDirectReply, seedWorkspace, type TestActor } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient, type WebSessionCaller } from "../http/testing.ts";
 
@@ -54,7 +54,9 @@ describe("GET /api/collab", () => {
     ok(await api.send(scout, general, `@${tibo.handle} have a look; \`@${keel.handle}\` is only named`));
     ok(await api.send(scout, `#${secret.name}`, `@${owner.handle} merge it?`));
     const dm = ok(await api.send(scout, `@${tibo.handle}`, { content: "between us", force: true })).message;
-    const reply = ok(await api.send(tibo, `@${scout.handle}:${dm.conv_seq}`, { content: `ok @${scout.handle}`, force: true })).message;
+    // A reply in a thread kept from when direct messages had them (T-669).
+    const kept = await inTx((tx) => legacyDirectReply(tx, dm.conversation_id, dm.conv_seq, { senderId: tibo.id, content: `ok @${scout.handle}`, mentions: [scout.id] }));
+    const reply = { conv_seq: kept.convSeq };
 
     const task = ok(await api.createTask(owner, { title: "collab", assignee: scout.handle, home: null })).task;
     ok(await api.updateTask(scout, task.ref, { status: "in_progress" }));

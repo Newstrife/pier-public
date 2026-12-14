@@ -424,7 +424,7 @@ function EventRow({
       }`}
     >
       {wait ? (
-        <TaskWaitUpdate wait={wait} message={message} expanded={expanded} toggle={toggle} />
+        <TaskWaitUpdate wait={wait} handoff={entry.handoff} message={message} expanded={expanded} toggle={toggle} rowRef={anchor} onResize={onUserBodyResize} />
       ) : (
         <>
           <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">

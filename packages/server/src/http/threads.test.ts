@@ -218,14 +218,15 @@ describe("replying in a thread", () => {
     ]);
   });
 
-  it("refuses a thread under a message that does not exist, in a channel or a DM", async () => {
+  it("refuses a thread under a message that does not exist, and any under a DM", async () => {
     const { owner, agent, channelName } = await seed();
     await say(owner, `@${agent.handle}`, "hello");
 
     const missing = await api.send(owner, `#${channelName}:7`, "anyone?");
     expect([missing.status, missing.error?.message]).toEqual([400, `#${channelName} has no message 7.`]);
     const missingInDirect = await api.send(owner, `@${agent.handle}:7`, "anyone?");
-    expect([missingInDirect.status, missingInDirect.error?.message]).toEqual([400, `@${agent.handle} has no message 7.`]);
+    expect([missingInDirect.status, missingInDirect.error?.code]).toEqual([400, "INVALID_REQUEST"]);
+    expect(missingInDirect.error?.message).toContain("direct conversations have no threads");
     expect((await api.send(owner, `#no-such-channel:1`, "?")).status).toBe(404);
     // Reading a thread nobody has replied in yet finds no conversation: it exists from its first reply.
     const topic = await say(owner, `#${channelName}`, "topic");

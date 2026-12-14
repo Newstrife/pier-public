@@ -178,11 +178,12 @@ export function describeAttachments(where: string, open: () => Promise<Backend>)
       const got = await download(owner, made.body.attachment.path);
       expect([got.status, await got.text()]).toEqual([200, "all quiet"]);
 
-      // The same under a direct message, and once the thread exists the file is kept under it.
+      // Not under a direct message, which has no threads (T-669): the file goes to the conversation itself.
       const { message: direct } = await send(owner, `@${agent.handle}`, "Your notes?");
       const underDirect = await upload(agent, `?to=${encodeURIComponent(`@${owner.handle}:${direct.conv_seq}`)}&name=notes.txt`, Buffer.from("notes"), "text/plain");
-      expect(underDirect.status, JSON.stringify(underDirect.body)).toBe(201);
-      expect(underDirect.body.attachment.conversation_id).toBe(direct.conversation_id);
+      expect(underDirect.code).toBe("INVALID_REQUEST");
+      expect(await threadsUnder(direct.id)).toEqual([]);
+      // Once the thread exists the file is kept under it.
       const inThread = await upload(agent, `?to=${encodeURIComponent(thread)}&name=more.txt`, Buffer.from("more"), "text/plain");
       expect(inThread.body.attachment.conversation_id).toBe(reply.conversation_id);
     });

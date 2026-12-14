@@ -6,6 +6,7 @@
 
 import { expect } from "vitest";
 
+import { legacyDirectReply } from "../packages/server/src/db/testing.ts";
 import type { MessageDto } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
@@ -24,7 +25,7 @@ async function post(api: WebApi, target: string, content: string, token?: string
 
 describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
   it("opens a thread from anywhere on its reply bar, and clears an unread thread from all three places at once", async ({
-    web: { api, browser, server, signIn, workspace },
+    web: { api, browser, database, server, signIn, workspace },
   }) => {
     const { owner, agent } = workspace;
     const channel = `#${workspace.channelName}`;
@@ -34,9 +35,16 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
     const channelThread = `${channel}:${channelRoot.conv_seq}`;
     await post(api, channelThread, "Phones should get 44px.", agent.token);
     const dmRoot = await post(api, dm, "Two things: the token, and the deploy.");
-    // The agent answers in the thread under the owner's message, as it sees it: `@owner:<seq>`.
-    await post(api, `@${owner.handle}:${dmRoot.conv_seq}`, `Read-only scope, @${owner.handle}.`, agent.token);
+    // The agent answered in the thread under the owner's message before direct messages lost their threads (T-669).
+    await database.db.transaction((tx) =>
+      legacyDirectReply(tx, dmRoot.conversation_id, dmRoot.conv_seq, {
+        senderId: agent.id,
+        content: `Read-only scope, @${owner.handle}.`,
+        mentions: [owner.id],
+      }),
+    );
     const dmThread = `${dm}:${dmRoot.conv_seq}`;
+    const dmPlain = await post(api, dm, "No thread under this one.");
 
     const desktop = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
     const page = await desktop.newPage();
@@ -86,11 +94,20 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
 
       // In the direct conversation the bar opens its thread too; then nothing is unread anywhere.
       await page.goto(`${server.url}/${hashForTarget(dm)}`, { waitUntil: "networkidle" });
+      // A direct conversation has no threads (T-669): a message without replies offers none, even on hover.
+      const plainRow = page.locator(`li[data-conv-seq="${dmPlain.conv_seq}"]`);
+      await plainRow.getByText("No thread under this one.").hover();
+      expect(await plainRow.locator("[data-thread-trigger]").count()).toBe(0);
+      expect(await plainRow.getByRole("link", { name: /Reply in thread/ }).count()).toBe(0);
       const dmBar = page.locator(`a[data-reply-bar="${dmRoot.conv_seq}"]`);
       await expect.poll(() => dmBar.getAttribute("data-thread-tone")).toBe("mentioned");
       const dmBox = (await dmBar.boundingBox())!;
       await page.mouse.click(dmBox.x + dmBox.width - 6, dmBox.y + dmBox.height / 2);
-      await page.locator(`section[aria-label^="Thread under message ${dmRoot.conv_seq}"]`).getByText("Read-only scope").waitFor();
+      const dmThreadPane = page.locator(`section[aria-label^="Thread under message ${dmRoot.conv_seq}"]`);
+      await dmThreadPane.getByText("Read-only scope").waitFor();
+      // Kept to read: no composer, and a way back to the conversation itself.
+      expect(await dmThreadPane.getByRole("textbox", { name: "Reply…" }).count()).toBe(0);
+      expect(await dmThreadPane.locator("[data-direct-thread-notice] a").getAttribute("href")).toBe(hashForTarget(dm));
       await expect.poll(async () => (await threadsEntry.textContent())?.replace(/\s+/g, "")).toBe("Threads");
       expect(await dmMark.count()).toBe(0);
       await threadsEntry.click();

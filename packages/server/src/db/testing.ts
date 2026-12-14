@@ -22,6 +22,8 @@ import { generateToken, hashToken, issueActorToken } from "../auth/tokens.ts";
 import { connectDatabase, type Database, type DbPool, type DbTx } from "./client.ts";
 import { MIGRATIONS_FOLDER, migrateDatabase } from "./migrations.ts";
 import * as schema from "./schema.ts";
+import { ensureThreadForMessage } from "../conversations/access.ts";
+import { follow } from "../conversations/readState.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
@@ -420,6 +422,43 @@ export async function setAgentRuntime(db: DbPool, agentId: string, runtime: stri
     .update(schema.actors)
     .set({ runtime, model: model ?? null })
     .where(eq(schema.actors.id, agentId));
+}
+
+/**
+ * A reply in the thread under message `rootSeq` of direct conversation `dmId`, written as T-184 let one be written
+ * until T-669 ended threads under direct messages: the thread is made if it has none yet, with both of the two
+ * following it. For tests of what is kept of such threads, which nobody can write to through the API any more.
+ */
+export async function legacyDirectReply(
+  tx: DbTx,
+  dmId: string,
+  rootSeq: number,
+  reply: { readonly senderId: string; readonly content: string; readonly mentions?: readonly string[] },
+): Promise<{ readonly id: string; readonly conversationId: string; readonly convSeq: number }> {
+  const [rootMessage] = await tx
+    .select({ id: schema.messages.id, senderId: schema.messages.senderId })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, dmId), eq(schema.messages.convSeq, rootSeq)));
+  if (rootMessage === undefined) throw new Error(`No message ${rootSeq} in ${dmId}`);
+  const thread = await ensureThreadForMessage(tx, dmId, rootMessage);
+  if (thread.created) {
+    const two = await tx
+      .select({ actorId: schema.conversationMembers.actorId })
+      .from(schema.conversationMembers)
+      .where(eq(schema.conversationMembers.conversationId, dmId));
+    await follow(tx, two.map((member) => member.actorId), thread.id);
+  }
+  const stored = await appendMessage(tx, {
+    conversationId: thread.id,
+    senderId: reply.senderId,
+    kind: "chat",
+    content: reply.content,
+    mentions: [...(reply.mentions ?? [])],
+    countsUnread: true,
+    breaksFreshness: true,
+  });
+  await follow(tx, [reply.senderId, ...(reply.mentions ?? [])], thread.id);
+  return { id: stored.id, conversationId: thread.id, convSeq: stored.convSeq };
 }
 
 export async function joinConversation(tx: DbTx, conversationId: string, actorId: string): Promise<void> {

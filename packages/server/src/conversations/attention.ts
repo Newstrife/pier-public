@@ -33,7 +33,7 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, conversationMembers, conversations, messages, readStates } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, ForbiddenError, InvalidRequestError } from "../errors.ts";
-import { assertNotArchived, ensureThread, findConversation, parseTarget } from "./access.ts";
+import { assertNotArchived, ensureThread, findConversation, parseTarget, refuseDirectThread } from "./access.ts";
 import { holdCaller, recordChannelChange } from "./channelAdmin.ts";
 import { follow, unfollow } from "./readState.ts";
 
@@ -97,6 +97,9 @@ export async function setWatching(
   if (asAdmin && (await findConversation(tx, caller.id, target))?.id !== conversation.id) throw new ConversationNotFoundError(options.target);
   // Named by its id, a thread passes the check on the target above: the conversation it resolved to decides.
   if (asAdmin && conversation.kind !== "channel" && conversation.kind !== "private") throw adminInChannelsOnly();
+  // A thread under a direct message gets no new replies (T-669): there is nothing to follow there. After the checks
+  // above, so that one who does not see it is told nothing of it.
+  refuseDirectThread(conversation, options.target);
 
   if (conversation.kind === "channel" || conversation.kind === "private") {
     if (subject.kind !== "agent") {

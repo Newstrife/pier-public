@@ -16,9 +16,11 @@ import {
   RUN_CONTEXT_LIMITS,
   type ConversationContextResponse,
   type ConversationRunDto,
+  type ConversationRunTimelineDto,
   type ConversationSessionStarts,
   type ConversationUsageResponse,
   type ConversationUsageSummaryResponse,
+  type ConversationWakeMessageDto,
   type ConversationWakeSourceDto,
   type RunContextDto,
   type UsageValue,
@@ -30,9 +32,12 @@ import { findConversation, parseTarget, type VisibleConversation } from "../conv
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, messages, runners, runs, runTurnUsage, wakeTraces, wakeTraceSources, type ModelTokens } from "../db/schema.ts";
 import { ConversationNotFoundError, ForbiddenError } from "../errors.ts";
+import { isByServer } from "../messages/byServer.ts";
+import { wakeReturnOf } from "../messages/queries.ts";
 import type { RunLogs } from "../runs/runLogs.ts";
 import { costOf, countsOfRun, sumCosts, sumTokens, tokensOf, type UsageColumns } from "./cost.ts";
 import { CURRENT_PRICE_VERSION } from "./prices.ts";
+import { runTimeline, sourceOf, TIMELINE_STEPS, type TimelineTrace } from "./runTimeline.ts";
 
 const usageColumns = {
   priceVersion: runs.priceVersion,
@@ -150,6 +155,7 @@ async function readConversationUsage(tx: DbTx, id: string): Promise<Conversation
         cost: costOf({ counts, byModel: row.usageByModel ?? [] }, row.priceVersion),
         started_by: trace?.startedBy ?? null,
         later_deliveries: trace?.startedBy === undefined ? null : trace.later,
+        timeline: trace?.timeline ?? EMPTY_TIMELINE,
       };
     }),
     more_runs: rows.length > listed.length,
@@ -159,62 +165,86 @@ async function readConversationUsage(tx: DbTx, id: string): Promise<Conversation
 interface RunTraces {
   startedBy?: ConversationWakeSourceDto;
   later: { woke: number; joined: number };
+  timeline: ConversationRunTimelineDto;
 }
 
-const flag = (detail: Readonly<Record<string, unknown>>, name: string): boolean | null => {
-  const value = detail[name];
-  return typeof value === "boolean" ? value : null;
-};
+const EMPTY_TIMELINE: ConversationRunTimelineDto = { deliveries: [], turns: [], trimmed: false };
 
 /**
- * The start and later deliveries of each Run, from what was recorded of it in this conversation. A delivery is
- * counted once, however many messages it carried; a message of another conversation is never named.
+ * The start, later deliveries and turns of each Run, from what was recorded of it in this conversation. A delivery
+ * is counted once, however many messages it carried; a message of another conversation is never named.
  */
 async function tracesOf(tx: DbTx, conversationId: string, runIds: readonly string[]): Promise<Map<string, RunTraces>> {
   const byRun = new Map<string, RunTraces>();
   if (runIds.length === 0) return byRun;
   const found = await tx
-    .select({ id: wakeTraces.id, runId: wakeTraces.runId, step: wakeTraces.step, detail: wakeTraces.detail })
+    .select({
+      id: wakeTraces.id,
+      seq: wakeTraces.seq,
+      at: wakeTraces.at,
+      runId: wakeTraces.runId,
+      step: wakeTraces.step,
+      reason: wakeTraces.reason,
+      deliverySeq: wakeTraces.deliverySeq,
+      turnSeq: wakeTraces.turnSeq,
+      detail: wakeTraces.detail,
+    })
     .from(wakeTraces)
-    .where(
-      and(inArray(wakeTraces.runId, [...runIds]), eq(wakeTraces.conversationId, conversationId), inArray(wakeTraces.step, ["run_started", "delivered"])),
-    );
-  const sources = new Map<string, { id: string; conv_seq: number; author_handle: string | null }[]>();
-  const starts = found.filter((trace) => trace.step === "run_started");
-  if (starts.length > 0) {
+    .where(and(inArray(wakeTraces.runId, [...runIds]), eq(wakeTraces.conversationId, conversationId), inArray(wakeTraces.step, [...TIMELINE_STEPS])));
+  const sources = new Map<string, ConversationWakeMessageDto[]>();
+  const deliveries = found.filter((trace) => trace.step === "run_started" || trace.step === "delivered");
+  for (const chunk of inChunks(deliveries.map((trace) => trace.id))) {
     const named = await tx
-      .select({ traceId: wakeTraceSources.traceId, id: messages.id, seq: messages.convSeq, author: actors.handle })
+      .select({
+        traceId: wakeTraceSources.traceId,
+        id: messages.id,
+        seq: messages.convSeq,
+        author: actors.handle,
+        createdAt: messages.createdAt,
+        kind: messages.kind,
+        metadata: messages.metadata,
+      })
       .from(wakeTraceSources)
       .innerJoin(messages, eq(messages.id, wakeTraceSources.messageId))
       .innerJoin(actors, eq(actors.id, messages.senderId))
-      .where(
-        and(
-          inArray(
-            wakeTraceSources.traceId,
-            starts.map((trace) => trace.id),
-          ),
-          eq(messages.conversationId, conversationId),
-        ),
-      )
+      .where(and(inArray(wakeTraceSources.traceId, chunk), eq(messages.conversationId, conversationId)))
       .orderBy(messages.convSeq);
     for (const source of named) {
       const list = sources.get(source.traceId) ?? [];
-      list.push({ id: source.id, conv_seq: source.seq, author_handle: source.author });
+      const wakeReturn = wakeReturnOf(source);
+      list.push({
+        id: source.id,
+        conv_seq: source.seq,
+        author_handle: source.author,
+        created_at: source.createdAt.toISOString(),
+        kind: source.kind,
+        ...(isByServer(source.metadata) ? { by_server: true as const } : {}),
+        ...(wakeReturn === undefined ? {} : { wake_return: wakeReturn }),
+      });
       sources.set(source.traceId, list);
     }
   }
+  const messagesOf = (traceId: string) => sources.get(traceId) ?? [];
+  const recordsByRun = new Map<string, TimelineTrace[]>();
   for (const trace of found) {
     if (trace.runId === null) continue;
-    const entry = byRun.get(trace.runId) ?? { later: { woke: 0, joined: 0 } };
-    if (trace.step === "run_started") {
-      const retry = trace.detail.retry;
-      entry.startedBy = { messages: sources.get(trace.id) ?? [], from_human: flag(trace.detail, "from_human"), retry: typeof retry === "string" ? retry : null };
-    } else if (flag(trace.detail, "starts_turn") === true) entry.later.woke += 1;
-    else entry.later.joined += 1;
-    byRun.set(trace.runId, entry);
+    recordsByRun.set(trace.runId, [...(recordsByRun.get(trace.runId) ?? []), trace]);
+  }
+  for (const [runId, records] of recordsByRun) {
+    const entry: RunTraces = { later: { woke: 0, joined: 0 }, timeline: runTimeline(records, messagesOf) };
+    for (const trace of records) {
+      if (trace.step === "run_started") entry.startedBy = sourceOf(trace, messagesOf(trace.id));
+      else if (trace.step !== "delivered") continue;
+      else if (trace.detail.starts_turn === true) entry.later.woke += 1;
+      else entry.later.joined += 1;
+    }
+    byRun.set(runId, entry);
   }
   return byRun;
 }
+
+/** Ids for an `IN` list, a few hundred at a time. */
+const inChunks = (ids: readonly string[], size = 500): string[][] => Array.from({ length: Math.ceil(ids.length / size) }, (_, index) => ids.slice(index * size, (index + 1) * size));
 
 /**
  * `GET /api/conversations/:id/usage/context`: what the transcripts of the newest Runs record, by part, asked of

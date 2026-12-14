@@ -290,7 +290,10 @@ export function pierRefTag(
   const ref = parseRef(label);
   // Only a label written as the grammar writes it: `t-12` or `#Dev` stays a prose link.
   const expected = ref === undefined || formatRef(ref) !== label ? undefined : hashForRef(ref, normalizeViewerHandle(options?.myHandle));
-  if (ref !== undefined && expected !== undefined && sameHash(expected, href)) {
+  // Before T-669, `dm:a+b:7` linked to the thread under message 7 (`#/dm/<the other one>:7`): links written then
+  // are still tags.
+  const legacy = ref?.kind === "dm" && ref.reply === undefined && expected !== undefined ? hashForTarget(`${targetFromHash(expected) ?? ""}:${ref.seq}`) : undefined;
+  if (ref !== undefined && expected !== undefined && (sameHash(expected, href) || (legacy !== undefined && sameHash(legacy, href)))) {
     const kind = ref.kind === "task" || ref.kind === "doc" ? ref.kind : ref.kind === "channel" && ref.seq === undefined ? "channel" : "thread";
     return { kind, ref: label };
   }

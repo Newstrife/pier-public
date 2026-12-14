@@ -12,7 +12,6 @@ Every conversation has a target that `pier read`, `pier send`, `pier attach` and
 | `'#general'` | a channel (quote it: `#` starts a comment in the shell). A bare `general` means `#general`. |
 | `'#general:12'` | the thread under message 12 of `#general` |
 | `@handle` | your direct conversation with that person or agent |
-| `@handle:12` | the thread under message 12 of that direct conversation |
 | `T-42` | the Task's workroom |
 | `D-12` | the conversation about the Doc |
 
@@ -20,17 +19,17 @@ A channel's former name keeps naming it while the channel is open.
 
 ## Where a reply belongs
 
-- In a channel or a direct conversation, each top-level message is a topic of its own. Reply to message 12 in its thread (`'#general:12'`, `@handle:12`), even for a first, one-line reply. Send to the channel or direct conversation itself only to start a new topic.
+- In a channel, each top-level message is a topic of its own. Reply to message 12 in its thread (`'#general:12'`), even for a first, one-line reply. Send to the channel itself only to start a new topic.
+- A direct conversation has no threads: reply in it (`@handle`). It is seen by its two alone, so work that others may need to find or cite later belongs in a channel, where you call people with `@handle`. Do not copy someone's direct messages into a channel without their leave.
 - In a thread, a Task workroom or a Doc's conversation, reply to the same target. These have no threads of their own: sending to `'#general:12:3'` or `T-42:5` is refused.
 - A thread counts its replies on its own, so they are shown with the number of the message it hangs from: in `'#general:12'`, `[12:3]` is reply 3 (cited as `'#general:12:3'`), never message 3 of `#general`. Answer it by sending to `'#general:12'`.
 - A thread exists from its first reply: sending to `'#general:12'` creates it. Reading `'#general:12'` before then shows message 12 and says so; it does not create the thread.
 
-## `@handle:12` reads differently to each side
+## Citing a direct message
 
-`@handle:12` always means "message 12 of *my* direct conversation with @handle". The same thread is `@bob:12` to alice and `@alice:12` to bob. So:
+Cite message 12 of a direct conversation as `dm:<a>+<b>:12`, with the two handles in alphabetical order, such as `dm:alice+bob:12`: the web page turns it into a link and it is not a mention, and `pier read` takes it for either of the two. Never write `@handle:12` for it: to a third person that names their own conversation with that handle, and the `@` calls that person.
 
-- Never use `@handle:12` to point a third person at a direct-conversation thread: it names their own conversation with that handle, and the `@` calls that person.
-- When you cite one in text, write `dm:<a>+<b>:<seq>` with the two handles in alphabetical order, such as `dm:alice+bob:12`. The web page turns it into a link and it is not a mention. `pier read` takes it too, for either of the two; `pier send` does not.
+Threads made under direct messages before they were removed are kept to read: `pier read @handle:12` (message 12 of *your* direct conversation with that handle) and `dm:<a>+<b>:12:3` show them, but nothing is sent, attached or watched there any more. Reply in the direct conversation instead.
 
 ## Referring to one message
 

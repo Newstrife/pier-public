@@ -131,14 +131,14 @@ describe("ranking a query", () => {
     expect(ranked("@gone").map((item) => item.kind)).toEqual(["search"]);
   });
 
-  it("opens a thread under a channel or person the list holds", () => {
+  it("opens a thread under a channel the list holds, and none under a person (T-669)", () => {
     expect(ranked("#dev:12")[0]).toMatchObject({ label: "Thread #dev:12", run: { go: hashForTarget("#dev:12") } });
     expect(ranked("#engineering:3")[0]).toMatchObject({ label: "Thread #dev:3" });
-    expect(ranked("@keel:5")[0]).toMatchObject({ label: "Thread @keel:5" });
+    expect(labels(ranked("@keel:5")).some((label) => label.startsWith("Thread"))).toBe(false);
     expect(ranked("#nope:5").map((item) => item.kind)).toEqual(["search"]);
   });
 
-  it("finds a thread's person by handle only, and its channel by a former name only when no channel has that name now", () => {
+  it("finds a thread's channel by a former name only when no channel has that name now", () => {
     const bob = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
     const engineering = "55555555-5555-4555-8555-555555555555";
     const clash = paletteItems({
@@ -147,10 +147,7 @@ describe("ranking a query", () => {
       actors: [{ id: bob, handle: "bob", kind: "human", display_name: "alice", archived_at: null }, ...sources.actors],
     });
     const first = (query: string): PaletteItem | undefined => paletteSections(clash, query, [])[0]?.items[0];
-    expect(first("@alice:12")).toMatchObject({ label: "Thread @alice:12", run: { go: hashForTarget("@alice:12") } });
-    expect(first("@bob:12")).toMatchObject({ label: "Thread @bob:12" });
     expect(first("#engineering:3")).toMatchObject({ label: "Thread #engineering:3" });
-    expect(labels(ranked("@爱丽丝:5")).some((label) => label.startsWith("Thread"))).toBe(false);
   });
 
   it("puts places opened lately first within a tier, then pages, actions, channels, people, Tasks, Docs", () => {

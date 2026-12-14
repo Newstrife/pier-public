@@ -6,7 +6,9 @@ import { arrangeBoard, resolveBoardKeyTarget, stepBoardCard, type BoardColumn, t
 import {
   BOARD_BOOKMARKS_STORAGE_PREFIX,
   columnHolding,
+  FIXED_COLUMNS,
   foldedTaskCount,
+  isFixedColumn,
   initialBookmarks,
   latestOut,
   layOutBoard,
@@ -69,12 +71,19 @@ describe("Board bookmarks", () => {
   it("folds To do, Backlog and Closed into tabs on a wide screen and opens selected columns on the right", () => {
     const columns = board();
     const folded = layOutBoard(columns, "all", { wide: true, out: none });
-    expect(ids(folded.columns)).toEqual(["waiting", "in_progress"]);
+    expect(ids(folded.columns)).toEqual(["requests", "running", "waiting", "in_progress"]);
     expect(ids(folded.bookmarks)).toEqual(["todo", "backlog", "closed"]);
     expect(folded.bookmarks.map(({ cards }) => cards.length)).toEqual([1, 2, 1]);
 
     const out = new Set<BoardColumnId>(["closed", "todo"]);
-    expect(ids(layOutBoard(columns, "all", { wide: true, out }).columns)).toEqual(["waiting", "in_progress", "todo", "closed"]);
+    expect(ids(layOutBoard(columns, "all", { wide: true, out }).columns)).toEqual([
+      "requests",
+      "running",
+      "waiting",
+      "in_progress",
+      "todo",
+      "closed",
+    ]);
   });
 
   it("moves the keyboard only through what is on screen, in screen order", () => {
@@ -87,9 +96,21 @@ describe("Board bookmarks", () => {
     expect(stepBoardCard(layOutBoard(columns, "all", { wide: true, out: none }).columns, "T-2", "right")).toBeUndefined();
   });
 
-  it("shows an empty column that was pulled out, and keeps empty live columns away", () => {
+  it("shows an empty column that was pulled out, and keeps the fixed columns in place whatever they hold", () => {
     const columns = arrangeBoard({ open: [task(1, "in_progress")], closed: [], inbox: [], runs: [] });
-    expect(ids(layOutBoard(columns, "all", { wide: true, out: new Set(["backlog"]) }).columns)).toEqual(["in_progress", "backlog"]);
+    expect(ids(layOutBoard(columns, "all", { wide: true, out: new Set(["backlog"]) }).columns)).toEqual([
+      "requests",
+      "running",
+      "waiting",
+      "in_progress",
+      "backlog",
+    ]);
+    // Empty, partly full, and full: the fixed columns are the same first three each time; Unattended and In progress
+    // come only while they hold a Task.
+    const empty = arrangeBoard({ open: [], closed: [], inbox: [], runs: [] });
+    expect(ids(layOutBoard(empty, "all", { wide: true, out: none }).columns)).toEqual([...FIXED_COLUMNS]);
+    expect(ids(layOutBoard(board(), "all", { wide: true, out: none }).columns).slice(0, 3)).toEqual([...FIXED_COLUMNS]);
+    expect(isFixedColumn("unattended")).toBe(false);
   });
 
   it("leaves a narrow screen and the focus filters as they were", () => {

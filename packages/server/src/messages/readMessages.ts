@@ -161,6 +161,13 @@ async function notFound(tx: DbTx, reader: Actor, target: Target, targetText: str
     .where(and(eq(messages.conversationId, parent.id), eq(messages.convSeq, target.seq)));
   if (message === undefined) return new ConversationNotFoundError(targetText);
   const parentLabel = target.parentId === undefined ? named.text : parent.target;
+  // A direct conversation has no threads (T-669): the message is read, and answered, in the conversation itself.
+  if (parent.kind === "dm") {
+    return new ConversationNotFoundError(
+      targetText,
+      `Message ${target.seq} of ${parentLabel} has no thread, and direct conversations have no threads: the message is in ${parentLabel} itself, and a reply goes there too.`,
+    );
+  }
   return new ConversationNotFoundError(
     targetText,
     `Message ${target.seq} of ${parentLabel} has no replies yet, so ${targetText} has nothing to read. Send to ${targetText} to start its thread.`,

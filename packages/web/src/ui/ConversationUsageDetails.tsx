@@ -1,13 +1,15 @@
 /**
- * The details behind a conversation's usage badge (T-586): what its Runs spent together, how they began, what the
- * transcripts of the newest record by part, and each Run with what started it. Logic and wording live in
- * `usage/conversationUsage.ts`.
+ * The details behind a conversation's usage badge (T-586, T-676), in three views: the timeline of who woke whose
+ * Run (`ConversationTimeline.tsx`), the same as a list in the order things came, and the summary of what the Runs
+ * spent together, how they began, how that compares, what the transcripts of the newest record by part, and each
+ * Run with what started it. A Run picked in the first two shows its details beside them (`ConversationRunPanel.tsx`).
+ * Logic and wording live in `usage/conversationUsage.ts` and `usage/runTimeline.ts`.
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
-import type { ConversationContextResponse, ConversationRunDto } from "@pier/shared/protocol";
+import type { ActorDto, ConversationContextResponse, ConversationPeersResponse, ConversationRunDto, ConversationUsageResponse } from "@pier/shared/protocol";
 
 import { exactCount, lasted } from "../agents/agentDetails.ts";
 import { estimateNote, formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
@@ -16,49 +18,23 @@ import {
   conversationUsageKey,
   laterLine,
   missingLabel,
-  rowText,
   runContextOf,
   startedByLine,
   startLabel,
   startsLine,
   summarizeContext,
   topParts,
-  type ContextRow,
 } from "../usage/conversationUsage.ts";
 import { comparePeers, contextWithin, type PeerComparison } from "../usage/peerAdvice.ts";
-import { ALERT, CHIP, formatTime, RuntimeIcon, TONE } from "./bits.tsx";
+import { chainRows, coverageNotes, sourceKind } from "../usage/runTimeline.ts";
+import { ALERT, CHIP, formatTime, RuntimeIcon, SEGMENT_GROUP, segmentClass, TONE } from "./bits.tsx";
+import { Chain, Rows, RunPanel, START_TONE } from "./ConversationRunPanel.tsx";
+import { ConversationTimeline } from "./ConversationTimeline.tsx";
 import { CostText, NOTE, UsageSummary } from "./UsageSummary.tsx";
-import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
+import { messageOf, useActors, useDisplayTimeZone, useSession } from "./session.ts";
 
 const CHARS_NOTE =
   "Characters of text the transcripts recorded, not tokens: a runtime may send one text to its model many times, or never, and its own system prompt and tool definitions are not recorded.";
-
-const START_TONE: Readonly<Record<string, string>> = { fresh: TONE.amber, fresh_cold: TONE.amber, resumed: TONE.sea };
-
-function Rows({ rows, max = 8 }: { readonly rows: readonly ContextRow[]; readonly max?: number }) {
-  const shown = rows.slice(0, max);
-  const rest = rows.slice(max);
-  return (
-    <ul className="mt-2 space-y-1.5">
-      {shown.map((row) => (
-        <li key={row.key} className="text-xs">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="min-w-0 truncate text-ink-700 dark:text-ink-200" title={row.label}>
-              {row.label}
-            </span>
-            <span className="shrink-0 text-ink-500 tabular-nums dark:text-ink-400" title={`${exactCount(row.chars)} characters`}>
-              {rowText(row)}
-            </span>
-          </div>
-          <div aria-hidden="true" className="mt-0.5 h-1 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-            <div className="h-full rounded-full bg-signal-400" style={{ width: `${Math.max(1, Math.round(row.share * 100))}%` }} />
-          </div>
-        </li>
-      ))}
-      {rest.length > 0 && <li className={NOTE}>and {rest.length} smaller parts</li>}
-    </ul>
-  );
-}
 
 function Composition({ context, error }: { readonly context: ConversationContextResponse | undefined; readonly error: unknown }) {
   if (error !== null && error !== undefined) {
@@ -172,6 +148,14 @@ function RunRow({ run, context }: { readonly run: ConversationRunDto; readonly c
   );
 }
 
+type View = "timeline" | "chain" | "summary";
+
+const VIEWS: readonly { readonly view: View; readonly label: string }[] = [
+  { view: "timeline", label: "Timeline" },
+  { view: "chain", label: "Who woke whom" },
+  { view: "summary", label: "Summary" },
+];
+
 export function ConversationUsageDetails({ conversationId }: { readonly conversationId: string }) {
   const { api } = useSession();
   const usage = useQuery({ queryKey: [...conversationUsageKey(conversationId), "details"], queryFn: () => api.conversationUsage(conversationId) });
@@ -183,20 +167,91 @@ export function ConversationUsageDetails({ conversationId }: { readonly conversa
     staleTime: 60_000,
   });
   const peers = useQuery({ queryKey: [...conversationUsageKey(conversationId), "peers"], queryFn: () => api.conversationPeers(conversationId) });
+  const actors = useActors().data?.actors ?? NO_ACTORS;
+  const [view, setView] = useState<View>("timeline");
+  const [selected, setSelected] = useState<string | null>(null);
   const data = usage.data;
+  const people = useMemo(() => new Set(actors.filter((actor) => actor.kind === "human").map((actor) => actor.handle)), [actors]);
   if (data === undefined) {
     return <p className={`px-4 py-4 ${usage.error === null ? "text-sm text-ink-500" : ALERT}`}>{usage.error === null ? "Loading…" : messageOf(usage.error)}</p>;
   }
-  const composition = context.data === undefined ? undefined : summarizeContext(context.data);
+  const picked = data.runs.find((run) => run.id === selected);
+  const notes = coverageNotes(data);
+  const select = (runId: string) => setSelected((was) => (was === runId ? null : runId));
+  return (
+    <div className="px-3 py-3 sm:px-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className={SEGMENT_GROUP} role="tablist" aria-label="View">
+          {VIEWS.map((one) => (
+            <button key={one.view} type="button" role="tab" aria-selected={view === one.view} onClick={() => setView(one.view)} className={segmentClass(view === one.view)}>
+              {one.label}
+            </button>
+          ))}
+        </div>
+        <p className={`tabular-nums ${NOTE}`}>
+          <CostText cost={data.total.cost} className="font-medium text-ink-800 dark:text-ink-100" /> · {data.total.runs} {data.total.runs === 1 ? "run" : "runs"} · {startsLine(data.starts)}
+        </p>
+      </div>
+      {view === "summary" ? (
+        <Summary data={data} context={context.data} contextError={context.error} peers={peers.data} />
+      ) : (
+        <div className={`mt-3 grid gap-3 ${picked === undefined ? "" : "lg:grid-cols-[minmax(0,1fr)_24rem]"}`}>
+          <div className="min-w-0">
+            {view === "timeline" ? (
+              <ConversationTimeline runs={data.runs} actors={actors} selected={selected} onSelect={select} />
+            ) : (
+              <Chain rows={chainRows(data.runs, actors)} selected={selected} onSelect={select} />
+            )}
+            {notes.length > 0 && (
+              <ul className={`mt-2 space-y-0.5 ${NOTE}`}>
+                {notes.map((note) => (
+                  <li key={note}>{note}</li>
+                ))}
+              </ul>
+            )}
+            {picked === undefined && <p className={`mt-2 ${NOTE}`}>Pick a run, a turn or a delivery to see its details.</p>}
+          </div>
+          {picked !== undefined && (
+            <div className="min-w-0 rounded-lg border border-ink-200 bg-white p-3 lg:sticky lg:top-0 lg:max-h-[calc(var(--app-height,100dvh)-9rem)] lg:self-start lg:overflow-y-auto dark:border-ink-800 dark:bg-ink-950">
+              <RunPanel
+                run={picked}
+                context={context.data}
+                contextError={context.error !== null}
+                kindOf={(message) => sourceKind(message, people)}
+                onClose={() => setSelected(null)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const NO_ACTORS: readonly ActorDto[] = [];
+
+/** What the Runs spent together, how they began, how that compares, what the transcripts record, and each Run. */
+function Summary({
+  data,
+  context,
+  contextError,
+  peers,
+}: {
+  readonly data: ConversationUsageResponse;
+  readonly context: ConversationContextResponse | undefined;
+  readonly contextError: unknown;
+  readonly peers: ConversationPeersResponse | undefined;
+}) {
+  const composition = context === undefined ? undefined : summarizeContext(context);
   const rows = composition?.rows ?? [];
   // The advice compares the last 30 days: what the transcripts record counts only the Runs of that window too.
   const windowed =
-    context.data === undefined || peers.data === undefined
+    context === undefined || peers === undefined
       ? undefined
-      : summarizeContext(contextWithin(context.data, new Map(data.runs.map((run) => [run.id, run.started_at])), peers.data.since, peers.data.current.runs));
-  const comparison = peers.data === undefined ? null : comparePeers(peers.data, windowed);
+      : summarizeContext(contextWithin(context, new Map(data.runs.map((run) => [run.id, run.started_at])), peers.since, peers.current.runs));
+  const comparison = peers === undefined ? null : comparePeers(peers, windowed);
   return (
-    <div className="px-4 py-4">
+    <div className="mx-auto mt-4 max-w-3xl">
       <div className="@container">
         <UsageSummary summary={data.total} />
       </div>
@@ -206,7 +261,7 @@ export function ConversationUsageDetails({ conversationId }: { readonly conversa
         <dt className="text-ink-500 dark:text-ink-400">Turns</dt>
         <dd className="tabular-nums">{data.turns.value === null ? "Not numbered" : `${exactCount(data.turns.value)}${data.turns.status === "partial" ? " (some runs numbered none)" : ""}`}</dd>
         <dt className="text-ink-500 dark:text-ink-400">Largest parts</dt>
-        <dd>{context.error !== null ? "Not available" : context.data === undefined ? "Reading…" : rows.length === 0 ? "Nothing recorded" : topParts(rows)}</dd>
+        <dd>{contextError !== null ? "Not available" : context === undefined ? "Reading…" : rows.length === 0 ? "Nothing recorded" : topParts(rows)}</dd>
       </dl>
       <p className={`mt-2 leading-relaxed ${NOTE}`}>{estimateNote(data.estimate)}</p>
 
@@ -214,7 +269,7 @@ export function ConversationUsageDetails({ conversationId }: { readonly conversa
 
       <section className="mt-5 border-t border-ink-200 pt-4 dark:border-ink-800" aria-label="What the transcripts record">
         <h3 className="text-sm font-semibold">What the transcripts record</h3>
-        <Composition context={context.data} error={context.error} />
+        <Composition context={context} error={contextError} />
       </section>
 
       <section className="mt-5 border-t border-ink-200 pt-4 dark:border-ink-800" aria-label="Runs">
@@ -223,7 +278,7 @@ export function ConversationUsageDetails({ conversationId }: { readonly conversa
         </h3>
         <ul className="mt-2 divide-y divide-ink-100 overflow-hidden rounded-lg border border-ink-200 bg-white dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/70">
           {data.runs.map((run) => (
-            <RunRow key={run.id} run={run} context={context.data} />
+            <RunRow key={run.id} run={run} context={context} />
           ))}
         </ul>
       </section>

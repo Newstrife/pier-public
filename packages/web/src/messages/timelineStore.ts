@@ -497,8 +497,15 @@ export async function applyChange(
     ]).then(() => undefined);
   }
   if (event.type === "inbox:updated") return refresher.refresh({ queryKey: ["inbox"] });
-  // An owner's wake trace views: the stream on `/debug` and any open message trace sidebar.
-  if (event.type === "trace:new") return refresher.refresh({ queryKey: ["debug"] });
+  // An owner's wake trace views: the stream on `/debug` and any open message trace sidebar. And the details of a
+  // conversation's usage (T-676), whose timeline draws deliveries into a Run at work and its turns from these
+  // records: those come without a change of the Run's status. Not the badges, which only count Runs and spend.
+  if (event.type === "trace:new") {
+    return refresher.refresh(
+      { queryKey: ["debug"] },
+      { predicate: (query) => query.queryKey[0] === "conversation-usage" && query.queryKey[2] === "details" },
+    );
+  }
   // Everything that names the channel names it anew: the list of channels (the page then moves to the new name),
   // the inbox, Tasks and Docs kept there. Its open timeline holds the event that records it.
   if (event.type === "channel:renamed") {

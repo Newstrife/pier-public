@@ -35,7 +35,18 @@ import {
 
 import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
-import { assertNotArchived, ensureDirectConversation, findConversation, isRootOfConversation, observable, parseTarget, root, threadRootMessage, visibleTo } from "../conversations/access.ts";
+import {
+  assertNotArchived,
+  ensureDirectConversation,
+  findConversation,
+  isRootOfConversation,
+  observable,
+  parseTarget,
+  refuseDirectThread,
+  root,
+  threadRootMessage,
+  visibleTo,
+} from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { attachments, conversations } from "../db/schema.ts";
@@ -132,6 +143,8 @@ async function uploadTarget(tx: DbTx, uploader: Actor, to: string) {
     (target.type === "thread" ? (await threadRootMessage(tx, uploader.id, target)).parent : undefined);
   if (conversation === undefined) throw new ConversationNotFoundError(to);
   if (conversation.archivedAt !== null) throw new ConversationArchivedError(to);
+  // A thread under a direct message is kept to read only (T-669); what is attached there already still downloads.
+  refuseDirectThread(conversation, to);
   return conversation;
 }
 

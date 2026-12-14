@@ -52,7 +52,7 @@ export function selectMessages(db: DbPool) {
 }
 
 /** The number of the wake whose return the event records (wakes/wakes.ts writes `{ wake, self_wake }`); else undefined. */
-function wakeReturnOf(row: Pick<MessageRow, "kind" | "metadata">): number | undefined {
+export function wakeReturnOf(row: Pick<MessageRow, "kind" | "metadata">): number | undefined {
   const { wake, self_wake: selfWake } = row.metadata;
   return row.kind === "event" && selfWake === true && typeof wake === "number" && Number.isSafeInteger(wake) && wake > 0 ? wake : undefined;
 }

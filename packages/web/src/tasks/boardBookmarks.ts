@@ -12,6 +12,14 @@ export type BookmarkColumnId = (typeof BOOKMARK_COLUMNS)[number];
 export const isBookmarkColumn = (id: BoardColumnId): id is BookmarkColumnId =>
   (BOOKMARK_COLUMNS as readonly BoardColumnId[]).includes(id);
 
+/**
+ * With bookmarks these hold their place even when empty, so the Board does not shift as work moves and an empty one
+ * says it is clear. Unattended and In progress are exceptions to report, so they still come only when they hold a Task.
+ */
+export const FIXED_COLUMNS = ["requests", "running", "waiting"] as const satisfies readonly BoardColumnId[];
+
+export const isFixedColumn = (id: BoardColumnId): boolean => (FIXED_COLUMNS as readonly BoardColumnId[]).includes(id);
+
 /** Tailwind's `lg`: from here the columns share the Board's width, so folding some gives the others room. */
 export const BOOKMARKS_MEDIA_QUERY = "(min-width: 64rem)";
 
@@ -25,7 +33,8 @@ export interface BoardLayout {
 /**
  * What the Board draws. Without bookmarks (a narrow screen, or a focus filter, which shows one column of its own)
  * the columns are those `visibleBoardColumns` gives, Backlog shown when it is out. With them every bookmark column
- * becomes a tab and only those `out` are columns, empty or not, so pulling out an empty one still shows where it is.
+ * becomes a tab and only those `out` are columns, empty or not, so pulling out an empty one still shows where it is;
+ * the fixed columns are always there, and the other live ones only while they hold a Task.
  */
 export function layOutBoard(
   columns: readonly BoardColumn[],
@@ -33,7 +42,7 @@ export function layOutBoard(
   { wide, out }: { readonly wide: boolean; readonly out: ReadonlySet<BoardColumnId> },
 ): BoardLayout {
   if (!wide || focus !== "all") return { columns: visibleBoardColumns(columns, focus, out.has("backlog")), bookmarks: [] };
-  const live = columns.filter(({ id, cards }) => !isBookmarkColumn(id) && cards.length > 0);
+  const live = columns.filter(({ id, cards }) => !isBookmarkColumn(id) && (cards.length > 0 || isFixedColumn(id)));
   const bookmarks = columns.filter(({ id }) => isBookmarkColumn(id));
   const pulled = bookmarks.filter(({ id }) => out.has(id));
   return { columns: [...live, ...pulled], bookmarks };

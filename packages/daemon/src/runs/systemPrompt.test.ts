@@ -45,12 +45,14 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain("Put PRs and checks on the next line.");
   });
 
-  it("asks for a reply to a message in a channel or a direct conversation in the thread under it", () => {
+  it("asks for a reply to a channel's message in the thread under it, and to a direct message in the conversation itself", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });
-    expect(prompt).toContain("`pier send @handle \"text\"` to a direct conversation, where `@handle:12` is the thread under its message 12.");
+    expect(prompt).toContain("`pier send @handle \"text\"` to a direct conversation, which has no threads.");
+    expect(prompt).not.toContain("@handle:12");
     expect(prompt).toContain(
-      "Answer a message in a channel or a direct conversation in its thread, even for a first reply; send to the channel or direct conversation itself only to start a new topic.",
+      "Answer a message in a channel in its thread, even for a first reply; send to the channel itself only to start a new topic.",
     );
+    expect(prompt).toContain("Work others may later cite belongs in a channel; copy no one's direct messages there without leave.");
     expect(prompt).toContain("In a thread, Task, or Doc, reply to the same target.");
   });
 

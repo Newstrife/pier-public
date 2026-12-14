@@ -5,7 +5,7 @@ import type { ArchiveChannelResponse, RefsResponse } from "@pier/shared/protocol
 
 import type { Database, DbTx } from "../db/client.ts";
 import { conversationMembers, conversations, messageReceipts, readStates, tasks } from "../db/schema.ts";
-import { createActor, createConversation, createPgliteDatabase, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, legacyDirectReply, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 
@@ -103,7 +103,8 @@ describe("a message and its thread", () => {
 
   it("reads one direct message the same for both of its two, and for no one else", async () => {
     const root = await say(owner, `@${agent.handle}`, "Which scope?");
-    await say(agent, `@${owner.handle}:${root.conv_seq}`, "Read only.");
+    // A thread kept from when direct messages had them (T-669).
+    await inTx((tx) => legacyDirectReply(tx, root.conversation_id, root.conv_seq, { senderId: agent.id, content: "Read only." }));
     const pair = [owner.handle, agent.handle].toSorted().join("+");
     const ref = `dm:${pair}:${root.conv_seq}:1`;
     await say(owner, `@${agent.handle}`, `As ${ref} says.`);

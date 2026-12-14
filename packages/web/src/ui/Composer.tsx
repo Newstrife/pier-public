@@ -16,6 +16,7 @@ import { EMPTY_DRAFT } from "../messages/drafts.ts";
 import { archivedMentionNotice, channelMentionNotice, mentionedHandles } from "../messages/mention.ts";
 import { randomKey } from "../messages/sendAttempt.ts";
 import { computeComposerMaxHeightPx } from "../pwa/viewport.ts";
+import { hashForTarget } from "../routeHash.ts";
 import { AttachButton } from "./Attachments.tsx";
 import { ALERT, formatTime, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { DraftFiles } from "./DraftFiles.tsx";
@@ -333,11 +334,14 @@ export function ArchivedComposerNotice({
   legacyDraftKey,
   archivedAt,
   isThread = false,
+  directParent,
 }: {
   readonly draftKey: string;
   readonly legacyDraftKey?: string | undefined;
   readonly archivedAt?: string | null | undefined;
   readonly isThread?: boolean | undefined;
+  /** Set for a thread kept under a direct message (T-669), which nothing is written to: the conversation to reply in. */
+  readonly directParent?: string | undefined;
 }) {
   const { drafts } = useSession();
   const legacyKey = legacyDraftKey !== undefined && legacyDraftKey !== draftKey ? legacyDraftKey : undefined;
@@ -362,7 +366,9 @@ export function ArchivedComposerNotice({
       {text !== "" && (
         <div className="space-y-1.5 rounded-lg bg-white p-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-ink-700 dark:text-ink-300">Unsent draft kept from before archiving</span>
+            <span className="font-medium text-ink-700 dark:text-ink-300">
+              {directParent === undefined ? "Unsent draft kept from before archiving" : "Unsent draft"}
+            </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -416,10 +422,19 @@ export function ArchivedComposerNotice({
           </pre>
         </div>
       )}
-      <p className="text-center">
-        {isThread ? "This thread is in an archived channel." : "This channel is archived."}
-        {archivedAt != null && archivedAt !== "" ? ` Archived ${formatTime(archivedAt)}.` : ""} History is read-only.
-      </p>
+      {directParent === undefined ? (
+        <p className="text-center">
+          {isThread ? "This thread is in an archived channel." : "This channel is archived."}
+          {archivedAt != null && archivedAt !== "" ? ` Archived ${formatTime(archivedAt)}.` : ""} History is read-only.
+        </p>
+      ) : (
+        <p data-direct-thread-notice className="text-center">
+          Direct messages no longer have threads; this one is kept to read.{" "}
+          <a href={hashForTarget(directParent)} className="font-medium text-ink-800 underline dark:text-ink-200">
+            Reply in {directParent}
+          </a>
+        </p>
+      )}
     </div>
   );
 }

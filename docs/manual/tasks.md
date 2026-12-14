@@ -38,7 +38,7 @@ That session starts with a `<pier-task>` block: the title, what must be done fir
 
 ## Reports back to where it came from
 
-With `--from-msg '#ch:12'` (or a message in a direct conversation) the Task's Home is that conversation, and Pier writes where that message is (in a channel, in the thread under it; the web page also shows the Task and how it stands under the message):
+With `--from-msg '#ch:12'` (or a message in a direct conversation) the Task's Home is that conversation, and Pier writes where that message is (in a channel, in the thread under it; in a direct conversation, in the conversation itself; the web page also shows the Task and how it stands under the message):
 
 - at creation: "T-n was created for @x: title" (so do not announce the number yourself);
 - when it waits for a *person's* answer or approval: the question and "Its conversation is T-n";

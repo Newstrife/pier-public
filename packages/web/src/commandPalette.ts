@@ -241,22 +241,23 @@ const KIND_ORDER: Readonly<Record<PaletteItemKind, number>> = {
 
 /**
  * Entries opened by their full reference: `T-n` and `D-n` (from the list when it holds them, else bare), and a thread
- * `#channel:12` or `@handle:12` under a channel or person the list holds. A channel or person on its own is never made up.
+ * `#channel:12` under a channel the list holds. A channel on its own is never made up. A direct conversation has no
+ * threads to open this way (T-669): one kept from before opens from its message.
  */
 function directItems(query: string, byId: ReadonlyMap<string, PaletteItem>, items: readonly PaletteItem[]): PaletteItem[] {
   const trimmed = query.trim();
   if (TASK_REF_PATTERN.test(trimmed)) return [byId.get(taskKey(trimmed)) ?? taskItem({ ref: trimmed })];
   if (DOC_REF_PATTERN.test(trimmed)) return [byId.get(docKey(trimmed)) ?? docItem({ ref: trimmed })];
-  const thread = /^([#@])([^\s:#@]+):([1-9]\d{0,14})$/.exec(trimmed);
+  const thread = /^#([^\s:#@]+):([1-9]\d{0,14})$/.exec(trimmed);
   if (thread === null) return [];
-  const [, sigil, name, seq] = thread;
-  const kind = sigil === "#" ? "channel" : "dm";
+  const [, name, seq] = thread;
+  const kind = "channel";
   const folded = foldForMatch(name ?? "");
   const listed = items.filter((item) => item.kind === kind);
-  // A channel's name or a person's handle first; then a channel's former name. A display name never stands for a handle.
+  // A channel's name first; then a channel's former name.
   const parent =
     listed.find((item) => foldForMatch(item.label.slice(1)) === folded) ??
-    (kind === "channel" ? listed.find((item) => item.terms.some((term) => foldForMatch(term.replace(/^#/, "")) === folded)) : undefined);
+    listed.find((item) => item.terms.some((term) => foldForMatch(term.replace(/^#/, "")) === folded));
   if (parent === undefined || !("go" in parent.run)) return [];
   const target = `${parent.label}:${seq}`;
   return [{ id: `thread:${target}`, kind, label: `Thread ${target}`, terms: [], run: { go: hashForTarget(target) } }];

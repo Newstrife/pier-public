@@ -748,17 +748,17 @@ describe("what the server announces", () => {
     expect([asked, stale()]).toEqual([[], []]);
   });
 
-  it("a new wake trace: every debug stream or message trace held, and nothing else", async () => {
+  it("a new wake trace: every debug stream or message trace held, a conversation's usage details, and nothing else", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
     const stale = invalidated(queries, "inbox", "runs", "tasks");
-    const held = [["debug", "traces"], ["debug", "message", "m-1"]];
+    const held = [["debug", "traces"], ["debug", "message", "m-1"], ["conversation-usage", "c-1", "details"], ["conversation-usage", "c-1", "summary"]];
     for (const key of held) queries.setQueryData(key, "fresh");
     asked.length = 0;
 
     await applyChange(api, queries, { type: "trace:new" });
 
-    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, false]);
     expect([asked, stale()]).toEqual([[], []]);
   });
 

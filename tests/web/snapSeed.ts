@@ -31,6 +31,8 @@ export interface SnapWorld {
      * follow-up whose brief names one: the Links view's chain (T-591).
      */
     readonly plan: string;
+    /** An agent asks another to review a plan and gets a long answer, then the owner approves the merge (T-677). */
+    readonly handoff: string;
   };
   readonly doc: string;
   /** The phone app's route Doc: the plan's chain and its follow-up are labelled `outcome=<it>` (T-593). */
@@ -300,6 +302,41 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
   ).doc.ref;
   for (const ref of [plan, reminders, push, header, followUp]) await api("PATCH", `/api/tasks/${ref}`, { labels: { outcome: route } });
 
+  // A plan review between two agents, then the owner's approval (T-677): a long Markdown answer and its request.
+  const handoff = await task("Draw who woke whom in the usage timeline", keel.handle);
+  await api("PATCH", `/api/tasks/${handoff}`, { status: "in_progress" }, keel.token);
+  const planSeq = (await post(handoff, "TL;DR: the usage API needs two read-only fields per Run to draw the chain; no table, no migration.", keel.token)).message.conv_seq;
+  await api("PATCH", `/api/tasks/${handoff}`, {
+    status: "waiting",
+    waiting_on: "answer",
+    waiting_for: secondAgent.handle,
+    waiting_note: `Please review the plan in ${handoff}:${planSeq}: two read-only fields on each Run of the usage API (\`deliveries\`, \`turns_at\`) to draw who woke whom. Reply 'ok' if it holds; otherwise say what to cut.`,
+  }, keel.token);
+  const readHandoff = (token?: string) => api("GET", `/api/conversations/${encodeURIComponent(handoff)}/messages?limit=50`, undefined, token);
+  await readHandoff(secondAgent.token);
+  await api("POST", `/api/tasks/${handoff}/answer`, {
+    answer: [
+      "TL;DR: Agreed on read-only `deliveries`, `turns_at` and source times in `/usage`; start after the three changes below.",
+      "",
+      "The counts alone cannot rebuild the 34 deliveries in T-2. Keep one click to open the timeline and one more for a Run's detail, with no settings.",
+      "",
+      "1. Draw each arrow from the message on its author's lane, and drop the fallback that guesses the sender from a Run's lifetime.",
+      "2. Connect the receiving end to the Run's delivery. To reach a turn, reuse `turnsGiven` from `wakeTraces.ts` and pair starts and ends by `turn_seq`.",
+      "3. Keep `created_at` and `kind`, and reuse `MessageDto.wake_return` and `by_server` (see `messages/queries.ts`).",
+      "",
+      "Accept it with those examples and with missing records: a Run whose start expired still shows its later deliveries.",
+    ].join("\n"),
+  }, secondAgent.token);
+  await post(handoff, "Changed the plan as marlow asked; the timeline is drawn from the author's lane.", keel.token);
+  await api("PATCH", `/api/tasks/${handoff}`, {
+    status: "waiting",
+    waiting_on: "approval",
+    waiting_for: owner.handle,
+    waiting_note: "May I merge PR #412 (the usage timeline)? Approve and I merge it; it has no migration.",
+  }, keel.token);
+  await readHandoff();
+  await api("POST", `/api/tasks/${handoff}/approve`, { note: "Yes, and **keep the old list** one more week in `Summary`." });
+
   // Others have read the channel, so receipts show.
   for (const reader of [keel, secondAgent]) {
     await api("GET", `/api/conversations/${encodeURIComponent(channel)}/messages?limit=50`, undefined, reader.token);
@@ -327,5 +364,5 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     });
   });
 
-  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions, plan }, doc, route };
+  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions, plan, handoff }, doc, route };
 }

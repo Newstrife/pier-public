@@ -39,7 +39,7 @@ describe("how Runs began", () => {
   });
 
   it("names what started a Run, and says so when that is no longer recorded", () => {
-    const messages = [1, 2, 3, 4, 5].map((seq) => ({ id: `${seq}`, conv_seq: seq, author_handle: "alice" }));
+    const messages = [1, 2, 3, 4, 5].map((seq) => ({ id: `${seq}`, conv_seq: seq, author_handle: "alice", created_at: "2026-12-14T08:00:00.000Z", kind: "chat" as const }));
     expect(startedByLine({ started_by: { messages: messages.slice(0, 1), from_human: true, retry: null } })).toBe("Started by #1 by alice");
     expect(startedByLine({ started_by: { messages, from_human: true, retry: "failed" } })).toBe(
       "Started by #1 by alice, #2 by alice, #3 by alice and 2 more (a failed turn done again)",

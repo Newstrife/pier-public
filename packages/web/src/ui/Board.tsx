@@ -30,7 +30,7 @@ import {
   type BoardFocus,
   type HomeFilterValue,
 } from "../tasks/board.ts";
-import { columnHolding, foldedTaskCount, isBookmarkColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
+import { columnHolding, foldedTaskCount, isBookmarkColumn, isFixedColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
 import { outcomeLine, outcomeOptionLabel, outcomeOptions, outcomeSummary } from "../tasks/outcome.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { BackLink, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
@@ -418,19 +418,27 @@ export function Board({ taskRef, outcome }: { readonly taskRef?: string | undefi
       ? `Nothing here needs attention. ${folded === 1 ? "1 Task is" : `${folded} Tasks are`} in the folded columns above.`
       : outcome !== undefined ? `No Task is labelled outcome=${outcome}.`
       : hasDropdownFilters ? "No Task matches these filters." : "No Tasks yet.";
+  // The fixed columns stay on a wide Board, so when all of them are clear the reason is said above them.
+  const quietBoardNote =
+    layout !== undefined &&
+    layout.bookmarks.length > 0 &&
+    layout.columns.every((column) => column.cards.length === 0) &&
+    (folded > 0 || hasDropdownFilters);
   const strip = layout !== undefined && layout.bookmarks.length > 0 && (
     <BoardBookmarkStrip bookmarks={layout.bookmarks} out={out} closedNote={closedNote} onToggle={bookmarks.toggle} />
   );
 
   const renderColumn = (column: BoardColumn, stacked: boolean) => {
     const { id } = column;
-    const fold = wide && outcome === undefined && effectiveFocus === "all" && isBookmarkColumn(id) ? () => bookmarks.toggle(id) : undefined;
+    const tabbed = wide && outcome === undefined && effectiveFocus === "all";
+    const fold = tabbed && isBookmarkColumn(id) ? () => bookmarks.toggle(id) : undefined;
     return (
       <Column
         key={column.id}
         column={column}
         singleColumn={layout?.columns.length === 1 && layout.bookmarks.length === 0}
         stacked={stacked}
+        keepPlace={tabbed && isFixedColumn(id)}
         onFold={fold}
         me={me}
         agents={agents}
@@ -549,7 +557,8 @@ export function Board({ taskRef, outcome }: { readonly taskRef?: string | undefi
           />
           {layout !== undefined && closed.data !== undefined ? (
             <TaskSidebarContext value={openCardFromClick}>
-              <div className="flex min-h-0 flex-1">
+              <div className="flex min-h-0 flex-1 flex-col">
+                {quietBoardNote && <p className="shrink-0 px-3 pt-2.5 text-sm text-ink-500 sm:px-4 dark:text-ink-300">{emptyBoard}</p>}
                 <div
                   data-board-scroller
                   ref={boardScroller}

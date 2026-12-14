@@ -444,6 +444,9 @@ export function Thread({
           archivedAt={effectiveArchivedAt}
           isThread
         />
+      ) : isDm ? (
+        /* A direct conversation has no threads (T-669): one kept from before is read, and its unread cleared, but not written to. */
+        <ArchivedComposerNotice draftKey={addresses.draftKey} legacyDraftKey={legacyThreadDraftKey} isThread directParent={channel} />
       ) : (
         /* Files go to the channel: a thread is seen by exactly those who see it, and may not exist before this reply. */
         <Composer

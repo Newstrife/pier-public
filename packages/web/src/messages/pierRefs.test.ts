@@ -205,6 +205,8 @@ describe("pierRefs remark plugin", () => {
     expect(pierRefTag("#/dm/other", "@tibo")).toBeUndefined();
     expect(pierRefTag("#/c/tibo", "@tibo")).toBeUndefined();
     expect(pierRefTag("https://example.com", "@tibo")).toBeUndefined();
+    // Since T-669 a direct message is linked in its conversation; links to the thread under it, as before, still count.
+    expect(pierRefTag("#/dm/pick?m=110", "dm:carol+pick:110", { myHandle: "carol" })).toEqual({ kind: "thread", ref: "dm:carol+pick:110" });
     expect(pierRefTag("#/dm/pick%3A110", "dm:carol+pick:110", { myHandle: "carol" })).toEqual({
       kind: "thread",
       ref: "dm:carol+pick:110",
@@ -393,11 +395,11 @@ describe("pierRefs remark plugin", () => {
     );
 
     expect(refs).toEqual([
-      { href: "#/dm/pick%3A110", ref: "dm:carol+pick:110", className: INLINE_REF_TAG, text: "dm:carol+pick:110" },
-      { href: "#/dm/bighead%3A42", ref: "dm:bighead+carol:42", className: INLINE_REF_TAG, text: "dm:bighead+carol:42" },
-      { href: "#/dm/v50%3A7", ref: "dm:carol+v50:7", className: INLINE_REF_TAG, text: "dm:carol+v50:7" },
-      { href: "#/dm/pick%3A110", ref: "dm:carol+pick:110", className: INLINE_REF_TAG, text: "dm:carol+pick:110" },
-      { href: "#/dm/ops-2%3A9", ref: "dm:carol+ops-2:9", className: INLINE_REF_TAG, text: "dm:carol+ops-2:9" },
+      { href: "#/dm/pick?m=110", ref: "dm:carol+pick:110", className: INLINE_REF_TAG, text: "dm:carol+pick:110" },
+      { href: "#/dm/bighead?m=42", ref: "dm:bighead+carol:42", className: INLINE_REF_TAG, text: "dm:bighead+carol:42" },
+      { href: "#/dm/v50?m=7", ref: "dm:carol+v50:7", className: INLINE_REF_TAG, text: "dm:carol+v50:7" },
+      { href: "#/dm/pick?m=110", ref: "dm:carol+pick:110", className: INLINE_REF_TAG, text: "dm:carol+pick:110" },
+      { href: "#/dm/ops-2?m=9", ref: "dm:carol+ops-2:9", className: INLINE_REF_TAG, text: "dm:carol+ops-2:9" },
     ]);
     expect(html).toContain("</a> [2]，");
     expect(html).toContain("</a>: we agreed.");
@@ -456,7 +458,7 @@ describe("pierRefs remark plugin", () => {
     expect(html).toContain("echo dm:carol+pick:110");
     expect([...html.matchAll(/data-pier-ref="dm:carol\+pick:110"/g)]).toHaveLength(1);
     expect(html).toContain(
-      `Prose <a href="#/dm/pick%3A110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a> links normally.`,
+      `Prose <a href="#/dm/pick?m=110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a> links normally.`,
     );
   });
 
@@ -488,7 +490,7 @@ describe("pierRefs remark plugin", () => {
     );
 
     expect(html).toContain(
-      `<a href="#/dm/pick%3A110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a> [2] `,
+      `<a href="#/dm/pick?m=110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a> [2] `,
     );
     const mentionMatches = [...html.matchAll(/data-pier-mention="([^"]+)" data-finger-trigger="([^"]+)"/g)].map(
       ([, kind, handle]) => ({ kind, handle }),

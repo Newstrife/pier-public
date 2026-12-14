@@ -4,7 +4,7 @@
  * the server from the model each Run's runtime named and the price list the Run was stamped with when it started.
  */
 
-import type { ConversationDto, RunStatus } from "./index.ts";
+import type { ConversationDto, MessageKind, RunStatus } from "./index.ts";
 
 /** Runs that started in the last 24 hours, the last 7 days, or at any time. */
 export const USAGE_PERIODS = ["24h", "7d", "all"] as const;
@@ -264,10 +264,23 @@ export interface ConversationSessionStarts {
   readonly unknown: number;
 }
 
+/** A message that led to a Run or to a delivery into it, with what tells who said it and when. */
+export interface ConversationWakeMessageDto {
+  readonly id: string;
+  readonly conv_seq: number;
+  readonly author_handle: string | null;
+  readonly created_at: string;
+  readonly kind: MessageKind;
+  /** The server wrote it on its own, such as a pull request's result, under the name of the Task's assignee (`MessageDto.by_server`). */
+  readonly by_server?: true | undefined;
+  /** The event of an agent's own wake coming back: the wake's number (`MessageDto.wake_return`). */
+  readonly wake_return?: number | undefined;
+}
+
 /** What led to a Run, or to a delivery into it, from the records of what messages led to (kept for a week). */
 export interface ConversationWakeSourceDto {
   /** The messages it answered, oldest first; those the caller cannot see are left out. */
-  readonly messages: readonly { readonly id: string; readonly conv_seq: number; readonly author_handle: string | null }[];
+  readonly messages: readonly ConversationWakeMessageDto[];
   readonly from_human: boolean | null;
   /** Set when it was a turn done again after one failed. */
   readonly retry: string | null;
@@ -297,6 +310,45 @@ export interface ConversationRunDto {
    * idle Run, `joined` went into a turn already at work. Null when its start is no longer recorded.
    */
   readonly later_deliveries: { readonly woke: number; readonly joined: number } | null;
+  /** Its deliveries and turns as they happened, from the same records; empty lists when none is recorded any more. */
+  readonly timeline: ConversationRunTimelineDto;
+}
+
+/** How many of a Run's deliveries, and of its turns, `ConversationRunDto.timeline` lists at most: the newest. */
+export const CONVERSATION_RUN_TIMELINE_LISTED = 200;
+
+/** One turn of a Run, paired from its start and end records; either may be missing (not recorded, or kept no longer). */
+export interface ConversationRunTurnDto {
+  /** Its number, where the daemon numbered it. */
+  readonly seq: number | null;
+  readonly started_at: string | null;
+  /** Null while it is at work, or when its end was not recorded. */
+  readonly ended_at: string | null;
+  /** `ok`, `error` or `aborted`, as its end said. */
+  readonly outcome: string | null;
+}
+
+/** One delivery into a Run: the one that started it, or a later one. */
+export interface ConversationRunDeliveryDto {
+  readonly at: string;
+  readonly started_run: boolean;
+  /** For a later one: whether the Run was at rest when it came (it then began a turn). Not which turn took it in. */
+  readonly starts_turn: boolean | null;
+  /**
+   * The index in `turns` of the turn that was given it: the first of the Run's turns to end after it whose end
+   * reported it delivered. Null while none has, or when that turn is not listed.
+   */
+  readonly turn: number | null;
+  readonly source: ConversationWakeSourceDto;
+}
+
+export interface ConversationRunTimelineDto {
+  /** Oldest first. */
+  readonly deliveries: readonly ConversationRunDeliveryDto[];
+  /** Oldest first. */
+  readonly turns: readonly ConversationRunTurnDto[];
+  /** True when older deliveries or turns than those listed are recorded. */
+  readonly trimmed: boolean;
 }
 
 /** How many Runs `GET /api/conversations/:id/usage` lists at most, newest first. */

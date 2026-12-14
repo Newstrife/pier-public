@@ -919,7 +919,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await page.locator("[data-header-thread-work]").click();
       await page.locator(`section[aria-label="Thread under message ${rootMsg.message.conv_seq} of #pier-dogfooding"]`).waitFor();
       await page.getByRole("button", { name: "Close the thread" }).click();
-      await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await page.locator('section[aria-label="Details of #pier-dogfooding"]').waitFor();
       await page.getByRole("button", { name: "Close channel details" }).click();
       await page.getByRole("link", { name: "Back to all conversations" }).click();

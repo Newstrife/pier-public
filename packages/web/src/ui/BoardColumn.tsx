@@ -18,11 +18,24 @@ const ICON_TONE: Record<BoardColumnId, string> = {
   closed: "text-emerald-700 dark:text-emerald-300",
 };
 
+/** What an empty list says: that the column is clear, not that something failed to load. */
+const EMPTY_TEXT: Record<BoardColumnId, string> = {
+  requests: "All clear. Nothing waits on you.",
+  running: "No agent is at work right now.",
+  waiting: "Nothing is waiting.",
+  unattended: "Every Task has a follow-up.",
+  in_progress: "Nothing in progress.",
+  todo: "Nothing to start.",
+  backlog: "The backlog is empty.",
+  closed: "Nothing closed here.",
+};
+
 /** Each group has a separately scrollable list, even when two groups share a column. */
 export function Column({
   column,
   singleColumn,
   stacked,
+  keepPlace = false,
   onFold,
   me,
   agents,
@@ -40,6 +53,8 @@ export function Column({
   readonly column: BoardColumn;
   readonly singleColumn: boolean;
   readonly stacked: boolean;
+  /** Keep the column's full width while it is empty, as the Board's fixed columns do on a wide screen. */
+  readonly keepPlace?: boolean;
   readonly onFold?: (() => void) | undefined;
   readonly me: MeResponse["actor"];
   readonly agents: ReadonlySet<string>;
@@ -55,8 +70,9 @@ export function Column({
   onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
 }) {
   const titleId = `board-column-${column.id}`;
-  const layout = boardColumnLayout({ id: column.id, singleColumn, empty: column.cards.length === 0 && !onFold, hasNote: note !== undefined });
-  const classes = boardColumnClasses(layout, column.id, stacked);
+  const empty = column.cards.length === 0;
+  const layout = boardColumnLayout({ id: column.id, singleColumn, empty: empty && !onFold && !keepPlace, hasNote: note !== undefined });
+  const classes = boardColumnClasses(layout, column.id, stacked, empty);
   const requests = column.id === "requests";
   return (
     <section
@@ -114,9 +130,18 @@ export function Column({
             onOpenReply={onOpenReply}
           />
         ))}
-        {column.cards.length === 0 && (
-          <li className="py-6 text-center text-xs text-ink-500 dark:text-ink-300">
-            Nothing here
+        {empty && (
+          <li className="flex flex-col items-center gap-2 px-4 py-8 text-center text-xs text-ink-500 dark:text-ink-400">
+            <span
+              className={`flex size-8 items-center justify-center rounded-full ${
+                requests
+                  ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  : "bg-ink-100 text-ink-400 dark:bg-ink-800 dark:text-ink-400"
+              }`}
+            >
+              <BoardIcon name={requests ? "closed" : column.id} className="size-4" />
+            </span>
+            {EMPTY_TEXT[column.id]}
           </li>
         )}
       </ul>

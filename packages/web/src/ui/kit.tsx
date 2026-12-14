@@ -296,6 +296,11 @@ function DialogBody({ children }: { readonly children: ReactNode }) {
 }
 
 /** A modal sheet centered over the workspace, dismissed by Escape, the backdrop, or its Close button. */
+const DEFAULT_POPUP =
+  "max-h-[min(36rem,calc(var(--app-height,100dvh)-1.5rem-var(--safe-top)-var(--safe-bottom)))] max-w-lg sm:max-h-[min(38rem,calc(var(--app-height,100dvh)-2rem))]";
+const WIDE_POPUP =
+  "h-[calc(var(--app-height,100dvh)-1.5rem-var(--safe-top)-var(--safe-bottom))] max-w-[min(120rem,100%)] sm:h-[calc(var(--app-height,100dvh)-2rem)]";
+
 export function ModalDialog({
   open,
   onClose,
@@ -304,10 +309,13 @@ export function ModalDialog({
   actions,
   initialFocus,
   finalFocus,
+  size = "default",
   children,
 }: {
   readonly open: boolean;
   onClose(): void;
+  /** `wide`: nearly the whole window, for a large canvas such as a timeline; the whole screen on a phone. */
+  readonly size?: "default" | "wide";
   readonly title: ReactNode;
   readonly subtitle?: ReactNode;
   readonly actions?: ReactNode;
@@ -329,7 +337,7 @@ export function ModalDialog({
             aria-modal="true"
             initialFocus={initialFocus}
             finalFocus={finalFocus}
-            className={`${SURFACE} flex max-h-[min(36rem,calc(var(--app-height,100dvh)-1.5rem-var(--safe-top)-var(--safe-bottom)))] w-full max-w-lg flex-col overflow-hidden transition-[scale,opacity] duration-150 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0 sm:max-h-[min(38rem,calc(var(--app-height,100dvh)-2rem))]`}
+            className={`${SURFACE} flex w-full flex-col overflow-hidden transition-[scale,opacity] duration-150 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0 ${size === "wide" ? WIDE_POPUP : DEFAULT_POPUP}`}
           >
             <header className="flex shrink-0 items-start justify-between gap-3 border-b border-ink-200 px-4 py-3 dark:border-ink-700/80">
               <div className="min-w-0 flex-1">

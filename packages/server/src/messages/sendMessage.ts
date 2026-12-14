@@ -24,7 +24,17 @@ import { and, asc, eq, gt, inArray, ne, notInArray } from "drizzle-orm";
 import { missingTldr, tldrRefusal, type MessageDto, type SendMessageBody, type SendMessageResponse } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
-import { assertNotArchived, ensureDirectConversation, ensureThread, findConversation, parseTarget, root, visibleTo } from "../conversations/access.ts";
+import {
+  assertNotArchived,
+  directThreadRefusal,
+  ensureDirectConversation,
+  ensureThread,
+  findConversation,
+  parseTarget,
+  refuseDirectThread,
+  root,
+  visibleTo,
+} from "../conversations/access.ts";
 import { follow, isFollowedByChoice, lastReadSeq, notFollowing } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
@@ -100,6 +110,8 @@ export async function sendMessage(
   const run = sender.run === undefined ? undefined : await holdRunLive(tx, sender.run.id);
 
   const reply = threadOfReply(targetText, sender.handle);
+  // A direct conversation has no threads to send to (T-669): a cited reply under one points to the conversation.
+  if (reply?.thread.startsWith("@") === true) throw directThreadRefusal(targetText, reply.thread.replace(/:\d+$/, ""));
   if (reply !== undefined) {
     throw new InvalidRequestError(
       `${targetText} is reply ${reply.seq} in the thread ${reply.thread}, and a reply has no thread of its own: send to '${reply.thread}'.`,
@@ -112,6 +124,8 @@ export async function sendMessage(
   const conversation = await findConversation(tx, sender.id, target);
   if (conversation === undefined) throw new ConversationNotFoundError(targetText);
   if (conversation.archivedAt !== null) throw new ConversationArchivedError(targetText);
+  // Named by its id, a thread under a direct message passes `ensureThread`: the conversation it resolved to decides.
+  refuseDirectThread(conversation, targetText);
 
   // The owner's mention may put those it names in the channel, which is then recorded there too (mentionJoins.ts).
   // `@all` names nobody: it reaches the channel's members (mentionAll.ts).

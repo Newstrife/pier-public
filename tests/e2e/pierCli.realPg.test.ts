@@ -22,6 +22,7 @@ import { recordRuntimeModels } from "../../packages/server/src/admin.ts";
 import {
   createActor,
   createRealPgDatabase,
+  legacyDirectReply,
   readStatesOf,
   seedWorkspace,
   setRunStatus,
@@ -667,14 +668,20 @@ describe("pier, used by an agent inside a Run", () => {
       expect.stringContaining(`${thread}:2 is reply 2 in the thread ${thread}, and a reply has no thread of its own: send to '${thread}'.`),
     ]);
 
-    // The same for a direct conversation's thread, cited with both handles: to the agent its thread is `@<owner>:<n>`.
+    // A direct conversation has no threads (T-669): replying under its message is refused, pointing to the conversation.
     const topic = sentSeq((await asOwner(["send", `@${workspace.agent.handle}`, "A question for you."])).stdout);
-    await asOwner(["send", `@${workspace.agent.handle}:${topic}`, "Take your time."]);
+    expect(await asOwner(["send", `@${workspace.agent.handle}:${topic}`, "Take your time."])).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(`direct conversations have no threads: reply in @${workspace.agent.handle} itself.`),
+    });
+    // A reply in a thread kept from before, cited with both handles, reads; sending to it points to the conversation.
+    const dmId = (JSON.parse((await asOwner(["read", `@${workspace.agent.handle}`, "--json"])).stdout) as { conversation: { id: string } }).conversation.id;
+    await database.db.transaction((tx) => legacyDirectReply(tx, dmId, topic, { senderId: workspace.owner.id, content: "Take your time." }));
     const dm = `dm:${[workspace.agent.handle, workspace.owner.handle].toSorted().join("+")}:${topic}:1`;
     expect(await asAgent(["read", dm])).toMatchObject({ code: 0, stdout: expect.stringContaining(`[${topic}:1] ${owner}  `) });
     expect(await asAgent(["send", dm, "--force", "Lost?"])).toMatchObject({
       code: 1,
-      stderr: expect.stringContaining(`${dm} is reply 1 in the thread ${owner}:${topic}, and a reply has no thread of its own: send to '${owner}:${topic}'.`),
+      stderr: expect.stringContaining(`direct conversations have no threads: reply in ${owner} itself.`),
     });
   });
 

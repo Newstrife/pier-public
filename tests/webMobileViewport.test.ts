@@ -689,7 +689,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
       // 12. Agent details (SidePane shell + Overview, Runs, Usage, and Memory tabs on 375x812)
       await page.goto(`${server.url}/${hashForTarget(dmTarget)}`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       const agentDetailsPane = page.locator(`section[aria-label="Details of @${workspace.agent.handle}"]`);
       // The loading shell also has a Back link. Measure the one that stays when the tabs arrive.
       const overviewTab = agentDetailsPane.getByRole("tab", { name: "Overview" });
@@ -798,7 +798,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await expect.poll(async () => (await page.locator("[data-side-pane]").textContent()) ?? "").toContain("/ 3 at work · 0 / 2 Task");
 
       await page.goto(`${server.url}/${hashForTarget(dmTarget)}`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       const desktopDetailsPane = page.locator(`section[aria-label="Details of @${workspace.agent.handle}"]`);
       await desktopDetailsPane.waitFor();
       const nowSection = desktopDetailsPane.locator('section[aria-label="Current work"]');
@@ -1527,7 +1527,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(headerUnreadBox).not.toBeNull();
       expect(headerUnreadBox!.height).toBeLessThanOrEqual(22);
       expect(Math.abs(headerUnreadBox!.height - desktopTaskChipBox!.height)).toBeLessThanOrEqual(1);
-      const desktopDetailsBox = await page.getByRole("button", { name: "Details" }).boundingBox();
+      const desktopDetailsBox = await page.getByRole("button", { name: "Details", exact: true }).boundingBox();
       expect(desktopDetailsBox?.height).toBeGreaterThanOrEqual(24);
       expect(desktopDetailsBox?.height).toBeLessThanOrEqual(30);
 
@@ -1538,7 +1538,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await page.getByRole("menuitem", { name: "Copy thread link" }).count()).toBe(1);
       await page.keyboard.press("Escape");
 
-      await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       const detailsThreadsSection = page.locator('section[aria-label="Threads"]');
       await detailsThreadsSection.waitFor();
       const listedThreadSeqs = (await detailsThreadsSection.locator("a[data-channel-thread-item]").evaluateAll((els) =>
@@ -1619,7 +1619,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(mHeaderUnreadBox).not.toBeNull();
       expect(mHeaderUnreadBox!.height).toBeLessThanOrEqual(22);
       expect(Math.abs(mHeaderUnreadBox!.height - mobileTaskChipBox!.height)).toBeLessThanOrEqual(1);
-      const mobileDetailsBox = await mPage.getByRole("button", { name: "Details" }).boundingBox();
+      const mobileDetailsBox = await mPage.getByRole("button", { name: "Details", exact: true }).boundingBox();
       expect(mobileDetailsBox?.height).toBeGreaterThanOrEqual(24);
       expect(mobileDetailsBox?.height).toBeLessThanOrEqual(30);
       const channelCheck = (await mPage.evaluate(INSPECT_VIEWPORT_SCRIPT)) as ViewportCheckResult;
@@ -2519,7 +2519,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       const mNav = mPage.locator('nav[aria-label="Conversations"]');
 
       await mPage.goto(`${server.url}/#/c/vault-t97`, { waitUntil: "networkidle" });
-      await mPage.getByRole("button", { name: "Details" }).click();
+      await mPage.getByRole("button", { name: "Details", exact: true }).click();
       const detailsPinBtn = mPage.getByRole("button", { name: "Pin #vault-t97" });
       await detailsPinBtn.waitFor();
       const pinBox = await detailsPinBtn.boundingBox();
@@ -2544,7 +2544,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
       // Unpin from Details on mobile and verify `Pinned` collapses away cleanly.
       await mNav.locator("#sidebar-section-pinned a[href=\"#/c/vault-t97\"]").click();
-      await mPage.getByRole("button", { name: "Details" }).click();
+      await mPage.getByRole("button", { name: "Details", exact: true }).click();
       await mPage.getByRole("button", { name: "Unpin #vault-t97" }).click();
       await mPage.getByRole("button", { name: "Pin #vault-t97" }).waitFor();
       await mPage.getByRole("button", { name: "Close channel details" }).click();

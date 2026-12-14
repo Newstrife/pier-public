@@ -51,6 +51,7 @@ export function ConversationUsageBadge({ conversationId, className = "" }: { rea
         open={open}
         onClose={() => setOpen(false)}
         finalFocus={() => (buttonRef.current?.isConnected === true ? buttonRef.current : true)}
+        size="wide"
         title="Agents' usage here"
         subtitle="Every Run started for this conversation, by any agent."
       >

@@ -5,7 +5,7 @@ import type { DocResponse, LinkNodeDto, LinksResponse, LinkTaskNodeDto, TaskDto 
 
 import type { Database } from "../db/client.ts";
 import * as schema from "../db/schema.ts";
-import { createActor, createConversation, createRealPgDatabase, sayPrResult, seedWorkspace, type RealPgDatabase, type TestActor, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createRealPgDatabase, legacyDirectReply, sayPrResult, seedWorkspace, type RealPgDatabase, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 
@@ -157,8 +157,10 @@ describe("GET /api/links", () => {
     expect(edge(thread, fromChannel.ref, fromWorkroom.ref)?.relations).toEqual(["made_from"]);
     expect([taskAt(thread, fromChannel.ref).depth, taskAt(thread, fromWorkroom.ref).depth]).toEqual([1, 2]);
 
-    // Under a direct message, the Task made from it reports in the conversation: the thread is only where it came from.
-    await say(`@${agent.handle}:${direct}`, "a reply");
+    // Under a direct message, the Task made from it reports in the conversation: a thread kept there from before
+    // T-669 is only where it came from.
+    const dmId = ok(await api.read(owner, `@${agent.handle}`)).conversation.id;
+    await database.db.transaction((tx) => legacyDirectReply(tx, dmId, direct, { senderId: owner.id, content: "a reply" }));
     const dmThread = ok(await api.links(owner, `@${agent.handle}:${direct}`));
     expect(edge(dmThread, dmThread.center, fromDirect.ref)?.relations).toEqual(["made_from"]);
   });

@@ -22,6 +22,7 @@ import {
 } from "../time.ts";
 import { parseReleaseAnnouncement, type ReleaseAnnouncement } from "./releaseAnnouncement.ts";
 import { parseProjection, type ParsedProjection } from "./taskCard.ts";
+import { pairHandoffs, type Handoff } from "./handoff.ts";
 import { parseTaskWait, type TaskWait } from "./taskWait.ts";
 
 /** Messages of one sender this close together are shown under one name. */
@@ -62,6 +63,8 @@ export interface EventEntry {
   readonly message: MessageDto;
   readonly release?: ReleaseAnnouncement | undefined;
   readonly wait?: TaskWait | undefined;
+  /** The request this reply answers, or the reply this request got, when both are loaded. */
+  readonly handoff?: Handoff | undefined;
   readonly failure?: "retrying" | "stopped" | undefined;
 }
 
@@ -428,6 +431,12 @@ export function buildTimelineItems(
     }
   }
 
+  const handoffs = pairHandoffs(
+    messages
+      .filter((message) => message.kind === "event" && message.by_server !== true)
+      .map((message) => ({ seq: message.conv_seq, handle: message.sender_handle, at: message.created_at, wait: parseTaskWait(message.content), content: message.content })),
+  );
+
   const items: TimelineItem[] = [];
   let pendingGroup: { entries: ActivityEntry[]; startsNew: boolean; dayDivider: string | undefined } | undefined;
 
@@ -520,7 +529,8 @@ export function buildTimelineItems(
       : undefined;
     const wait = message.by_server ? undefined : parseTaskWait(message.content, adjacent);
     const release = parseReleaseAnnouncement(message, options.tasksByRef);
-    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content), wait, release };
+    const handoff = wait === undefined ? undefined : handoffs.get(message.conv_seq);
+    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content), wait, handoff, release };
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
     // and so does what the server said went live: it is news, and opening the conversation reads it. Keep Task requests and
     // replies visible too, including answers from older servers that we can only show verbatim.

@@ -153,7 +153,8 @@ export interface ConversationDto {
    * How the caller addresses this conversation: `#name` for an open channel, `@handle`
    * of the other participant for a DM, `T-42` for a Task's workroom, `#name:12`
    * for the thread under message 12 of an open channel, `@handle:12` (the other
-   * participant again) for the thread under message 12 of a DM, the id for anything else
+   * participant again) for a thread kept read-only under message 12 of a DM (none are made
+   * since T-669), the id for anything else
    * (including archived channels and threads under archived channels).
    */
   readonly target: string;

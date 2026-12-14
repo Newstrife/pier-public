@@ -40,6 +40,9 @@ describe("boardColumnLayout", () => {
       expect(list).toContain(top);
       expect(list).toContain(bottom);
     }
+    // An empty list is a dashed outline, the same in every column, Waiting on you included.
+    expect(boardColumnClasses("full", "requests", false, true).list).toContain("border-dashed");
+    expect(boardColumnClasses("full", "requests", false, true).list).not.toContain("bg-signal");
     const unattended = boardColumnClasses("full", "unattended", false).list;
     expect(unattended).toContain(bottom);
     expect(unattended).not.toContain(top);

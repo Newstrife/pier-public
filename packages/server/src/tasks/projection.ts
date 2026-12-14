@@ -5,7 +5,9 @@
  * in a channel, its reports go into the thread under that message (made if it
  * has none yet, with the message's writer following it), keeping the channel
  * free for topics while whoever asked reads the outcome with the discussion
- * (docs/DESIGN.md §4.2). Elsewhere they go into the message's own conversation.
+ * (docs/DESIGN.md §4.2). Elsewhere they go into the message's own conversation, except that a message in a thread
+ * kept from when direct messages had them reports into the direct conversation: such a thread takes nothing new
+ * (T-669). The Task still names that message as where it came from.
  *
  * Each report is a new `projection` message. Nothing is edited in place, so a
  * client that fetches "everything after n" never misses one.
@@ -51,6 +53,7 @@ export async function findOrigin(tx: DbTx, originMessageId: string | null): Prom
       kind: conversations.kind,
       archivedAt: conversations.archivedAt,
       rootArchivedAt: root.archivedAt,
+      rootKind: root.kind,
     })
     .from(messages)
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
@@ -72,6 +75,7 @@ export async function findOrigin(tx: DbTx, originMessageId: string | null): Prom
       ...(thread.created ? { createdThread: { id: origin.messageId, senderId: origin.senderId } } : {}),
     };
   }
+  if (origin.kind === "thread" && origin.rootKind === "dm") return { conversationId: origin.rootId, lockIds: [origin.rootId] };
   return {
     conversationId: origin.conversationId,
     lockIds: origin.kind === "thread" ? [origin.conversationId, origin.rootId] : [origin.conversationId],

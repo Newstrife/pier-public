@@ -100,8 +100,16 @@ describe("a conversation's usage", () => {
     ]);
     const first = usage.runs[1];
     expect(first?.agent_handle).toBe(workspace.agent.handle);
-    expect(first?.started_by).toEqual({ messages: [{ id: messageId, conv_seq: 1, author_handle: workspace.owner.handle }], from_human: true, retry: null });
+    const source = { id: messageId, conv_seq: 1, author_handle: workspace.owner.handle, created_at: said.body.message?.created_at, kind: "chat" };
+    expect(first?.started_by).toEqual({ messages: [source], from_human: true, retry: null });
     expect(first?.later_deliveries).toEqual({ woke: 1, joined: 1 });
+    expect(first?.timeline.deliveries.map((one) => [one.started_run, one.starts_turn, one.source.messages.length])).toEqual([
+      [true, null, 1],
+      [false, true, 1],
+      [false, false, 0],
+    ]);
+    expect(first?.timeline.turns).toEqual([{ seq: 1, started_at: null, ended_at: expect.any(String), outcome: null }]);
+    expect(usage.runs[0]?.timeline).toEqual({ deliveries: [], turns: [], trimmed: false });
     // Nothing recorded of how the others began: unknown, not none.
     expect(usage.runs[0]?.started_by).toBeNull();
     expect(usage.runs[0]?.later_deliveries).toBeNull();

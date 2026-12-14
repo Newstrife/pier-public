@@ -117,16 +117,15 @@ ${MCP_HELP}
                                  Outside a Run, the daemon's as this machine's runner last reported it to the server
 
 A target is a channel (general or '#general'), '#general:12' for the thread under
-message 12 of #general, @handle for a direct conversation, @handle:12 for the thread
-under its message 12, T-<number> for a Task's workroom, D-<number> for a Doc's
-conversation, or a conversation id. In a shell, quote '#general': an unquoted #
-starts a comment.
+message 12 of #general, @handle for a direct conversation, T-<number> for a Task's
+workroom, D-<number> for a Doc's conversation, or a conversation id. In a shell,
+quote '#general': an unquoted # starts a comment.
 
 To reply in a thread, send to it: pier send '#general:12' "..." starts the thread
 under message 12 if it has none yet. Whoever wrote that message hears of the
-replies, as does everyone who replied in the thread or was mentioned there. In a
-thread under a direct message, such as @keel:12, both of you hear of every reply
-until one of you stops following it (pier watch @keel:12 --off).
+replies, as does everyone who replied in the thread or was mentioned there. A
+direct conversation has no threads: reply in it (pier send @keel "..."). Threads
+made under direct messages before that, such as @keel:12, can still be read.
 
 An @handle in a message's text mentions that person or agent; one inside backticks,
 a code block or a > quote does not.

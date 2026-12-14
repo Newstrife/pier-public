@@ -428,7 +428,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await expect.poll(() => threadPane.count()).toBe(0);
 
       // 5. Channel Details & DM Agent Details also close via Esc and restore focus to their Details buttons.
-      await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       const channelDetails = page.locator(`section[aria-label="Details of ${channel}"]`);
       await channelDetails.waitFor();
       await page.locator(`header h1:has-text("${channel.slice(1)}")`).click();
@@ -437,7 +437,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       expect(await activeElementText(page)).toBe("Details");
 
       await page.goto(`${server.url}/${hashForTarget(dmTarget)}`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       const agentDetails = page.locator(`section[aria-label="Details of ${dmTarget}"]`);
       await agentDetails.waitFor();
       await agentDetails.getByRole("tab", { name: "Usage" }).click();

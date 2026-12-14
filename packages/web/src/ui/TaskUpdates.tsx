@@ -1,4 +1,4 @@
-import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 
@@ -6,12 +6,13 @@ import { groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEn
 import { Markdown } from "../messages/Markdown.tsx";
 import type { ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { projectionLabel, showsLiveStatus } from "../messages/taskCard.ts";
+import type { Handoff, HandoffEnd } from "../messages/handoff.ts";
 import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { formatFullDateTime } from "../time.ts";
 import { Icon, PierMark } from "./bits.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
-import { MessageTime } from "./MessageBody.tsx";
+import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 
 /** A reader opening a report at the bottom wants to read from its start, even if it is taller than the screen. */
@@ -337,21 +338,112 @@ const WAIT_ICONS = {
   declined: "close",
 } as const;
 
+/** The surface of a request or reply, matching the waiting card above the conversation. */
+const HANDOFF_SURFACE = {
+  request: "bg-ink-50 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700/60",
+  answered: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
+  approved: "bg-emerald-50/50 ring-emerald-700/20 dark:bg-emerald-950/25 dark:ring-emerald-400/25",
+  declined: "bg-red-50/50 ring-red-700/20 dark:bg-red-950/25 dark:ring-red-400/25",
+} as const;
+
+/** Scroll the other end of a handoff into view and flash it, when it is on the page. */
+function revealMessage(from: Element, seq: number): void {
+  const row = from.closest("ol, ul")?.querySelector<HTMLElement>(`[data-conv-seq="${seq}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  row.removeAttribute("data-handoff-flash");
+  void row.offsetWidth;
+  row.setAttribute("data-handoff-flash", "true");
+  window.setTimeout(() => row.removeAttribute("data-handoff-flash"), 1_600);
+}
+
+function HandoffJump({ end, children, className = "" }: { readonly end: HandoffEnd; readonly children: ReactNode; readonly className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={(event) => revealMessage(event.currentTarget, end.seq)}
+      title={`Go to [${end.seq}] · ${formatFullDateTime(end.at)}`}
+      className={`cursor-pointer rounded text-left outline-signal-500 hover:text-ink-900 focus-visible:outline-2 focus-visible:outline-solid dark:hover:text-white ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** What a reply answers, quoted on one line above it. */
+function RepliesTo({ request }: { readonly request: HandoffEnd }) {
+  return (
+    <HandoffJump end={request} className="mb-1.5 flex w-full min-w-0 items-baseline gap-1.5 border-l-2 border-ink-300 pl-2 text-xs text-ink-500 dark:border-ink-600 dark:text-ink-400">
+      <span className="shrink-0 font-medium text-ink-600 dark:text-ink-300">@{request.handle}</span>
+      <span className="min-w-0 truncate">{request.excerpt || "asked"}</span>
+      <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums">[{request.seq}]</span>
+    </HandoffJump>
+  );
+}
+
+const REPLY_VERB = { answered: "Answered", approved: "Approved", declined: "Declined" } as const;
+
+/** Under a request: who replied, how soon, and a way there. */
+function RepliedBy({ reply, askedAt }: { readonly reply: HandoffEnd; readonly askedAt: string }) {
+  const verb = reply.kind === "approved" || reply.kind === "declined" ? REPLY_VERB[reply.kind] : REPLY_VERB.answered;
+  const minutes = Math.max(0, Math.round((Date.parse(reply.at) - Date.parse(askedAt)) / 60_000));
+  const after = minutes < 1 ? "within a minute" : minutes < 60 ? `${minutes} min later` : `${Math.round(minutes / 60)} h later`;
+  return (
+    <HandoffJump end={reply} className="mt-1.5 inline-flex items-center gap-1 text-xs text-ink-500 dark:text-ink-400">
+      <Icon name={reply.kind === "declined" ? "close" : "check"} className={`size-3.5 ${reply.kind === "declined" ? "text-red-700 dark:text-red-300" : "text-emerald-700 dark:text-emerald-400"}`} />
+      <span>
+        {verb} by <span className="font-medium text-ink-700 dark:text-ink-200">@{reply.handle}</span> {after}
+      </span>
+      <span className="font-mono text-[11px] tabular-nums">[{reply.seq}] ↓</span>
+    </HandoffJump>
+  );
+}
+
 /** Only the live request above the conversation accepts input. These are its historical events. */
-export function TaskWaitUpdate({ wait, message, expanded, toggle }: {
+export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRef, onResize }: {
   readonly wait: TaskWait;
+  readonly handoff: Handoff | undefined;
   readonly message: MessageDto;
   readonly expanded: boolean;
   readonly toggle: () => void;
+  readonly rowRef: RefObject<HTMLLIElement | null>;
+  readonly onResize: () => void;
 }) {
   const { kind, questions, answers, text, transition } = wait;
   const icon = WAIT_ICONS[kind];
+  const request = handoff?.request;
+  const reply = handoff?.reply;
+  const isReply = kind === "answered" || kind === "approved" || kind === "declined";
   const heading = (
     <>
       <span className="font-semibold text-ink-800 dark:text-ink-200">@{message.sender_handle}</span>{" "}
       <span className={kind === "approved" ? DONE_TEXT : kind === "declined" ? "text-red-700 dark:text-red-300" : ""}>{wait.action}</span>
+      {request && kind === "answered" && (
+        <>
+          {" "}
+          <span className="font-semibold text-ink-800 dark:text-ink-200">@{request.handle}</span>
+        </>
+      )}
     </>
   );
+  const showText = (!questions || expanded) && text !== "";
+  // Waiting on something outside Pier is a note, not a handoff: it stays a plain row.
+  const card = kind !== "external";
+  const surface = isReply ? HANDOFF_SURFACE[kind] : HANDOFF_SURFACE.request;
+  const body = (
+    <>
+      {request && <RepliesTo request={request} />}
+      {answers && <AnswerList answers={answers} />}
+      {showText && (
+        <div className={`mt-0.5 font-reading text-sm ${isReply ? "text-ink-900 dark:text-ink-100" : "text-ink-800 dark:text-ink-200"}`}>
+          <CollapsibleMessageBody text={text} mentions={undefined} collapsible rowRef={rowRef} onUserResize={onResize} />
+        </div>
+      )}
+      {questions && expanded && <EarlierQuestions questions={questions} />}
+      {reply && <RepliedBy reply={reply} askedAt={message.created_at} />}
+    </>
+  );
+  const hasBody = request !== undefined || answers !== undefined || showText || (questions !== undefined && expanded) || reply !== undefined;
   return (
     <>
       <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-0.5 text-ink-500 dark:text-ink-300">
@@ -379,11 +471,7 @@ export function TaskWaitUpdate({ wait, message, expanded, toggle }: {
           </div>
           <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
         </div>
-        {answers && <AnswerList answers={answers} />}
-        {(!questions || expanded) && text && (
-          <p className={`mt-0.5 font-reading text-sm whitespace-pre-wrap ${kind === "answered" ? ANSWER_TEXT : "text-ink-800 dark:text-ink-200"}`}>{text}</p>
-        )}
-        {questions && expanded && <EarlierQuestions questions={questions} />}
+        {hasBody && (card ? <div className={`mt-1.5 max-w-3xl rounded-lg px-3 py-2 ring-1 ${surface}`}>{body}</div> : body)}
       </div>
     </>
   );

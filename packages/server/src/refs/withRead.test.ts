@@ -5,7 +5,7 @@ import type { ArchiveChannelResponse, ReadMessagesResponse, RefsResponse } from 
 
 import type { Database, DbTx } from "../db/client.ts";
 import { conversations, readStates, tasks } from "../db/schema.ts";
-import { createActor, createConversation, createPgliteDatabase, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, legacyDirectReply, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { readMessages } from "../messages/readMessages.ts";
@@ -256,7 +256,8 @@ describe("refs=new with a read of a Doc or a thread", () => {
     expect(await listed(owner, thread, "?unread=true&refs=new")).toEqual([0, []]);
 
     const direct = await say(owner, `@${agent.handle}`, "A question.");
-    await say(agent, `@${owner.handle}:${direct.conv_seq}`, "An answer.");
+    // A thread kept from when direct messages had them (T-669).
+    await inTx((tx) => legacyDirectReply(tx, direct.conversation_id, direct.conv_seq, { senderId: agent.id, content: "An answer." }));
     const pair = [owner.handle, agent.handle].map((handle) => handle.toLowerCase()).toSorted().join("+");
     const asked = await read(agent, `@${owner.handle}:${direct.conv_seq}`, "?refs=all");
     expect([asked.refs?.ref, asked.refs?.message?.conv_seq]).toEqual([`dm:${pair}:${direct.conv_seq}`, direct.conv_seq]);

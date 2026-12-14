@@ -9,8 +9,8 @@ import type { AttachmentResponse } from "@pier/shared/protocol";
 
 import { diskStore } from "../attachments/store.ts";
 import type { Database, DbTx } from "../db/client.ts";
-import { conversations, messageReceipts, readStates } from "../db/schema.ts";
-import { createActor, createPgliteDatabase, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
+import { attachments, conversations, messageReceipts, readStates } from "../db/schema.ts";
+import { createActor, createPgliteDatabase, legacyDirectReply, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
 import { findNeeds } from "../runs/wake.ts";
 import { createApp } from "./app.ts";
 import { apiClient, type ApiClient } from "./testing.ts";
@@ -60,6 +60,12 @@ async function say(actor: TestActor, target: string, content: string) {
   return sent.body.message;
 }
 
+/** A reply under a direct message, as could be written until T-669 ended threads under direct messages. */
+async function legacyReply(actor: TestActor, root: { readonly conversation_id: string; readonly conv_seq: number }, content: string) {
+  const stored = await inTx((tx) => legacyDirectReply(tx, root.conversation_id, root.conv_seq, { senderId: actor.id, content }));
+  return { conversation_id: stored.conversationId, conv_seq: stored.convSeq };
+}
+
 function pageHeaders(caller: object): Record<string, string> | undefined {
   if (!("cookie" in caller)) return undefined;
   const signedIn = caller as { cookie: string; sessionKey: string; host?: string; origin?: string };
@@ -82,7 +88,7 @@ describe("the owner looking on at two agents' direct conversation", () => {
   it("reads it and its threads in the web page, read-only, waking nobody and marking nothing", async () => {
     const first = await say(scout, `@${tibo.handle}`, "Can you review T-1?");
     const dmId = first.conversation_id;
-    const reply = await say(tibo, `@${scout.handle}:${first.conv_seq}`, "Looking now.");
+    const reply = await legacyReply(tibo, first, "Looking now.");
     const unanswered = await say(tibo, `@${scout.handle}`, "Also: the docs.");
     const pair = [scout.handle, tibo.handle].toSorted();
 
@@ -129,7 +135,7 @@ describe("the owner looking on at two agents' direct conversation", () => {
   it("writes nothing there, and gives nothing to the owner's token or to a third agent", async () => {
     const first = await say(scout, `@${tibo.handle}`, "Private to us two.");
     const dmId = first.conversation_id;
-    const reply = await say(tibo, `@${scout.handle}:${first.conv_seq}`, "Agreed.");
+    const reply = await legacyReply(tibo, first, "Agreed.");
     const before = await sideEffects();
 
     const sent = await api.send(page, dmId, { content: "Owner here." });
@@ -165,8 +171,16 @@ describe("the owner looking on at two agents' direct conversation", () => {
       return ((await response.json()) as AttachmentResponse).attachment.path;
     };
     const inDm = await upload(`@${tibo.handle}`);
-    await say(tibo, `@${scout.handle}:${first.conv_seq}`, "Seen.");
-    const inThread = await upload(`@${tibo.handle}:${first.conv_seq}`);
+    // One attached in a thread under a direct message before T-669; none can be any more.
+    const thread = await legacyReply(tibo, first, "Seen.");
+    const refused = await app.request(`/api/attachments?to=${encodeURIComponent(`@${tibo.handle}:${first.conv_seq}`)}&name=shot.png`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${scout.token}`, "content-type": "image/png" },
+      body: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    });
+    expect(refused.status).toBe(400);
+    const inThread = await upload(`@${tibo.handle}`);
+    await database.db.update(attachments).set({ conversationId: thread.conversation_id }).where(eq(attachments.id, inThread.split("/")[3] ?? ""));
     const task = await api.createTask(scout, { title: "Fix the screenshot", home: `@${tibo.handle}` });
     expect(task.status).toBe(201);
     const inTask = await upload(task.body.task.ref);

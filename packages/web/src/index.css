@@ -1135,3 +1135,13 @@ th[data-doc-highlighted="true"] {
     border-top-width: 1px;
   }
 }
+
+/* The other end of a Task's request or reply, just jumped to (T-677). */
+@keyframes handoff-flash {
+  from {
+    background-color: color-mix(in oklab, var(--color-signal-200) 70%, transparent);
+  }
+}
+li[data-handoff-flash="true"] {
+  animation: handoff-flash 1.6s ease-out;
+}

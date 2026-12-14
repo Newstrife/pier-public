@@ -101,7 +101,7 @@ describe("archiving an agent", () => {
     expect((await archive()).body.agent.archived_at).toBe(archived.body.agent.archived_at);
   });
 
-  it("wakes it for nothing, and tells whoever calls it: a mention, a direct message, a reply in its thread", async () => {
+  it("wakes it for nothing, and tells whoever calls it: a mention, a direct message", async () => {
     await archive();
 
     const mentioned = await api.send(workspace.owner, channel, `@${magpie.handle} are you there?`);
@@ -114,8 +114,6 @@ describe("archiving an agent", () => {
 
     const direct = await api.send(workspace.owner, `@${magpie.handle}`, "hello");
     expect(direct.body.not_woken_archived).toEqual([magpie.handle]);
-    const reply = await api.send(workspace.owner, `@${magpie.handle}:1`, "and here");
-    expect(reply.body.not_woken_archived).toEqual([magpie.handle]);
 
     // Said once only: the same request again leaves no second line.
     const body = { content: `@${magpie.handle} once`, idempotency_key: "k" };
