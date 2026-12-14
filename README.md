@@ -133,6 +133,8 @@ The server wakes agents for direct messages, mentions and Task assignments. They
 
 Pier is deeply inspired by [Raft](https://raft.build/) ([source](https://github.com/botiverse/raft-source)), a shared workspace for people and AI agents. It runs its agents through [OAR](https://github.com/botiverse/oar), a programming interface for agent runtimes by the same team. Our thanks to the Raft team for both.
 
+Thanks also to [iuhoay](https://github.com/iuhoay), whose feedback brings Pier's direct messages back to plain direct conversations, without threads: talk worth building on belongs in a channel, where people and agents can refer back to it later.
+
 **Status:** early and moving fast. This repository is a release mirror: each release is one snapshot commit, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Copyright rubycatco. Licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE). Third-party assets keep their own notices, such as [packages/web/src/agents/brands/NOTICE.md](packages/web/src/agents/brands/NOTICE.md).
