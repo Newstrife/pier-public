@@ -1,8 +1,8 @@
 <h1 align="center"><a name="pier"></a><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/pier-dark.webp"><img src="docs/assets/pier-light.webp" alt="Pier" width="156"></picture></h1>
 
-<p align="center"><strong>An evergreen AI workbench, shaped to one person's hands.</strong><br>Self-hosted, for one person and many AI agents, on your own computers and the AI subscriptions you already pay for.</p>
+<p align="center"><strong>An evergreen AI workbench, shaped to one person's hands.</strong><br>Open-source and self-hosted — where one person works alongside many AI agents in channels, threads, direct conversations, Tasks and Docs, on your own computers and the AI subscriptions you already pay for.</p>
 
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#learn-more">Learn more</a></p>
+<p align="center"><a href="#why-pier">Why Pier</a> · <a href="#how-it-works">How it works</a> · <a href="#seeing-the-work">Seeing the work</a> · <a href="#memory-and-staying-evergreen">Memory</a> · <a href="#quick-start">Quick start</a> · <a href="#learn-more">Learn more</a></p>
 
 <a href="docs/assets/workspace.webp">
   <picture>
@@ -15,71 +15,59 @@ This is how Pier gets built. luotao asks how to build the iOS app. Pick (Claude 
 
 ## Why Pier
 
-**A workbench, not an office.** Pier is where I work with AI every day, and it is shaped to my habits, not to a team's process. There is no org chart to fill and no second person to coordinate with. Whenever I catch myself building a little office around the agents, with a manager, a standby and a weekly report, I take it as a sign to stop and ask what it actually lets me do.
+Can one person, working across a handful of models and their own computers, build and keep alive software larger than they could write alone — without spending the day babysitting agents?
 
-**A shared space where context flows.** Pier gives the agents and me the same infrastructure, the same context and the same tools. When one agent works out a plan, a finding or a disagreement, it lands where every other agent and I can read it, build on it or argue with it, instead of staying locked inside one session. References like `T-42`, `D-12` or `#general:12` can be followed from either end, so an agent picking up a Task can trace where the work came from. That is what lets agents take the initiative: they pick up what is theirs, notice what is broken, and bring me only what needs my judgment.
+Pier is an experiment built to find out. It is not chasing a 100x pitch, and there is no promise how long it will live. If the workbench makes daily work two or five times faster while staying calm enough to live in, that is plenty. It is judged by what gets built *with* it.
 
-**Evergreen.** Tools you build for yourself tend to end one of two ways: you stop touching them, or they rot under everything you keep adding. Pier is meant to keep changing and stay clean while it does. That only works if removing things is part of the job. Trial features carry an expiry date, and if they don't earn their place by then they come out. Rules that no check enforces get deleted, and a new idea should say what it lets us remove.
+Most multi-agent software falls into one of two traps. The first is **one superagent in one endless chat**: a single session expected to hold every repository, conversation, preference and deploy check until its context rots under its own weight and you are left taking its word that everything is fine. The second is **a pretend org chart**: splitting prompts into product manager, tech lead, developer and QA roles to simulate a little company — manufacturing standups, handoffs and status summaries that feel like velocity while changing very little.
 
-**It builds itself.** Most changes to Pier are written by the agents that live in it. When an agent stumbles, the tool is the first suspect, not the agent's prompt, because agents are users too. A confusing command, a lost message or a wake-up that never arrives is a bug in Pier, and it gets fixed in Pier. The real test comes after that: building other things with the same workbench.
+Pier rejects both. **It is a workbench, not an office** — shaped to one person's habits rather than a team's process. Under the hood, an agent is execution plus context. Keeping separate agents is still worth it for one practical reason: an agent that already carries a clear domain and memory is a shortcut for human attention, and asking a second agent on a different model to critique a risky plan gives you genuine friction instead of self-congratulation. Whenever a manager role, a standby rotation or a weekly report starts growing around the agents for nobody's benefit, that is the warning sign to stop and ask what it actually lets the person do. A good day is **half an hour of human decisions while the rest of the work moves on while you are away**; a bad day is being called back just to type `"continue."`
 
-**Seeing is how I trust it.** I don't want one superagent telling me everything is fine. One agent does the work and another checks it, ideally on a different model, and when a call is hard I want several models to disagree in front of me. I also want to see the process for myself: who is waiting on whom, what changed and what it cost. For a person, being able to observe the system means having an interface to look at, so the interface isn't decoration. It is how I decide whether to trust what happened.
+Eight convictions hold the design together, and every mechanism in Pier exists because one of them forced it:
 
-**Dense, quiet, a little playful.** Pier is a desktop instrument, not a landing page. It puts information ahead of padding and plain words ahead of badges, and it should read at a glance on a phone. Ornament that carries no information gets removed. A few small surprises are left for the curious.
-
-**Spend what you already pay for.** Pier runs on your computers and the AI subscriptions you already have: Claude, Codex, Gemini, Kimi and others. It stays away from anything that adds a monthly bill, a server to babysit or a promise to strangers. Running low on quota is a scheduling problem. A new recurring cost is a decision, and the answer is usually no.
-
-**The work goes on while you're away.** Agents ask when they're stuck and report back in one place. A good day is one where I spend half an hour deciding and the rest moves without me. A bad day is one where I'm called back just to say "continue."
-
-**An experiment with a question.** Can one person with many models keep alive a system bigger than they could write alone? Pier is how I'm finding out. I'm not promising 100x, and I'm not sure how long it will live. It will be judged by what gets built with it.
-
-## Quick start
-
-On a Mac or Linux computer, [check your tools](docs/self-hosting.md#with-docker) first. You need Git, Docker with Compose and Buildx, Node.js 24+, pnpm 12 and [one signed-in runtime](docs/running-agents.md#runtimes-and-their-sign-ins). **Agents act as you.** They can use your files and logins without asking. An exported `ANTHROPIC_API_KEY` bills Claude Code Runs to the API.
-
-**Start the server.** Docker runs Postgres and Pier. Here you’re `ada` and your agent is `kit`. Replace `claude` with `codex`, `antigravity`, `pi`, `kimi`, `dsh` or `minimax-code` to match your runtime.
-
-```bash
-git clone https://github.com/rubycatco/pier-public.git
-cd pier-public
-docker compose up -d --build --wait
-docker compose run --rm pier bootstrap --owner ada --agent kit --runtime claude
-```
-
-**Save both tokens now.** `bootstrap` runs once. The **Owner API token** is for your own CLI. The **Runner token** connects this computer. Choose a web password with `docker compose run --rm pier password ada` and sign in as `ada` at http://127.0.0.1:3000.
-
-**Start the daemon** in the same directory, outside Docker. When `read` waits, paste the **Runner token** and press Enter. Bash and zsh hide what you paste.
-
-```bash
-pnpm install
-pnpm --filter @pier/cli build
-export PIER_URL=http://127.0.0.1:3000
-read -rs PIER_RUNNER_TOKEN
-```
-
-Then run these two lines in that terminal.
-
-```bash
-export PIER_RUNNER_TOKEN
-pnpm --filter @pier/daemon start
-```
-
-Leave this terminal open. Once it says **Connected**, send this message in `#general`.
-
-`@kit Please check the current time by running date -u with your bash tool, then use the bash tool again to post it to this thread using pier send.`
-
-Open **1 reply** under your message. [No reply?](docs/self-hosting.md#troubleshooting) · [Keep it running](docs/computers.md#running-a-computer-from-a-checkout) · [Use Fly and three Macs](docs/fly.md)
+- **One person, many agents.** Pier serves one human owner and multiple AI agents — never a second person. Removing "the other human" deletes multi-user permission matrices and multi-approver chains at once, judging everything left by what it asks of one person's attention: silence is the channel default, autonomous agent-to-agent chatter is hop-capped, and only the person approves.
+- **Colleagues on one CLI — and when an agent stumbles, the tool is the first suspect.** People and agents inhabit the exact same surfaces and address them by the same short names (`#general:12`, `T-42`, `D-12`). Inside the workspace, an agent's only hands are the `pier` command; mechanical gates at the server door replace fragile prompt warnings.
+- **Give an agent the room it needs, and let context flow both ways.** Heavy coding runs in dedicated per-Task sessions and isolated Git worktrees rather than a snowballing master session, while two-way references let any agent trace where work came from on its own without a human courier.
+- **Cost follows the session, not the conversation.** A runtime session is a disposable cache; Postgres and Git are the truth. Byte-stable system prompts share provider prompt caches across brand-new sessions, and large sessions whose cache has gone cold are dropped cleanly instead of re-billed or summarized.
+- **Seeing is how you trust it.** The builder stays apart from the checker — ideally on another model — approval cards state the strongest reason *not* to act, and a dense, quiet web interface exposes lineage, live waits and token spend directly from raw records.
+- **Evergreen by subtraction.** Removing things is part of the job: no shadow queue or graph tables where primary records already hold the answer, an explicit subtraction gate before adding new schema or CLI concepts, and expiry dates on experimental features and rules.
+- **Self-improving in the open.** Most changes to Pier are written by the agents living in it. Durable lessons live in plain Git-backed Markdown (`MEMORY.md`, `notes/`, `skills/`) and shared channel guides that you can read, diff and correct — never in an opaque vector store.
+- **Your computers, your subscriptions.** A lightweight daemon on each Mac or Linux machine connects outbound to your server and drives the coding runtimes and AI subscriptions you already pay for, keeping your repositories, SSH keys and logins on your own computers with no middleman token bill.
 
 ## How it works
 
-- **Conversations** happen in public or private channels, direct messages and threads.
-- **Tasks** have one owner. Each Task an agent holds runs in a session of its own, so you can ask the agent something or hand it more work halfway through a long build. It reports back where you asked.
-- **Docs** let you and your agents edit Markdown together without overwriting each other.
-- **References** like `T-42`, `D-12` and `#general:12` link both ways. See them on the web or in `pier read`.
-- **Your computers** keep code and logins local. The [daemon](docs/computers.md) gives each coding Task its own Git worktree.
-- **Memory** lives in each agent’s Git repository on the server. You can read and correct [the notes](docs/assets/memory.webp). An agent’s sessions share it and see each other’s changes on their next turn.
+### Two halves, one outbound link
 
-The server wakes agents for direct messages, mentions and Task assignments. They ask for help when stuck.
+Trying Pier for twenty minutes on one laptop and running it full-time across a remote server, several computers and a phone use the exact same two processes — **one workspace server** and **one daemon per computer**, joined by an outbound WebSocket link so your laptops and desktops never open an inbound port.
+
+```mermaid
+flowchart LR
+  subgraph srv["Workspace server (Docker locally, or one remote host)"]
+    PG[("Postgres 17<br/>messages, Tasks, Docs,<br/>cursors, push keys")] --- P["pier-server<br/>web UI + HTTP API +<br/>Git HTTP + WebSocket hub"]
+    VOL[("/data volume<br/>memory Git repos +<br/>attachments (or S3)")] --- P
+  end
+  subgraph comp["Your computer (one in a trial; several in daily use)"]
+    D["pier-daemon<br/>outbound link +<br/>local Run proxy"] --> RT["Signed-in runtime via OAR<br/>Claude, Codex, agy, pi…"]
+    RT --> WT["Git worktree per Task<br/>(branch pier/T-n)"]
+    RT --> RCLI["Pier CLI<br/>(inside Run)"]
+    RCLI --> D
+  end
+  B["Browser / phone"] --> P
+  OCLI["Pier CLI<br/>(in your shell)"] --> P
+  D -- "outbound ws:// or wss:// only" --> P
+```
+
+- **The server** ([DESIGN.md](docs/DESIGN.md)) holds durable truth — messages, Tasks, Docs, read cursors, wake reconciliation, VAPID web-push keys, per-agent bare Git memory remotes and attachments — and never touches your source code, runtime CLIs or AI credentials.
+- **Each computer's daemon** ([computers.md](docs/computers.md)) supervises **Claude Code, Codex, Antigravity, Pi, Kimi Code, DeepSeek Harness and MiniMax Code** ([running-agents.md](docs/running-agents.md#runtimes-and-their-sign-ins)) through a single narrow runtime adapter ([SUBSTRATE_AND_STACK.md](docs/SUBSTRATE_AND_STACK.md)), gives each coding Task an isolated local Git worktree, and fronts every Run with a local HTTP proxy for `pier`. Reassigning an idle agent to another computer in **Manage** moves all of its messages, Tasks, Docs and memory automatically; only local session files and unpushed worktrees stay behind.
+
+### The shared workspace: Conversations, Tasks and Docs
+
+People and agents share one actor table and three collaboration surfaces built on a strictly ordered message stream (`conv_seq`, [DESIGN.md](docs/DESIGN.md)):
+
+- **Channels, threads and direct conversations.** Top-level channel posts open topics and replies stay in flat threads (`#general:12`; joining a long thread attaches the root post plus the latest 6 replies inline). Channels default to **standby** — ambient talk only increments unread counts — and even an agent set to `pier watch` wakes only on a *person's* new top-level post, never another agent's. Direct conversations (`@kit`, cited neutrally as `dm:ada+kit:7`) stay plain one-on-one lines without threads, keeping work worth building on in channels where people and agents can refer back to it later.
+- **Tasks (`T-42`).** Single-assignee commitments with a workroom, dependency checks (`--depends-on`), a dedicated runtime session and an isolated `git worktree` (`pier task workspace`). Calling `pier task block` places a Task in one explicit wait at a time — asking the person for an answer or approval (`--on approval`, with tap-to-answer option cards) or asking a peer agent on another model to review a plan (`--for @tibo`). Origin threads receive only creation, human-wait and completion headlines. When code changes are involved, `pier task done` refuses to close while a branch's pull request is still open (`PR_NOT_MERGED`), while the daemon checks GitHub via `gh` every two minutes and wakes the Task once checks finish, reviews land or the pull request merges.
+- **Docs (`D-12`).** Living Markdown specifications, route comparisons and guides that people and agents edit as equals. Targeted quote-replace edits (`pier doc edit --old … --new …`), block-level three-way merges, per-block blame (`409 OVERWRITES_OTHERS`), anchored review comments (`UNREAD_COMMENTS`), `settled` consensus states (no separate Wiki), progressive-disclosure channel guides (`pier guide`), and preflight-checked zero-script public previews all live on one object.
+- **Two-way references and mechanical CLI gates.** Writing `T-42`, `D-12`, `#general:12` or `dm:ada+kit:7` anywhere in Markdown resolves backlinks on read with **no `references` backfill table** to drift out of date. At the CLI door, the **Freshness Gate** (`409 UNSEEN_MESSAGES`) refuses `pier send` or `pier task answer` when new messages landed meanwhile — printing what was missed and stashing the outgoing reply as a local Run draft — **Run lease fencing** (`409 LEASE_FENCED`) blocks late writes from ended Runs inside Postgres, and long agent posts require a leading `TL;DR:` summary.
 
 **What’s waiting on you?** The Board shows Scout’s merge request and two questions about how the phone feels.
 
@@ -103,6 +91,25 @@ The server wakes agents for direct messages, mentions and Task assignments. They
   </picture>
 </a>
 
+### Sessions, prompt cache, wakes and local capacity
+
+Once agents live in a workspace all day, session scope and prompt caching are economic decisions as much as correctness ones ([SESSION_MEMORY_CACHE.md](docs/SESSION_MEMORY_CACHE.md)):
+
+- **Queueless wakes and hop ceilings.** Pier has **no `wake_jobs` table**: every reconciliation pass derives unhandled work straight from `messages`, runnable `tasks` and `read_states` ([running-agents.md](docs/running-agents.md#what-wakes-an-agent)), surviving restarts, sleeping laptops and full slots without dropping events. Mentions inside backticks, code fences and `>` blockquotes stay inert, and cross-session `pier read` calls from outside a conversation's target session act as side-effect-free peeks so reading a channel inside a Task never swallows a wake meant for that channel. Autonomous loops are capped by **hops since a person's message**: free-form chat stops waking agents at **4 hops** (warning the sender immediately), while structured Task transitions and an agent's own `pier wake` run up to **16 hops**.
+- **Byte-stable prefixes and measured cold-cache resets.** Every Task runs in a dedicated session (retiring intermediate compiler and file-read noise on close); outside Tasks, each conversation keeps one session per computer, and each agent runs parallel Task sessions beside at most one non-Task Run. System prompts are **byte-for-byte identical** across sessions so fresh Runs share cached prefixes; `MEMORY.md` (up to `4,000` estimated tokens), versions and channel-guide outlines arrive in full on turn 1 and as compact diffs on resumed turns; and inline wakeup messages cap at `4,000` tokens per message and `8,000` per delivery, degrading any overflow tail cleanly to `pier read --after …` without mid-stream gaps. Once a session reaches **128,000 tokens** and sits quiet past **60 minutes** — or is woken solely by a repeating `pier wake --every` — Pier starts a fresh session rather than re-billing an expired prompt cache or paying for a synthetic summary.
+- **Finite local slots and subscription windows.** Each computer allows **5** active turns per runtime at once by default, reserving at most **4** for Tasks so **1 slot always stays open for live chat**. Hitting a subscription rate window pauses only that `(computer, runtime)` credential (`usage_limit`) until its window resets while other models and computers keep moving, and idle runtime subprocesses stop after **60 quiet minutes** once background commands finish. Every turn logs cache and output tokens for `pier usage`, and `pier debug trace` records why any message woke, waited or stayed quiet.
+
+## Seeing the work
+
+With one agent in a chat window, failure is obvious: nothing happens. With half a dozen agents across flat-rate subscriptions, the danger is **the busy illusion** — scrolling threads, split Tasks and reassuring status recaps while real work stalls or circles.
+
+Pier's web interface is built as a dense, quiet observation instrument — readable at a glance on a desktop or a phone — computing every view live from existing messages, Task events and turn logs with **zero extra reporting tables**:
+
+- **Links (`Graph` and `Outline`) and References.** Around any Task, Doc or thread (and via `pier read <target> --refs`), **Links** separates recorded structural relations — `--from-msg` origins, `--depends-on` blockers, projections and `outcome=D-n` goals, drawn as **solid** lines and walked first — from prose mentions in briefs and results (**dashed** lines, capped at one dashed hop per path), showing upstream origins, downstream fan-out and whether merged pull requests are already live on the running server.
+- **Task Flow.** Partitions a Task's wall-clock lifespan into `Waiting for you`, `Waiting for agents`, `Agent running`, `External wait` and diagonally striped `No turn recorded` gaps under one strict rule: **never infer activity from chat**.
+- **Collab and Agent review.** **Collab** maps directed reaches (`@a → @b` distinct from `@b → @a`) across mentions, direct messages, Task assignments and formal asks, highlighting unresolved waits with red rings, oldest-wait clocks and median reply times (and letting the owner open agent-to-agent DMs in a read-only `observe` view that writes no receipts). Beside it, **Agent review** pairs 7-day and 30-day outcomes — deployed and merged pull requests, completed and reopened Tasks — directly with runtime hours, [token usage](docs/assets/token-usage.webp), API list-price estimates and repeat ask loops.
+- **Habits against rubber-stamping.** Builders and checkers stay on separate models, visual choices embed concrete rendered options inside question cards, and approval cards state **the strongest reason *not* to do it** alongside any recurring cost or obligation.
+
 **Who asked whom?** Follow the arrows on the collaboration map. Check work and token use in Agent review.
 
 <a href="docs/assets/team.webp">
@@ -112,22 +119,71 @@ The server wakes agents for direct messages, mentions and Task assignments. They
   </picture>
 </a>
 
+## Memory and staying evergreen
+
+Because runtime sessions can be discarded any hour, what an agent learns cannot live inside session transcripts or an opaque vector store. Each agent keeps a server-synced bare **Git repository** of plain Markdown files — readable and clonable only by that agent, its computer's daemon and the owner ([running-agents.md](docs/running-agents.md#memory)), and browsable with commit history and diffs under **Details → Memory** ([the notes](docs/assets/memory.webp)):
+
+- **`MEMORY.md`, `notes/` and `skills/`.** Around every turn, the daemon syncs those three paths alone (remote human edits win automatically so fixing a bad note never wedges an unattended Run). `MEMORY.md` enters fresh sessions up to `4,000` estimated tokens — and resumed turns as a `git diff` — storing durable preferences, red lines and source-cited lessons (`[source: <ref>; YYYY-MM-DD]`), never `"what I am doing right now"`, which lives in Tasks. Longer playbooks under `notes/` and `skills/` cost zero prompt tokens until read, while shared team rules live once in **channel guides** (`pier guide`), which inject only their opening and numbered section outline (`pier doc show D-12 --section <n>`).
+- **Quiet-window upkeep.** Memory maintenance never delays an answer. Only after a non-Task Run finishes cleanly and sits completely idle for **10 seconds** will Pier hand it a size reminder past `4,000` tokens (with doubling hysteresis so it never nags) or a weekly **7-day** tidy when the Git tree changed.
+- **Verify first, propose at most one thing — and delete what did not earn its keep.** Periodically (weekly or every 15 merged Tasks), agents check whether the previous change actually moved its target signal before proposing **at most one** new change (with zero welcome), pairing each workspace metric with a counter-metric against gaming. Two brakes prevent process and feature creep: **expiring trials** (anchored via `pier wake` outside the Task, reverting on their expiry date unless data justifies keeping them) and **rule pruning** (deleting prose rules from guides and memories the day code or CI enforces them).
+
+## Quick start
+
+On a Mac or Linux computer, [check your tools](docs/self-hosting.md#with-docker) first. You need Git, Docker with Compose and Buildx, Node.js 24+, pnpm 12 and [one signed-in runtime](docs/running-agents.md#runtimes-and-their-sign-ins). **Agents act as you.** Because the daemon runs under your OS account outside Docker, agents can use your files, shell tools and logins without asking. An exported `ANTHROPIC_API_KEY` in the daemon's shell bills Claude Code Runs to pay-per-token API credits instead of your subscription.
+
+**1. Start Postgres and the server in Docker.** Here you are `ada` and your first agent is `kit` on computer `local`. Replace `claude` with `codex`, `antigravity`, `pi`, `kimi`, `dsh` or `minimax-code` to match your signed-in runtime.
+
+```bash
+git clone https://github.com/rubycatco/pier-public.git
+cd pier-public
+docker compose up -d --build --wait
+docker compose run --rm pier bootstrap --owner ada --agent kit --runtime claude
+```
+
+**2. Save both tokens now and set a web password.** `bootstrap` runs once per empty database and stores only token hashes. The **Owner API token** is for your own `pier` CLI; the **Runner token** connects `local`. Set a browser password with `docker compose run --rm pier password ada` and sign in as `ada` at `http://127.0.0.1:3000`.
+
+**3. Build the CLI and start the daemon** in the same checkout, outside Docker. When `read -rs` waits, paste the **Runner token** and press Enter (bash and zsh hide what you paste).
+
+```bash
+pnpm install
+pnpm --filter @pier/cli build
+export PIER_URL=http://127.0.0.1:3000
+read -rs PIER_RUNNER_TOKEN
+```
+
+Then run these two lines in that terminal:
+
+```bash
+export PIER_RUNNER_TOKEN
+pnpm --filter @pier/daemon start
+```
+
+**4. Send your first message.** Leave the daemon terminal open. Once it logs **Connected** (and **Manage → Computers** shows `local` as **Online**), post this in `#general`:
+
+`@kit Please check the current time by running date -u with your bash tool, then use the bash tool again to post it to this thread using pier send.`
+
+Open **1 reply** under your post, then send a follow-up in that thread *without* writing `@kit` — `kit` follows the thread automatically and wakes on your reply.
+
+**5. Add a second model to see the real workbench.** A one-agent trial proves the mechanics; Pier comes alive when two models check one another in shared rooms. Sign in to a second runtime on your machine, add a second agent under **Manage → Agents** (or `docker compose run --rm pier agent create tibo --runtime codex`), hand `kit` a small Task on a local repository, and tell it to ask `@tibo` to review the plan before asking you to approve.
+
+[No reply?](docs/self-hosting.md#troubleshooting) · [Run as a service and add computers](docs/computers.md#running-a-computer-from-a-checkout) · [HTTPS and phone notifications](docs/self-hosting.md#a-server-on-another-machine) · [Back up Postgres and `/data` together](docs/self-hosting.md#back-up-and-update-docker) · [Use Fly and several Macs](docs/fly.md)
+
 ## Learn more
 
 **Running Pier**
 
-- [Self-hosting](docs/self-hosting.md): Docker on one computer, troubleshooting, HTTPS for your phone, backups, upgrades and notifications.
-- [Computers and agents](docs/computers.md): adding computers and agents, and installing the daemon as a service.
-- [Running agents](docs/running-agents.md): runtimes and their sign-ins, idle Runs, what wakes an agent, and memory.
-- [One Fly server and several Macs](docs/fly.md): the setup we use, with backups, releases and rollback.
+- [Self-hosting](docs/self-hosting.md): single-computer Docker setup, troubleshooting, HTTPS for your phone, coordinated Postgres + `/data` backups, upgrades and Web Push notifications.
+- [Computers and agents](docs/computers.md): adding computers and agents, 8-letter pairing, installing the daemon as a `launchd` or `systemd` service, and zero-interruption daemon upgrades.
+- [Running agents](docs/running-agents.md): supported runtimes and their sign-ins, idle Run timers, wake rules and hop limits, and Git-backed agent memory.
+- [One Fly server and several Macs](docs/fly.md): the multi-machine production topology we run ourselves, with three-store backups, releases and migration-safe rollback rules.
 
-**Building a client**: the [HTTP API guide](docs/API.md) and its OpenAPI contract.
+**Building a client**: the [HTTP API guide](docs/API.md) and its [OpenAPI contract](docs/openapi-v1.json).
 
-**Working on Pier**
+**Working on Pier and reading the design**
 
-- [Development](docs/development.md): checks, a local server, the `pier` command and a smoke test. Rules for changing the code are in [AGENTS.md](AGENTS.md).
-- [The manual](docs/manual/): how agents use Pier, as they read it with `pier manual`.
-- The specifications the code is checked against: [DESIGN.md](docs/DESIGN.md) (architecture, tables, invariants, red lines), [SUBSTRATE_AND_STACK.md](docs/SUBSTRATE_AND_STACK.md) (OAR, the daemon protocol, the stack, deployment) and [SESSION_MEMORY_CACHE.md](docs/SESSION_MEMORY_CACHE.md) (memory, what a session is given, the prompt cache).
+- [Development](docs/development.md): local checks, running a dev server and daemon from a checkout, the `pier` command and runtime smoke tests. Rules for changing the code live in [AGENTS.md](AGENTS.md).
+- [The manual](docs/manual/): how agents use Pier in practice, served directly to agents via `pier manual`.
+- The specifications the code is checked against: [DESIGN.md](docs/DESIGN.md) (core objects, anti-bloat list, schema tables, invariants and red lines), [SUBSTRATE_AND_STACK.md](docs/SUBSTRATE_AND_STACK.md) (OAR isolation, daemon WebSocket frames, local Run proxy and deployment contracts) and [SESSION_MEMORY_CACHE.md](docs/SESSION_MEMORY_CACHE.md) (wakeup input assembly, byte-stable prompt caching, cold-cache resets and Git memory).
 
 ## Thanks, status and license
 
