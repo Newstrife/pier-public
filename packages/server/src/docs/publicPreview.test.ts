@@ -986,7 +986,7 @@ describe("public preview lifecycle, isolation, revocation, and zero-wake boundar
     expect(confirmedClean.status).toBe(201);
   });
 
-  it("enforces human-owner web-session approval, refuses plain owner API bearer publish, checks source visibility, and hides live share tokens from non-owners", async () => {
+  it("enforces human-owner web-session approval, refuses plain owner API bearer publish, checks source visibility, and gives the live address to everyone who can see the Doc", async () => {
     const workspace = await seed();
     const ownerWeb = await api.webLogin(workspace.owner);
     const member = await inTx((tx) => createActor(tx, "human", { role: "member" }));
@@ -1037,7 +1037,12 @@ describe("public preview lifecycle, isolation, revocation, and zero-wake boundar
       expect([disc.status, disc.error?.code]).toEqual([403, "FORBIDDEN"]);
     }
 
-    // Owner publishes via same-origin web session: owner sees share path, while agent and non-owner member see path: null.
+    // Before publishing, nobody gets an address.
+    for (const reader of [workspace.owner, workspace.agent, member]) {
+      expect((await api.docPublication(reader, sharedDoc.ref)).body.public_link).toBeNull();
+    }
+
+    // Owner publishes via same-origin web session; the agent and a non-owner member read the same live address (T-685).
     const published = await api.publishDocPreview(ownerWeb, sharedDoc.ref, {
       draft_revision: agentDraft.body.draft!.revision,
       content_sha256: agentDraft.body.draft!.content_sha256,
@@ -1046,12 +1051,21 @@ describe("public preview lifecycle, isolation, revocation, and zero-wake boundar
     expect(published.status).toBe(201);
     expect(published.body.public_link?.path).toMatch(/^\/p\//);
 
+    const livePath = published.body.public_link!.path!;
     for (const nonOwner of [workspace.agent, member, memberWeb]) {
       const state = await api.docPublication(nonOwner, sharedDoc.ref);
       expect(state.status).toBe(200);
-      expect(state.body.public_link).not.toBeNull();
-      expect(state.body.public_link?.path).toBeNull();
+      expect(state.body.can_publish).toBe(false);
+      expect(state.body.public_link?.path).toBe(livePath);
     }
+    // Saving a draft answers with the same state, so `preview-draft` shows the live address too.
+    const agentRedraft = await api.saveDocPublicationDraft(workspace.agent, sharedDoc.ref, {
+      title: "Reviewed by agent",
+      content: "Second pass.",
+      expected_revision: agentDraft.body.draft!.revision,
+    });
+    expect(agentRedraft.body.public_link?.path).toBe(livePath);
+    expect((await app.request(livePath)).status).toBe(200);
 
     // Actors without visibility to a private-Home Doc get 404 DOC_NOT_FOUND (cannot probe).
     for (const outsider of [workspace.agent, member, memberWeb]) {
@@ -1082,6 +1096,29 @@ describe("public preview lifecycle, isolation, revocation, and zero-wake boundar
       acknowledged_warnings_sha256: ownerDraft.body.draft!.preflight.warnings_sha256,
     });
     expect([outsiderOwnerPublish.status, outsiderOwnerPublish.error?.code]).toEqual([404, "DOC_NOT_FOUND"]);
+
+    // A published private-Home Doc still answers 404 to whoever cannot see it, so its address does not leak.
+    const privatePublished = await api.publishDocPreview(ownerWeb, privateDoc.ref, {
+      draft_revision: ownerDraft.body.draft!.revision,
+      content_sha256: ownerDraft.body.draft!.content_sha256,
+      approval_nonce: ownerDraft.body.draft!.approval_nonce,
+      acknowledged_warnings_sha256: ownerDraft.body.draft!.preflight.warnings_sha256,
+    });
+    expect(privatePublished.status).toBe(201);
+    expect(privatePublished.body.public_link?.path).toMatch(/^\/p\//);
+    for (const outsider of [workspace.agent, member, memberWeb, otherOwner, otherOwnerWeb]) {
+      const readPrivate = await api.docPublication(outsider, privateDoc.ref);
+      expect([readPrivate.status, readPrivate.error?.code]).toEqual([404, "DOC_NOT_FOUND"]);
+    }
+
+    // Revoking ends the address for everyone, and the agent still cannot revoke.
+    const agentRevoke = await api.revokeDocPublicLink(workspace.agent, sharedDoc.ref);
+    expect([agentRevoke.status, agentRevoke.error?.code]).toEqual([403, "FORBIDDEN"]);
+    expect((await api.revokeDocPublicLink(workspace.owner, sharedDoc.ref)).status).toBe(200);
+    for (const reader of [workspace.owner, workspace.agent, member]) {
+      expect((await api.docPublication(reader, sharedDoc.ref)).body.public_link).toBeNull();
+    }
+    expect((await app.request(livePath)).status).toBe(404);
   });
 });
 
@@ -1716,6 +1753,50 @@ describe("public routes beside the web SPA, robots.txt, log redaction, and schem
         (item) => item.severity === "warn" && item.rule === "private_excerpt" && item.field === "source",
       ),
     ).toBe(true);
+  });
+
+  it("reads the private history once for several drafts checked together, and again after a new private message (T-735)", async () => {
+    clearPublicationPreflightCache();
+    const workspace = await seed();
+    const secret = "The staging database password rotates every Friday night.";
+    expect((await api.send(workspace.owner, `@${workspace.agent.handle}`, "Some earlier private DM context, long enough.")).status).toBe(201);
+
+    let messageReads = 0;
+    const countingDb = new Proxy(database.db, {
+      get(target, prop, receiver) {
+        if (prop !== "select") return Reflect.get(target, prop, receiver);
+        return (...selectArgs: Parameters<typeof database.db.select>) => {
+          const builder = target.select(...selectArgs);
+          return new Proxy(builder, {
+            get(bTarget, bProp, bReceiver) {
+              if (bProp !== "from") return Reflect.get(bTarget, bProp, bReceiver);
+              return (...fromArgs: Parameters<typeof builder.from>) => {
+                if (fromArgs[0] === messages) messageReads += 1;
+                return bTarget.from(...fromArgs);
+              };
+            },
+          });
+        };
+      },
+    });
+    const check = (content: string, coalesce?: boolean) =>
+      runPublicationPreflight(countingDb, { actorId: workspace.ownerId, title: "Article", content, byline: null, sourceHomeKind: null, coalesce });
+
+    // Twelve different drafts at once, as the page reviewing a request to publish twelve Docs asks: one read.
+    const drafts = Array.from({ length: 12 }, (_, index) => `Public article number ${index} about how the work flows.\n${index === 7 ? secret : "Nothing private here at all."}`);
+    const checked = await Promise.all(drafts.map((content) => check(content)));
+    expect(messageReads).toBe(1);
+    expect(checked.map((preflight) => preflight.blocked)).toEqual(drafts.map(() => false));
+
+    // A new private message changes the watermark: the next draft reads the history again and sees it.
+    expect((await api.send(workspace.owner, `@${workspace.agent.handle}`, secret)).status).toBe(201);
+    const after = await check(drafts[7]!);
+    expect(messageReads).toBe(2);
+    expect(after.findings.some((item) => item.rule === "private_excerpt" && item.severity === "block")).toBe(true);
+
+    // A preflight that does not coalesce (inside a transaction, as publishing runs it) reads its own.
+    await check("Another public article, checked while publishing.", false);
+    expect(messageReads).toBe(3);
   });
 
   it("scans 1,000 prefix-colliding draft lines against 100 KB of colliding DM text in linear time", async () => {

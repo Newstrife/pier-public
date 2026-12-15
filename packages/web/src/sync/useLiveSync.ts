@@ -35,8 +35,11 @@ function syncFailureTitle(event: ChangeEvent | undefined): string {
   return "Could not load new messages";
 }
 
+/** Events with the same key in one batch are one: so each Doc a batch names keeps its own (T-700). */
 function changeKey(event: ChangeEvent): string {
-  return "conversation_id" in event ? `${event.type}:${event.conversation_id}` : event.type;
+  if ("conversation_id" in event) return `${event.type}:${event.conversation_id}`;
+  if (event.type === "doc:updated" && event.doc_ref !== undefined) return `${event.type}:${event.doc_ref}`;
+  return event.type;
 }
 
 export interface LiveSyncControllerOptions {

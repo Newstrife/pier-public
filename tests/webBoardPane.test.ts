@@ -58,6 +58,9 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
 
       await card.click();
       await page.waitForSelector(`section[aria-label="Task ${finished.ref}"]`);
+      // The pane opens as a loading shell that the Task pane then replaces, close button included: a click pressed on
+      // the shell and released on its replacement closes nothing (T-754). Act on the Task pane itself.
+      await page.getByRole("link", { name: `Open ${finished.ref} as a full page` }).waitFor();
       // Whole: the Closed column lies within the scroller's visible box, its padding included.
       const shownWhole = async () => {
         const box = await scroller.boundingBox();

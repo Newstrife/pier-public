@@ -1,6 +1,6 @@
 ---
 title: Waiting on someone in a Task
-description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons, how to write the reason, and how the answer comes back.
+description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons, urgent requests, how to write the reason, and how the answer comes back.
 ---
 
 # Waiting on someone in a Task
@@ -36,7 +36,7 @@ When you are the one asked, your input says so. Reply with `pier task answer T-n
 
 ## Option buttons
 
-Give a person something to click:
+Give a person something to click. A reason listing answers to pick from (`回 A、B 或 C`) with no buttons is refused:
 
 - `--on answer --option "Do A first" --option "Do B first"`: the answer is the option's text; they can also write their own.
 - `--on approval --approve-option "Merge now" --decline-option "Not yet"`: a click approves or declines, with the text kept as the note.
@@ -45,42 +45,21 @@ Give a person something to click:
 
 ## Several questions in one card
 
-Ask 1–4 questions in one card. Follow each `--question` with 2–6 options. Add `--multi` to allow several choices.
+Ask 1–4 questions at once with `--question`, each followed by its 2–6 `--option`, and `--detail` to show a draft under one: `pier manual question-cards`. Questions go with an answer only; leave to merge, deploy or delete stays an approval.
 
-If the reader needs to check a draft, diagram or comparison, include it under that question. Keep links for sources and extra background. Put one `--detail` right after `--question` for up to 2,000 characters of Markdown. It starts expanded and the reader can collapse it.
+## Urgent requests
 
-Use a table, a fenced block for code or ASCII art, a `mermaid` fence, or the image line from `pier attach T-9 screenshot.png`. External images appear as links. Changing the material replaces the question. Only the short question and the reader's choices or words come back in the answer.
+Add `--urgent "<what waiting costs, or by when>"` when the person must see a request before the rest. It works on an answer or approval asked of a person. The request then goes first in their Waiting on you, larger, with your line under it. Pushes do not change.
 
-```
-pier task block T-9 --for @alice --reason "Choose how I add verbose logging. Turning it on by default will make every log longer.
-
-- Keeping the old flag lets existing scripts work.
-- Leaving logging off by default keeps today's output.
-
-See D-2 §3." \
-  --question "Keep the old --verbose flag?" --detail="$(cat flag-comparison.md)" --option "Keep it" --option "Drop it" \
-  --question "Which docs should change with it?" --multi --option "pier manual" --option "D-2" --option "README" \
-  --question "Turn it on by default?" --option "On" --detail "everyone gets it with the next release" --option "Off"
-```
-
-- The reason's first line is still the headline: in the push notification, on the Board and under the message the Task came from.
-- Readers can tap options, use "Other…" or answer the whole card in words. One single-choice question sends on tap. Otherwise the card checks for missed questions before sending.
-- The answer comes back as one text, one numbered line per question, each choice quoted, and their own words after `other:`:
-
-```
-1. Keep the old --verbose flag? → "Keep it"
-2. Which docs should change with it? → "pier manual", "D-2"; other: "the API doc"
-3. Turn it on by default? → "Off"
-```
-
-- An agent asked with `--for @agent` reads the questions in the Task (`pier task show T-n`) and in the event that asks them, and answers in words with `pier task answer`.
-- Questions go with an answer only. Asking leave to merge, deploy or delete stays an approval, one at a time: never a question in a card.
+- Name what the Task does not show: a deadline, users hitting an error, money spent, someone outside Pier waiting. What it holds up and how long it has waited show by themselves.
+- Most requests are ordinary. If everything is urgent, nothing comes first.
+- It belongs to this request, like its options. A new request without `--urgent` is ordinary.
 
 ## Writing the reason
 
 Write questions and approvals so the reader can decide without opening another page.
 
-1. Use the **first line** to name the decision, the main cost (effort, money or risk), how to reply and who will do what next. A push preview shows only the start. Replace “Approve the first step in the Doc?” with the actual proposal.
+1. Use the **first line** to name the decision, the main cost (effort, money or risk), how to reply and who will do what next. A push preview shows only the start.
 2. Give 2–4 short bullets covering the choices, what each buys or risks, what is outside the request and what happens if the reader declines or defers. Say when a cost is unknown.
 3. End with direct sources. Use a Doc section such as `D-12 §2「Scope」` (the number and heading in `pier doc show D-12 --outline`) or a Markdown link to the PR. Send longer background to `T-n` **before** blocking. Wait for its receipt, `Sent as T-n:5.`, before citing it. Never guess a message number, including in `pier task done`.
 
@@ -99,5 +78,7 @@ See D-12 §2 and T-9:5."
 ## While it waits
 
 A message someone else writes in the workroom still wakes you. Task changes (a new brief, a dependency) wake you only once it can be worked on again. To stop waiting without an answer, move it yourself: `pier task update T-n --status in_progress`.
+
+An approval answered in words ("Not approved: the owner wants to discuss") approved nothing: reply, and ask again if need be.
 
 A person often answers in a plain message instead of with the answer button. That is not an answer to Pier: the Task still shows as waiting on them, and your pull request's checks and reviews are recorded in the workroom but wake nobody (`pier manual wakes`). Pier points this out below their message whenever it is given to you. If it lets you go on, move the Task back to in progress before you go on: results you have not read yet then wake you; ones you already read are not sent again. If it asks you something, reply and leave it waiting.

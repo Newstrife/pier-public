@@ -165,6 +165,8 @@ describeWeb("Command palette and global keys in WebKit", () => {
       await page.goto(`${server.url}/#/saved`, { waitUntil: "networkidle" });
       const nav = page.locator('nav[aria-label="Conversations"]');
       await nav.locator(`a[data-sidebar-row][href="#/dm/${colleague.handle}"][data-sidebar-unread]`).waitFor();
+      // List every direct message, not only those with something new (T-693), so the rows stay put while stepping.
+      await nav.locator("button[data-dm-fold]").click();
       const rows = await nav.locator("a[data-sidebar-row]").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
       const saved = rows.indexOf("#/saved");
       expect(rows[saved + 1]).toBe("#/search");

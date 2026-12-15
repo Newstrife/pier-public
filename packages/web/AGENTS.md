@@ -9,6 +9,7 @@ Facts about the web client and its browser tests that CI or real devices enforce
 - The server sends `Content-Security-Policy: default-src 'self'` without `'unsafe-eval'`, so Playwright's `page.waitForFunction` fails with `EvalError`. Poll instead: `await expect.poll(() => page.evaluate(...)).toBe(...)`.
 - An active service worker bypasses `page.route`. Create the context with `serviceWorkers: "block"` when a test routes requests.
 - Locally, `pnpm exec playwright install webkit` once; the suites skip without WebKit.
+- A lazily loaded side pane (`LazySlot` with `pane`) opens as a loading shell with the same label and buttons, which the real pane replaces once its code arrives. A click pressed on the shell and released on its replacement does nothing: wait for something only the loaded pane shows before clicking in it (T-754).
 
 ## Bundle and assets
 
@@ -19,6 +20,8 @@ Facts about the web client and its browser tests that CI or real devices enforce
 ## React
 
 - `main.tsx` renders inside `<StrictMode>`, which runs effect cleanups once on mount while keeping the same `useState` value. Never dispose a store created with `useState(() => create...())` in `useEffect(() => () => store.dispose(), [store])`: it is disposed before first use. Dispose it explicitly where the session ends or switches, as `leave` does in `src/ui/Workspace.tsx`.
+
+- Do not reset a draft in an effect that runs when a page mounts: React runs it after the page is drawn and before handling a choice made in the meantime, so a fast first choice is undone. Drop the draft when the page closes (an effect cleanup) instead (T-754).
 
 - Dates and times go through `src/time.ts`, which applies the display time zone. `tests/architecture.test.ts` fails on `Intl.DateTimeFormat`, `toLocaleDateString`, `toLocaleTimeString`, local `Date` getters such as `getHours`, and date `toLocaleString` anywhere else in `src/`, comments included.
 - An `Enter` or `Escape` handler on a text field uses `useCompositionTracker` from `src/ui/KeyboardShortcuts.tsx`, not only `event.nativeEvent.isComposing`: WebKit fires `compositionend` before the `keydown` that confirms an IME candidate.

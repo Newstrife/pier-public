@@ -53,7 +53,7 @@ export function Login({ notice, onSignedIn }: LoginProps) {
   return (
     <div className="flex h-full flex-col items-center overflow-y-auto bg-ink-100 px-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] dark:bg-ink-950">
       <div className="my-auto flex w-full max-w-sm flex-col items-center">
-        <p aria-hidden="true" className="mb-6">
+        <p className="mb-6">
           <Wordmark large />
         </p>
         <form

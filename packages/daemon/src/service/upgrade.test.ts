@@ -61,6 +61,12 @@ function world(
     alreadyNew?: boolean;
     /** No daemon runs: none is connected, and no process holds the home. */
     nothingRuns?: boolean;
+    /** The server cannot announce or stop Runs for an upgrade (older than T-737). */
+    interruptUnsupported?: boolean;
+    /** Until then, something the server cannot stop keeps the daemon busy, and it stops nothing. */
+    interruptBlockedUntil?: number;
+    /** From then on, one more Run is busy in a Task (it answered a side question before, say). */
+    alsoBusyFrom?: number;
   } = {},
 ) {
   let now = T0;
@@ -82,6 +88,7 @@ function world(
   let firmAt: number | undefined;
   const runsAtSwitch: number[] = [];
   const aliveAtSwitch: boolean[] = [];
+  const printed: string[] = [];
 
   /** What happens by the time the clock reaches `now`. */
   const advance = (): void => {
@@ -160,6 +167,22 @@ function world(
       pause = { id, by: "upgrade", reason, since: new Date(now).toISOString() };
       return { kind: "paused", pause };
     },
+    async announce(id, minutes) {
+      events.push("announce");
+      if (script.interruptUnsupported === true) return { kind: "unsupported" };
+      if (pause?.id !== id) return { kind: "not_paused" };
+      return { kind: "announced", interrupt_at: new Date(now + minutes * MINUTE).toISOString(), announced: [...runs.filter((run) => run.atWork).map((run) => run.id), ...(script.alsoBusyFrom !== undefined && now >= script.alsoBusyFrom ? ["late-1"] : [])], blocking: [] };
+    },
+    async interrupt(id) {
+      advance();
+      events.push("interrupt");
+      if (pause?.id !== id) return { kind: "not_paused" };
+      if (script.interruptBlockedUntil !== undefined && now < script.interruptBlockedUntil) return { kind: "blocked", blocking: ["Run other-1 works outside a Task"] };
+      const stopped = runs.filter((run) => run.atWork).map((run) => run.id);
+      // The server ends them and their daemon stops them: busy no more.
+      for (const run of runs) run.atWork = false;
+      return { kind: "interrupted", stopped };
+    },
     async resume(id) {
       events.push("resume");
       if (pause?.id === id) pause = null;
@@ -234,6 +257,7 @@ function world(
       },
     },
     print(line) {
+      printed.push(line);
       if (line.includes("Stop it where it runs")) askedToStopByHand = true;
       if (line.includes("Start the daemon you stopped again")) {
         events.push("asked to start it again");
@@ -246,6 +270,7 @@ function world(
   return {
     ports,
     events,
+    printed,
     runsAtSwitch,
     aliveAtSwitch,
     get current() {
@@ -846,5 +871,58 @@ describe("pier daemon upgrade", () => {
     expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", restored: true });
 
     expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "stop service", "restore script", "resume"]);
+  });
+
+  describe("with --interrupt-after (T-737)", () => {
+    const interrupting = { ...UPGRADE_LIMITS, interruptAfterMs: 2 * MINUTE };
+
+    it("announces, stops what is still busy once it is due, and switches within minutes, saying how long the computer took no work", async () => {
+      const machine = world({ busyUntil: T0 + 60 * MINUTE, runsEndAfterMs: 4_000, newConnectsAfterMs: 10_000 });
+
+      expect(await upgrade(machine.ports, interrupting)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+      // Announced each poll, for Runs that become busy in a Task later; asked to stop once.
+      expect(machine.events.filter((event, at) => event !== machine.events[at - 1])).toEqual(["pause", "announce", "interrupt", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+      expect(machine.printed.filter((line) => line.startsWith("Announced in"))).toHaveLength(1);
+      expect(machine.now - T0).toBeGreaterThanOrEqual(2 * MINUTE);
+      expect(machine.now - T0).toBeLessThan(3 * MINUTE);
+      expect(machine.printed).toContainEqual(expect.stringMatching(/^The computer took no work for 2 min \d\d s\.$/));
+    });
+
+    it("asks again while something it cannot stop keeps the computer busy, and stops nothing until it can", async () => {
+      const machine = world({ busyUntil: T0 + 60 * MINUTE, newConnectsAfterMs: 10_000, interruptBlockedUntil: T0 + 4 * MINUTE });
+
+      expect(await upgrade(machine.ports, interrupting)).toMatchObject({ kind: "upgraded" });
+
+      expect(machine.events.filter((event) => event === "interrupt").length).toBeGreaterThan(1);
+      expect(machine.printed.filter((line) => line.startsWith("Nothing stopped yet"))).toHaveLength(1);
+      expect(machine.now - T0).toBeGreaterThanOrEqual(4 * MINUTE);
+    });
+
+    it("announces a Run that becomes busy in a Task after the first announcement, and says so", async () => {
+      const machine = world({ busyUntil: T0 + 60 * MINUTE, newConnectsAfterMs: 10_000, alsoBusyFrom: T0 + MINUTE });
+
+      expect(await upgrade(machine.ports, interrupting)).toMatchObject({ kind: "upgraded" });
+
+      expect(machine.printed.filter((line) => line.startsWith("Announced in"))).toEqual([expect.stringContaining("in 1 Task(s)"), expect.stringContaining("in 2 Task(s)")]);
+    });
+
+    it("stops nothing when called off before it is due", async () => {
+      const machine = world({ busyUntil: T0 + 60 * MINUTE });
+
+      await expect(upgrade(callingOff(machine, T0 + MINUTE), interrupting)).rejects.toThrow();
+
+      expect(machine.events).not.toContain("interrupt");
+      expect(machine.events.at(-1)).toBe("resume");
+      expect(machine.current).toBe(OLD);
+    });
+
+    it("waits as without it when the server cannot stop Runs for an upgrade", async () => {
+      const machine = world({ busyUntil: T0 + 60 * MINUTE, interruptUnsupported: true });
+
+      expect(await upgrade(machine.ports, interrupting)).toMatchObject({ kind: "timed_out" });
+
+      expect(machine.events).toEqual(["pause", "announce", "resume"]);
+    });
   });
 });

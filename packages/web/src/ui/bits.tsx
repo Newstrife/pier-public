@@ -7,16 +7,18 @@ import {
   generateHumanPixelAvatar,
   generatePixelAvatar,
 } from "@pier/shared/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEventHandler } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEventHandler } from "react";
 
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
+import { portraitFor } from "../pixel/portraits.ts";
 import { CALLSIGN, SMALL_CALLSIGN } from "../pwa/beaconFavicon.ts";
 import {
   createWordmarkMorseController,
   type MorseBeaconPhase,
   type WordmarkMorseController,
 } from "../pwa/wordmarkMorse.ts";
+import { getTheme, subscribeTheme } from "../theme.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { CHANNELS_HASH, isPlainLeftClick } from "../routes.ts";
 
@@ -48,27 +50,7 @@ const HUMAN_AVATAR_SLOT_FILL: Readonly<Record<HumanAvatarSlot, string>> = {
 
 export type AvatarSize = "icon-sm" | "icon" | "tiny" | "small" | "normal" | "medium" | "large";
 
-const AGENT_FRAME_SIZE: Readonly<Record<AvatarSize, string>> = {
-  "icon-sm": "size-3.5",
-  icon: "size-4",
-  tiny: "size-6",
-  small: "size-7 p-0.5",
-  normal: "size-9",
-  medium: "size-12",
-  large: "size-18",
-};
-
-const AGENT_SVG_SIZE: Readonly<Record<AvatarSize, string>> = {
-  "icon-sm": "size-3.5",
-  icon: "size-4",
-  tiny: "size-6",
-  small: "size-6",
-  normal: "size-9",
-  medium: "size-12",
-  large: "size-18",
-};
-
-const HUMAN_SIZE: Readonly<Record<AvatarSize, string>> = {
+const AVATAR_SIZE: Readonly<Record<AvatarSize, string>> = {
   "icon-sm": "size-3.5",
   icon: "size-4",
   tiny: "size-6",
@@ -78,21 +60,23 @@ const HUMAN_SIZE: Readonly<Record<AvatarSize, string>> = {
   large: "size-18",
 };
 
+function agentRadius(size: AvatarSize) {
+  return size === "icon-sm" || size === "icon" ? "rounded-sm" : size === "tiny" ? "rounded-md" : "rounded-lg";
+}
+
 function AgentPixelAvatar({ seed, size }: { readonly seed: string; readonly size: AvatarSize }) {
   const avatar = useMemo(() => generatePixelAvatar(seed), [seed]);
-  const frameRadius =
-    size === "icon-sm" || size === "icon" ? "rounded-sm" : size === "tiny" ? "rounded-md" : "rounded-lg";
   return (
     <span
       aria-hidden="true"
       data-avatar-palette={avatar.palette}
       data-avatar-species={avatar.species}
-      className={`flex shrink-0 items-center justify-center overflow-hidden ${frameRadius} bg-[var(--avatar-bg)] ring-1 ring-ink-900/10 ring-inset select-none dark:ring-white/12 ${AGENT_FRAME_SIZE[size]}`}
+      className={`flex shrink-0 items-center justify-center overflow-hidden ${agentRadius(size)} bg-[var(--avatar-bg)] ring-1 ring-ink-900/10 ring-inset select-none dark:ring-white/12 ${size === "small" ? "size-7 p-0.5" : AVATAR_SIZE[size]}`}
     >
       <svg
         viewBox={`0 0 ${avatar.size} ${avatar.size}`}
         shapeRendering="crispEdges"
-        className={AGENT_SVG_SIZE[size]}
+        className={size === "small" ? "size-6" : AVATAR_SIZE[size]}
       >
         {avatar.rects.map((rect) => (
           <rect
@@ -121,9 +105,9 @@ function HumanPixelAvatar({ seed, size }: { readonly seed: string; readonly size
       data-human-avatar-palette={avatar.palette}
       data-human-avatar-hair={avatar.hair}
       data-human-avatar-outfit={avatar.outfit}
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--human-avatar-bg)] ring-1 ring-ink-950/16 ring-inset select-none dark:ring-white/18 ${HUMAN_SIZE[size]}`}
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--human-avatar-bg)] ring-1 ring-ink-950/16 ring-inset select-none dark:ring-white/18 ${AVATAR_SIZE[size]}`}
     >
-      <svg viewBox={viewBox} shapeRendering="crispEdges" className={HUMAN_SIZE[size]}>
+      <svg viewBox={viewBox} shapeRendering="crispEdges" className={AVATAR_SIZE[size]}>
         {rects.map((rect) => (
           <rect
             key={`${rect.y}-${rect.x}`}
@@ -139,7 +123,7 @@ function HumanPixelAvatar({ seed, size }: { readonly seed: string; readonly size
   );
 }
 
-/** People are round (Porthole Crew H-1a), agents are square (Harbour Critters A-1). */
+/** People are round and agents are square in both themes. */
 export function Avatar({
   handle,
   agent,
@@ -151,6 +135,18 @@ export function Avatar({
   readonly size?: AvatarSize;
   readonly seed?: string | null | undefined;
 }) {
+  const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
+  const portrait = portraitFor(theme, handle, agent, seed);
+  if (portrait !== undefined) {
+    const radius = agent ? agentRadius(size) : "rounded-full";
+    return (
+      <span
+        aria-hidden="true"
+        data-portrait={portrait}
+        className={`block shrink-0 bg-cover ring-1 ring-ink-950/10 ring-inset select-none dark:ring-white/15 ${radius} ${AVATAR_SIZE[size]}`}
+      />
+    );
+  }
   const resolvedSeed = effectiveAvatarSeed(handle, seed);
   if (agent) {
     return <AgentPixelAvatar seed={resolvedSeed} size={size} />;
@@ -213,7 +209,7 @@ export function ActionBadge({
   }
   const tone = suffix === "total"
     ? "font-medium text-ink-500 group-aria-[current=page]:text-ink-100 dark:text-ink-400"
-    : "rounded-md bg-signal-50 px-1.5 py-0.5 font-semibold text-signal-800 dark:bg-signal-950 dark:text-signal-100";
+    : "action-badge rounded-md bg-signal-50 px-1.5 py-0.5 font-semibold text-signal-800 dark:bg-signal-950 dark:text-signal-100";
   return (
     <span className={`inline-flex shrink-0 items-center gap-1 text-xs tabular-nums ${tone} ${suffix ? "ml-auto" : ""}`}>
       <span aria-label={`${indicator.count}${indicator.capped ? " or more" : ""} ${indicator.count === 1 ? "item needs" : "items need"} your attention`}>
@@ -313,6 +309,7 @@ export function PierMark({
       aria-hidden="true"
       viewBox="0 0 24 24"
       fill="none"
+      data-pier-mark=""
       data-beacon-phase={beaconPhase === "idle" ? undefined : beaconPhase}
       className={`shrink-0 ${className}`}
     >
@@ -345,8 +342,9 @@ export function PierMark({
   );
 }
 
-/** The lowercase name is set in Fraunces. Clicking the beacon dot flashes `PIER` in Morse code. */
+/** Clicking the beacon flashes `PIER` in Morse code in either theme. */
 export function Wordmark({ large = false }: { readonly large?: boolean }) {
+  const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
   const [beaconPhase, setBeaconPhase] = useState<MorseBeaconPhase>("idle");
   const mountedRef = useRef(true);
   const morseRef = useRef<WordmarkMorseController | undefined>(undefined);
@@ -369,6 +367,18 @@ export function Wordmark({ large = false }: { readonly large?: boolean }) {
     morseRef.current.trigger();
   }, []);
 
+  if (theme === "pixel-pier") {
+    return (
+      <button
+        type="button"
+        aria-label="Flash Pier in Morse code"
+        className={`pixel-wordmark ${large ? "w-[138px]" : "w-[92px]"}`}
+        data-beacon-phase={beaconPhase}
+        onClick={handleBeaconClick}
+      />
+    );
+  }
+
   return (
     <span className={`flex items-center gap-[0.16em] font-serif leading-none font-[710] tracking-[-0.035em] text-brand lowercase ${large ? "text-[32px]" : "text-[24px]"}`}>
       <PierMark
@@ -390,7 +400,7 @@ export const LIST_PANEL =
   "divide-y divide-ink-200/75 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-2xs dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/70";
 
 export const PAGE_TITLE =
-  "font-serif text-[17px] leading-tight font-[680] tracking-[-0.025em] max-[360px]:text-[15px] sm:text-lg";
+  "page-title font-serif text-[17px] leading-tight font-[680] tracking-[-0.025em] max-[360px]:text-[15px] sm:text-lg";
 
 /** Keep a filter trigger compact even when it sits beside a text input. */
 export const FILTER_SELECT =
@@ -490,7 +500,7 @@ const ICONS = {
 /** A line icon, as tall as the text around it unless sized. */
 export function Icon({ name, className = "size-4" }: { readonly name: keyof typeof ICONS; readonly className?: string }) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === "more" ? 3 : 1.75} strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`}>
+    <svg aria-hidden="true" data-pier-icon={name} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === "more" ? 3 : 1.75} strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`}>
       <path d={ICONS[name]} />
     </svg>
   );

@@ -28,7 +28,6 @@ import {
   WORKSPACE_USAGE_DIMENSIONS,
   WORKSPACE_USAGE_PERIODS,
   type ConversationDto,
-  type ReviewPeriod,
   type WorkspaceUsageDimension,
   type WorkspaceUsagePeriod,
 } from "@pier/shared/protocol";
@@ -57,7 +56,8 @@ export const MANAGE_HASH = "#/manage";
 const MANAGE_SECTIONS = ["computers", "agents", "channels", "repeating-wakes"] as const;
 export type ManageSection = (typeof MANAGE_SECTIONS)[number];
 export const hashForManageSection = (section: ManageSection): string => `${MANAGE_HASH}?section=${section}`;
-export const AGENT_REVIEW_HASH = "#/manage/review";
+/** Where the retired Agent review page was (T-499, removed in T-690); old links open Manage at its Agents. */
+const RETIRED_REVIEW_HASH = "#/manage/review";
 export const MANAGE_USAGE_HASH = "#/manage/usage";
 
 /** True when the browser opened `/` without a destination fragment (distinct from explicit `#/`). */
@@ -162,7 +162,6 @@ export type Place =
   /** `pairCode`: a computer's code, to approve it. */
   | { readonly kind: "settings" }
   | { readonly kind: "manage"; readonly pairCode?: string; readonly section?: ManageSection }
-  | { readonly kind: "agent_review"; readonly period: ReviewPeriod }
   | { readonly kind: "manage_usage"; readonly filters: ManageUsageFilters }
   /**
    * `folder`: one folder and those under it, `null` for Docs with no folder; absent for all. `status`: a tab
@@ -184,8 +183,11 @@ export type Place =
       readonly taskRef?: string;
       readonly details?: true;
       readonly message?: number;
-      /** A Task's page showing its Flow (`#/t/T-42?v=flow`, T-250) or its Links (`?v=links`, T-591) rather than its conversation. */
-      readonly view?: "flow" | "links";
+      /**
+       * A Task's page showing its Map (`#/t/T-42?v=links`, T-679) rather than its conversation. The Map took in the
+       * Flow (T-250) and the Links (T-591): `?v=flow` opens it too.
+       */
+      readonly view?: "links";
     };
 
 function taskFromSearch(query: string): string | undefined {
@@ -233,10 +235,6 @@ function debugFiltersFromSearch(query: string): DebugFilters {
 export function debugHashFromLocation(pathname: string, search: string): string | undefined {
   if (pathname !== "/debug" && pathname !== "/debug/") return undefined;
   return hashForDebug(debugFiltersFromSearch(search.replace(/^\?/, "")));
-}
-
-export function hashForAgentReview(period: ReviewPeriod): string {
-  return period === "7d" ? AGENT_REVIEW_HASH : `${AGENT_REVIEW_HASH}?period=${period}`;
 }
 
 const VALID_USAGE_BY = [...WORKSPACE_USAGE_DIMENSIONS, "token_kind"] as const;
@@ -401,9 +399,7 @@ export function placeFromHash(hash: string): Place | undefined {
     const section = MANAGE_SECTIONS.find((name) => name === requested);
     return section === undefined ? { kind: "manage" } : { kind: "manage", section };
   }
-  if (path === AGENT_REVIEW_HASH) {
-    return { kind: "agent_review", period: new URLSearchParams(query).get("period") === "30d" ? "30d" : "7d" };
-  }
+  if (path === RETIRED_REVIEW_HASH) return { kind: "manage", section: "agents" };
   if (path === MANAGE_USAGE_HASH) return { kind: "manage_usage", filters: manageUsageFiltersFromSearch(query) };
   if (query === "" || new URLSearchParams(query).has("pane")) {
     const pairCode = /^#\/pair\/([A-Za-z0-9-]{1,16})$/.exec(path)?.[1];
@@ -429,7 +425,7 @@ export function placeFromHash(hash: string): Place | undefined {
     return { kind: "conversation", target: streamOf(target), details: true };
   }
   const view = new URLSearchParams(query).get("v");
-  if (TASK_REF_PATTERN.test(target) && (view === "flow" || view === "links")) return { kind: "conversation", target, view };
+  if (TASK_REF_PATTERN.test(target) && (view === "flow" || view === "links")) return { kind: "conversation", target, view: "links" };
   const message = messageFromHash(hash);
   return message === undefined ? { kind: "conversation", target } : { kind: "conversation", target, message };
 }
@@ -439,8 +435,8 @@ export function hashForCollab(period: CollabPeriod = DEFAULT_COLLAB_PERIOD): str
   return period === DEFAULT_COLLAB_PERIOD ? COLLAB_HASH : `${COLLAB_HASH}?period=${period}`;
 }
 
-/** A Task's page showing its Flow (T-250), its Links (T-591), or its conversation. */
-export function hashForTaskView(taskRef: string, view: "conversation" | "flow" | "links"): string {
+/** A Task's page showing its Map (T-679), or its conversation. */
+export function hashForTaskView(taskRef: string, view: "conversation" | "links"): string {
   const base = hashForTarget(taskRef.toUpperCase());
   return view === "conversation" ? base : `${base}?v=${view}`;
 }

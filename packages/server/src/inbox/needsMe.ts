@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
@@ -174,4 +174,28 @@ export async function newestNeedingMessage(
     .orderBy(sql`${messages.convSeq} DESC`)
     .limit(1);
   return row;
+}
+
+/**
+ * True while the reader's `readStates` row (in scope) puts off what waits on them in the conversation ("Later",
+ * inbox/later.ts): the item belongs under "Later", out of the counts of what waits on them, and rings no push.
+ */
+export const laterInEffectSql = sql<boolean>`coalesce(${readStates.laterUntil} > now(), false)`;
+
+/** The same for a given person and conversation, without their row in scope. */
+export const putOffSql = (actorId: SQL | string, conversationId: SQL | AnyPgColumn | string): SQL<boolean> => sql<boolean>`EXISTS (
+  SELECT 1 FROM ${readStates}
+   WHERE ${readStates.actorId} = ${actorId} AND ${readStates.targetKind} = 'conv'
+     AND ${readStates.targetId} = ${conversationId} AND ${readStates.laterUntil} > now()
+)`;
+
+/**
+ * Something new in the conversation needs the person: what they put off there comes back now (inbox/later.ts), and
+ * the new thing rings for itself. Called where a push is queued (push/queue.ts), whether or not they have a device.
+ */
+export async function bringBackForNews(db: DbPool | DbTx, actorId: string, conversationId: SQL | string): Promise<void> {
+  await db.update(readStates).set({ laterUntil: null, laterSeq: null }).where(and(
+    eq(readStates.actorId, actorId), eq(readStates.targetKind, "conv"),
+    sql`${readStates.targetId} = ${conversationId}`, isNotNull(readStates.laterUntil),
+  ));
 }

@@ -6,6 +6,11 @@
  * returns to `in_progress`. An ordinary message in the workroom counts as a follow-up question and does not end the
  * wait.
  *
+ * The owner may also answer a request for approval, instead of approving or declining it, to talk it over first (the
+ * Web's "Discuss first", T-695). Only with the request named (`waiting_event_id`), so an answer written for an earlier
+ * question never withdraws an approval asked since. The answer is followed by a line saying nothing was approved and
+ * naming the request (`discussLine`); it is no decision, records none, and does nothing an approval would have done.
+ *
  * An answer is to the question asked now (`tasks.waiting_event_id`). One carrying a `waiting_event_id` that is not the
  * current one gets `409`, checked under the Task's lock, so a tap on a stale card is refused; the Web always sends the
  * event it displays. An agent that answers without one is checked against how far its Run has read the workroom (the
@@ -15,7 +20,9 @@
 
 import { eq } from "drizzle-orm";
 
-import { taskRef, type TaskAnswerBody } from "@pier/shared/protocol";
+import { discussLine, taskRef, type TaskAnswerBody } from "@pier/shared/protocol";
+
+import { requireOwner } from "../auth/permissions.ts";
 
 import type { Actor } from "../auth/tokens.ts";
 import { lastReadSeq } from "../conversations/readState.ts";
@@ -47,9 +54,18 @@ export async function answerTask(
   const [task] = named === undefined ? [] : await tx.select().from(tasks).where(named).for("no key update");
   if (task === undefined || !(await visibleTaskIds(tx, actor.id, [task.id])).has(task.id)) throw new TaskNotFoundError(reference);
   const ref = taskRef(task.taskNumber);
-  if (task.status !== "waiting" || task.waitingOn !== "answer") {
-    const now = task.status !== "waiting" ? task.status.replace("_", " ") : task.waitingOn === "approval" ? "it waits for an approval" : "it waits for something outside Pier";
+  if (task.status !== "waiting" || (task.waitingOn !== "answer" && task.waitingOn !== "approval")) {
+    const now = task.status !== "waiting" ? task.status.replace("_", " ") : "it waits for something outside Pier";
     throw new TaskConflictError(`${ref} waits for no answer (${now}).`);
+  }
+  const approval = task.waitingOn === "approval";
+  if (approval) {
+    if (actor.kind !== "human") throw new ForbiddenError(`${ref} waits for an approval, which only a person gives. Ask the one it waits for.`);
+    requireOwner(actor, `Only the owner can answer ${ref}'s request for approval.`);
+    // Named, so that an answer written for an earlier question never withdraws a request for approval asked since.
+    if (body.waiting_event_id === undefined) {
+      throw new TaskConflictError(`${ref} waits for an approval: approve or decline it, or, to talk it over first, answer it on its page, which names the request (waiting_event_id).`);
+    }
   }
   if (task.waitingForId !== actor.id) {
     const whom = task.waitingForId === null ? undefined : await handleOf(tx, task.waitingForId);
@@ -70,5 +86,16 @@ export async function answerTask(
     }
   }
 
-  return updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `answered: ${body.answer}`, answering: true });
+  const discussed = approval ? await discussedRequest(tx, ref, task.waitingEventId, task.waitingNote) : "";
+  return updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `answered: ${body.answer}${discussed}`, answering: true });
+}
+
+const EXCERPT_LENGTH = 120;
+
+/** The line after an answer to a request for approval: nothing was approved, and which request it was. */
+async function discussedRequest(tx: DbTx, ref: string, eventId: string | null, note: string | null): Promise<string> {
+  const [request] = eventId === null ? [] : await tx.select({ seq: messages.convSeq }).from(messages).where(eq(messages.id, eventId));
+  const first = (note ?? "").split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "";
+  const excerpt = first.length > EXCERPT_LENGTH ? `${first.slice(0, EXCERPT_LENGTH - 1).trimEnd()}…` : first;
+  return discussLine(request === undefined ? ref : `${ref}:${request.seq}`, excerpt);
 }

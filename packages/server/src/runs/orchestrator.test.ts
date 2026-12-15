@@ -11,6 +11,7 @@ import {
   type RunnerSelfResponse,
   type RunnersResponse,
   type RunStartFrame,
+  type RunnerDrainFrame,
   type RunStopFrame,
   type ServerFrame,
   type TaskDto,
@@ -18,7 +19,7 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { actors, conversationMembers, conversations, credentialLimits, readStates, runners, runs, wakes } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, credentialLimits, messages, readStates, runners, runs, tasks as taskRows, wakes } from "../db/schema.ts";
 import {
   actorRow,
   createActor,
@@ -3592,6 +3593,184 @@ describe("receipts on what people write", () => {
   });
 });
 
+const drain = (busy: RunnerDrainFrame["busy"]) => orchestrator.handleFrame(workspace.runnerId, { type: "runner:drain", pause_id: "upgrade-1", busy, quiet: busy.length === 0 });
+const eventsIn = async (task: TaskDto) =>
+  (await database.db.select({ content: messages.content, metadata: messages.metadata }).from(messages).where(eq(messages.conversationId, task.workroom_conversation_id)).orderBy(messages.convSeq))
+    .filter((row) => row.metadata !== null && ("upgrade_notice" in row.metadata || "upgrade_cut" in row.metadata));
+const announce = () => orchestrator.announceUpgradeInterrupt(workspace.runnerId, "upgrade-1", 2);
+const interrupt = () => orchestrator.interruptForUpgrade(workspace.runnerId, "upgrade-1");
+const lift = () => orchestrator.resumeRunner(workspace.runnerId, { id: "upgrade-1", by: "upgrade" });
+const stepPath = (step: string) => `/api/runner/pause/upgrade-1/${step}`;
+
+describe("an upgrade that may cut work short (T-737)", () => {
+
+  it("announces a Task's turn in flight, stops it only once it is due, and hands the turn to it again once, after the pause", async () => {
+    await ready();
+    const task = await give();
+    const run = await runFor(task);
+    await changeTask(asRunOf(run?.id ?? ""), task, { status: "in_progress" });
+    await pause();
+    expect(await announce()).toEqual({ kind: "no_report" });
+    await drain([{ run_id: run?.id ?? "", why: "turn" }]);
+    announced = [];
+
+    expect(await announce()).toEqual({ kind: "announced", interrupt_at: new Date(now.getTime() + 2 * MINUTE).toISOString(), announced: [run?.id], blocking: [] });
+    advance(MINUTE);
+    // Asked again, the same Run keeps its first time, and is not said again.
+    expect(await announce()).toMatchObject({ kind: "announced", interrupt_at: new Date(now.getTime() + MINUTE).toISOString() });
+    expect((await eventsIn(task)).map((row) => row.content)).toEqual([expect.stringContaining(`if this Run of ${task.ref} is still busy at 12:02 UTC, it is stopped then`)]);
+    expect(await interrupt()).toMatchObject({ kind: "blocked", blocking: [expect.stringContaining("is due at")] });
+    expect((await runFor(task))?.status).not.toBe("stopped");
+
+    advance(MINUTE);
+    sent = [];
+    // Those with the workroom open see the notice, and then the stop, as each is written.
+    expect(announced).toEqual([task.workroom_conversation_id]);
+    expect(await interrupt()).toEqual({ kind: "interrupted", stopped: [run?.id] });
+    expect(announced.filter((each) => each !== "runs")).toEqual([task.workroom_conversation_id, task.workroom_conversation_id]);
+    expect(stops()).toEqual([{ type: "run:stop", run_id: run?.id, reason: "ended" }]);
+    expect(await runFor(task)).toMatchObject({ status: "stopped", retryThrough: expect.any(Number), failureReason: expect.stringContaining("was upgraded at 12:02 UTC") });
+    // Its daemon says it stopped, as it does; nothing is said or stopped again.
+    await orchestrator.handleFrame(workspace.runnerId, { type: "run:stopped", run_id: run?.id ?? "", reason: "fenced" });
+    expect(await interrupt()).toEqual({ kind: "interrupted", stopped: [] });
+    expect(await eventsIn(task)).toHaveLength(2);
+    expect((await eventsIn(task))[1]?.metadata).not.toHaveProperty("wakes_assignee");
+
+    await orchestrator.reconcile();
+    expect(starts()).toEqual([]);
+    await lift();
+    await orchestrator.reconcile();
+    await orchestrator.reconcile();
+    const handed = deliveries().filter((frame) => frame.text.includes("ended before it finished"));
+    expect(handed).toHaveLength(1);
+    expect(handed[0]?.text).toContain("check what it had already done");
+  });
+
+  it("stops a Run with only tasks of its own while its Task waits outside Pier, and wakes it once, still waiting", async () => {
+    await ready();
+    const task = await give();
+    const run = await runFor(task);
+    await changeTask(asRunOf(run?.id ?? ""), task, { status: "in_progress" });
+    await changeTask(asRunOf(run?.id ?? ""), task, { status: "waiting", waiting_on: "external" });
+    await turnEnds(run?.id ?? "", "ok", { session: "task-session" });
+    await pause();
+    await drain([{ run_id: run?.id ?? "", why: "background" }]);
+    await announce();
+    advance(2 * MINUTE);
+    expect(await interrupt()).toEqual({ kind: "interrupted", stopped: [run?.id] });
+    expect((await eventsIn(task))[1]).toMatchObject({ content: expect.stringContaining("tasks its runtime ran on its own were ended"), metadata: { wakes_assignee: true, self_wake: true } });
+
+    sent = [];
+    await lift();
+    await orchestrator.reconcile();
+    await orchestrator.reconcile();
+    expect(starts()).toMatchObject([{ resume: "task-session" }]);
+    expect(deliveries().filter((frame) => frame.text.includes("tasks its runtime ran on its own were ended"))).toHaveLength(1);
+    expect((await api.task(workspace.owner, task.ref)).body.task).toMatchObject({ status: "waiting", waiting_on: "external" });
+  });
+
+  it("stops a Run with only tasks of its own while its Task is in progress, and wakes it once after the pause", async () => {
+    await ready();
+    const task = await give();
+    const run = await runFor(task);
+    await changeTask(asRunOf(run?.id ?? ""), task, { status: "in_progress" });
+    await turnEnds(run?.id ?? "", "ok", { session: "task-session" });
+    await pause();
+    await drain([{ run_id: run?.id ?? "", why: "background" }]);
+    await announce();
+    advance(2 * MINUTE);
+    expect(await interrupt()).toEqual({ kind: "interrupted", stopped: [run?.id] });
+    expect((await runFor(task))?.retryThrough ?? null).toBeNull();
+    expect((await eventsIn(task))[1]?.metadata).toMatchObject({ wakes_assignee: true });
+    expect((await eventsIn(task))[1]?.metadata).not.toHaveProperty("self_wake");
+
+    sent = [];
+    await orchestrator.reconcile();
+    expect(starts()).toEqual([]);
+    await lift();
+    await orchestrator.reconcile();
+    await orchestrator.reconcile();
+    expect(starts()).toMatchObject([{ resume: "task-session" }]);
+    expect(deliveries().filter((frame) => frame.text.includes("tasks its runtime ran on its own were ended"))).toHaveLength(1);
+    expect(deliveries().filter((frame) => frame.text.includes("ended before it finished"))).toEqual([]);
+  });
+
+  it("stops no turn in flight whose Task its own Run handed to someone else: it would not be handed back", async () => {
+    await ready();
+    const other = await anotherAgent();
+    const task = await give();
+    const run = await runFor(task);
+    await changeTask(asRunOf(run?.id ?? ""), task, { status: "in_progress" });
+    await pause();
+    await drain([{ run_id: run?.id ?? "", why: "turn" }]);
+    await announce();
+    // As its own Run handing it over leaves that Run going (updateTask.ts).
+    await database.db.update(taskRows).set({ assigneeId: other.id }).where(eq(taskRows.id, task.id));
+    advance(2 * MINUTE);
+    expect(await interrupt()).toMatchObject({ kind: "blocked", blocking: [expect.stringContaining("was handed to someone else")] });
+    expect((await runsFor(task)).find((each) => each.id === run?.id)?.status).not.toBe("stopped");
+  });
+
+  it("stops the Runs of several Tasks together, in one go", async () => {
+    await ready();
+    const first = await give();
+    const second = await give();
+    const pair = [await runFor(first), await runFor(second)];
+    await changeTask(asRunOf(pair[0]?.id ?? ""), first, { status: "in_progress" });
+    await changeTask(asRunOf(pair[1]?.id ?? ""), second, { status: "in_progress" });
+    await pause();
+    await drain(pair.map((run) => ({ run_id: run?.id ?? "", why: "turn" as const })));
+    await announce();
+    advance(2 * MINUTE);
+    expect(await interrupt()).toMatchObject({ kind: "interrupted", stopped: expect.arrayContaining(pair.map((run) => run?.id)) });
+    expect((await eventsIn(first)).map((row) => row.content)).toEqual([expect.stringContaining("is stopped then"), expect.stringContaining("its turn is handed to it again")]);
+    expect((await eventsIn(second)).map((row) => row.content)).toEqual([expect.stringContaining("is stopped then"), expect.stringContaining("its turn is handed to it again")]);
+  });
+
+  it("stops nothing while work outside a Task keeps the computer busy, nor once the upgrade lifted its pause", async () => {
+    await ready();
+    await say(channel, `${mention} look at this`);
+    const [elsewhere] = await allRuns();
+    const task = await give();
+    const run = await runFor(task);
+    await changeTask(asRunOf(run?.id ?? ""), task, { status: "in_progress" });
+    await pause();
+    await drain([
+      { run_id: elsewhere?.id ?? "", why: "turn" },
+      { run_id: run?.id ?? "", why: "turn" },
+    ]);
+    expect(await announce()).toMatchObject({ announced: [run?.id], blocking: [expect.stringContaining("works outside a Task")] });
+    advance(2 * MINUTE);
+    expect(await interrupt()).toMatchObject({ kind: "blocked", blocking: [expect.stringContaining("works outside a Task")] });
+    expect((await allRuns()).every((each) => each.status !== "stopped")).toBe(true);
+
+    await lift();
+    expect(await interrupt()).toEqual({ kind: "not_paused" });
+    expect(await announce()).toEqual({ kind: "not_paused" });
+    expect((await allRuns()).every((each) => each.status !== "stopped")).toBe(true);
+  });
+
+  it("lets the daemon announce and interrupt over HTTP, only under its own pause and within the limits", async () => {
+    await ready();
+    expect((await api.call(runnerToken(), "POST", stepPath("announce"), { body: { minutes: 2 } })).status).toBe(409);
+    await pause();
+    for (const minutes of [0, 11, "2"]) expect((await api.call(runnerToken(), "POST", stepPath("announce"), { body: { minutes } })).status).toBe(400);
+    const early = await api.call<{ kind: string }>(runnerToken(), "POST", stepPath("announce"), { body: { minutes: 2 } });
+    expect([early.status, early.body.kind]).toEqual([409, "no_report"]);
+    await drain([]);
+    expect((await api.call<{ kind: string }>(runnerToken(), "POST", stepPath("announce"), { body: { minutes: 2 } })).body.kind).toBe("announced");
+    expect((await api.call<{ kind: string }>(runnerToken(), "POST", stepPath("interrupt"))).body).toEqual({ kind: "interrupted", stopped: [] });
+    expect((await api.call(workspace.agent.token, "POST", stepPath("interrupt"))).status).not.toBe(200);
+    // A Run's proxy sends the runner token too, naming the Run: no runner route is the Run's to use.
+    const run = (await allRuns())[0]?.id ?? "any-run";
+    const asRun = { headers: { [RUN_ID_HEADER]: run } };
+    for (const [method, path] of [["GET", "/api/runner"], ["POST", "/api/runner/pause"], ["POST", stepPath("announce")], ["POST", stepPath("interrupt")], ["DELETE", "/api/runner/pause/upgrade-1"]] as const) {
+      expect((await api.call(runnerToken(), method, path, method === "GET" ? asRun : { ...asRun, body: { id: "upgrade-2", minutes: 2 } })).status).toBe(401);
+    }
+    expect((await api.call(runnerToken(), "GET", "/api/runner")).status).toBe(200);
+  });
+});
+
 const pause = (id = "upgrade-1") => orchestrator.pauseRunner(workspace.runnerId, { id, by: "upgrade", reason: "Changing to 0.2.0" });
 const sentTypes = () => sent.map((frame) => frame.type);
 const runnerToken = () => workspace.runnerToken;
@@ -3657,6 +3836,63 @@ describe("a paused runner", () => {
     sent = [];
     await ready();
     expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [], pause: expect.objectContaining({ id: "upgrade-1" }) }]);
+  });
+
+  it("says what waits for it waits for a pause, and whose, not for a machine gone away; one gone away while paused is offline", async () => {
+    await ready();
+    await pause();
+    await say(channel, `${mention} first`);
+    await orchestrator.reconcile();
+    expect(await queued()).toMatchObject([{ reason: "runner_paused", paused_by: "upgrade", conversation: { target: channel } }]);
+
+    await orchestrator.resumeRunner(workspace.runnerId, { id: "upgrade-1", by: "upgrade" });
+    await orchestrator.pauseRunner(workspace.runnerId, { id: "owner-1", by: "owner", reason: "" });
+    await say(channel, `${mention} second`);
+    await orchestrator.reconcile();
+    expect(await queued()).toMatchObject([{ reason: "runner_paused", paused_by: "owner" }]);
+
+    orchestrator.runnerDisconnected(workspace.runnerId);
+    await say(channel, `${mention} third`);
+    await orchestrator.reconcile();
+    const [waiting] = await queued();
+    expect(waiting).toMatchObject({ reason: "runner_offline" });
+    expect(waiting).not.toHaveProperty("paused_by");
+  });
+
+  it("is seen again when its daemon connects while paused, as a deployment's check of reconnected runners reads it", async () => {
+    await ready();
+    await pause();
+    const lastSeen = async () =>
+      (await database.db.select({ at: runners.lastSeenAt }).from(runners).where(eq(runners.id, workspace.runnerId)))[0]?.at?.getTime() ?? 0;
+    const before = await lastSeen();
+    orchestrator.runnerDisconnected(workspace.runnerId);
+    now = new Date(now.getTime() + 60_000);
+    await ready();
+    expect(await lastSeen()).toBeGreaterThan(before);
+    expect(orchestrator.acceptsWork(workspace.runnerId)).toBe(false);
+  });
+
+  it("keeps what its daemon says it drains for, for the pause it is under only, and forgets it once lifted", async () => {
+    await ready();
+    const drainShown = async () => (await api.call<RunnersResponse>(workspace.owner.token, "GET", "/api/runners")).body.runners[0]?.drain;
+    await orchestrator.handleFrame(workspace.runnerId, { type: "runner:drain", pause_id: "upgrade-1", busy: [{ run_id: "r-1", why: "turn" }], quiet: false });
+    expect(orchestrator.drainOf(workspace.runnerId)).toBeUndefined();
+
+    await pause();
+    await orchestrator.handleFrame(workspace.runnerId, { type: "runner:drain", pause_id: "upgrade-0", busy: [{ run_id: "r-1", why: "turn" }], quiet: false });
+    expect(await drainShown()).toBeUndefined();
+    await orchestrator.handleFrame(workspace.runnerId, { type: "runner:drain", pause_id: "upgrade-1", busy: [{ run_id: "r-2", why: "background" }], quiet: false });
+    expect(await drainShown()).toEqual({ busy: [{ run_id: "r-2", why: "background" }], quiet: false, reported_at: now.toISOString() });
+
+    // A new connection says it again; until then nothing is shown.
+    orchestrator.runnerDisconnected(workspace.runnerId);
+    await ready();
+    expect(await drainShown()).toBeUndefined();
+    await orchestrator.handleFrame(workspace.runnerId, { type: "runner:drain", pause_id: "upgrade-1", busy: [], quiet: true });
+    expect(await drainShown()).toMatchObject({ busy: [], quiet: true });
+
+    await orchestrator.resumeRunner(workspace.runnerId, { id: "upgrade-1", by: "upgrade" });
+    expect(await drainShown()).toBeUndefined();
   });
 
   it("is lifted only by naming its pause, and an owner lifts any", async () => {

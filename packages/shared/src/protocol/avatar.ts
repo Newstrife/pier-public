@@ -592,7 +592,7 @@ export function avatarColorIndex(seed: string): number {
   for (const character of seed) {
     hash = (hash * 31 + (character.codePointAt(0) ?? 0)) % 1_000_003;
   }
-  return hash % AVATAR_PALETTES.length;
+  return hash % AVATAR_PALETTE_NAMES.length;
 }
 
 /**
@@ -711,7 +711,7 @@ export function compressAvatarGrid<Slot extends string = AvatarSlot>(
 /** Generate the deterministic 12×12 Harbour Critter avatar for `seed` (typically an agent handle). */
 export function generatePixelAvatar(seed: string): PixelAvatar {
   const paletteIndex = avatarColorIndex(seed);
-  const palette = AVATAR_PALETTES[paletteIndex]?.name ?? AVATAR_PALETTE_NAMES[0];
+  const palette = AVATAR_PALETTE_NAMES[paletteIndex] ?? AVATAR_PALETTE_NAMES[0];
   const next = createRng(traitSeedHash(seed));
 
   const spec = SPECIES_SPECS[next() % SPECIES_SPECS.length] ?? DEFAULT_SPECIES;
@@ -898,7 +898,7 @@ const HUMAN_SHARED_DARK = {
  * Light and dark color tables for H-1a human porthole avatars, matching AVATAR_PALETTES.
  * Kept in lockstep with `[data-human-avatar-palette]` tokens in `packages/web/src/index.css`.
  */
-export const HUMAN_AVATAR_PALETTES: readonly HumanAvatarPalette[] = AVATAR_PALETTES.map((palette) => ({
+export const HUMAN_AVATAR_PALETTES: readonly HumanAvatarPalette[] = /* @__PURE__ */ AVATAR_PALETTES.map((palette) => ({
   name: palette.name,
   light: {
     ...HUMAN_SHARED_LIGHT,
@@ -1189,7 +1189,7 @@ function humanExpression(roll: number): HumanAvatarExpression {
 /** Generate the deterministic 12×12 Porthole Crew (H-1a) avatar for a human seed (or handle). */
 export function generateHumanPixelAvatar(seed: string): HumanPixelAvatar {
   const paletteIndex = avatarColorIndex(seed);
-  const palette = AVATAR_PALETTES[paletteIndex]?.name ?? AVATAR_PALETTE_NAMES[0];
+  const palette = AVATAR_PALETTE_NAMES[paletteIndex] ?? AVATAR_PALETTE_NAMES[0];
   const next = createRng(humanTraitSeedHash(seed));
 
   const hair = HUMAN_HAIR_SPECS[next() % HUMAN_HAIR_SPECS.length] ?? DEFAULT_HUMAN_HAIR;
@@ -1240,3 +1240,16 @@ export function generateHumanPixelAvatar(seed: string): HumanPixelAvatar {
     bottomBleedRects,
   };
 }
+
+/** The existing profile field holds a fixed portrait ID. A colon keeps IDs distinct from handles. */
+export const CAT_PORTRAITS = [
+  "pier:pick", "pier:bighead", "pier:tibo", "pier:scout",
+  "pier:calico", "pier:bell", "pier:tuxedo", "pier:headphones",
+  "pier:captain", "pier:shades", "pier:beret", "pier:diver",
+] as const;
+export type CatPortrait = (typeof CAT_PORTRAITS)[number];
+export const HUMAN_PORTRAITS = [
+  "pier:blue-cap", "pier:yellow-hat", "pier:red-knit", "pier:hibiscus",
+  "pier:spectacles", "pier:skipper", "pier:topknot", "pier:sou-wester",
+  "pier:lilac", "pier:teal-cap", "pier:red-beret", "pier:silver",
+] as const;

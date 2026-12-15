@@ -16,6 +16,11 @@ describe("what of a wake record's detail an agent is shown", () => {
     ).toEqual({ starts_turn: true, wake_depth: 2, by: "runtime", runtime: "claude", error_class: "rate_limited", until: "2026-12-12T10:00:00.000Z" });
   });
 
+  it("keeps who paused the computer a Run waits for", () => {
+    expect(agentDetail({ by: "upgrade" })).toEqual({ by: "upgrade" });
+    expect(agentDetail({ by: "owner" })).toEqual({ by: "owner" });
+  });
+
   it("leaves out words, ids of other conversations and Runs, and anything of another shape", () => {
     expect(
       agentDetail({

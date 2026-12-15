@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { discussLine } from "@pier/shared/protocol";
+
 import { handoffExcerpt, pairHandoffs } from "./handoff.ts";
 import { parseTaskWait } from "./taskWait.ts";
 
@@ -28,6 +30,19 @@ describe("pairHandoffs", () => {
     expect(pairs.get(3)?.reply?.seq).toBe(4);
     expect(pairs.get(4)?.request?.excerpt).toBe("May I merge PR #81?");
     expect(pairs.has(5)).toBe(false);
+  });
+
+  it("shows an approval answered in words as a discussion, across chat between them, and pairs it", () => {
+    const discussed = `answered: Why a migration?${discussLine("T-9:3", "May I merge PR #81?")}; waiting → in progress`;
+    const pairs = pairHandoffs([
+      row(3, "keel", "waits for a person's approval from @ada: May I merge PR #81?"),
+      { seq: 4, handle: "ada", at: "2026-12-14T10:04:00Z", wait: undefined },
+      row(5, "ada", discussed),
+    ]);
+    expect(pairs.get(3)?.reply?.kind).toBe("discussed");
+    expect(pairs.get(5)?.request?.seq).toBe(3);
+    // Alone, as on a page that does not load the request, it still reads as a discussion, not an approval.
+    expect(parseTaskWait(discussed)).toMatchObject({ kind: "discussed", text: "Why a migration?" });
   });
 
   it("marks only the second of two questions to the same person as answered", () => {

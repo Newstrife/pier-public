@@ -5,7 +5,7 @@ import type { TaskDto } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
 import { conversationMembers, docPublications, messages, taskDecisions } from "../db/schema.ts";
-import { createActor, createPgliteDatabase, seedWorkspace, startRun, type TestActor, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, seedWorkspace, startRun, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient, type WebSessionCaller } from "../http/testing.ts";
 
@@ -104,9 +104,9 @@ describe("asking to publish Docs", () => {
     const review = await api.taskWaitingAction(ownerWeb, held.task.ref);
     expect(review.body.kind).toBe("publish_docs");
     expect(review.body.unseen_docs).toBe(0);
-    expect(review.body.docs?.map((doc) => [doc.ref, doc.doc_id, doc.new_link])).toEqual([
-      [first.ref, first.id, true],
-      [second.ref, second.id, true],
+    expect(review.body.docs?.map((doc) => [doc.ref, doc.doc_id, doc.new_link, doc.title])).toEqual([
+      [first.ref, first.id, true, `Public ${first.ref}`],
+      [second.ref, second.id, true, `Public ${second.ref}`],
     ]);
     // Only the owner reads it.
     expect((await api.taskWaitingAction(scout, held.task.ref)).status).toBe(403);
@@ -158,6 +158,38 @@ describe("approving it", () => {
     }
   });
 
+  it("publishes contents and the articles they name in one approval, showing the reviewer which Doc each reference is", async () => {
+    const held = await taskOf();
+    const first = await draftedDoc("The first article.");
+    const second = await draftedDoc("The second article.");
+    const contents = await draftedDoc(`- ${first.ref}\n- ${second.ref}`);
+    await ask(held, [first.ref, second.ref, contents.ref]);
+
+    // Before approval neither article is live: the review names both references, the visitor preview neither.
+    const before = (await api.docPublication(ownerWeb, contents.ref)).body.draft!;
+    expect(before.doc_refs).toEqual([
+      { ref: first.ref, line: 1, title: null },
+      { ref: second.ref, line: 2, title: null },
+    ]);
+    expect(before.preview_html).not.toContain(first.ref);
+
+    // Which of them is published first changes no warning, so the approval holds.
+    const approved = await api.decideTask(ownerWeb, held.task.ref, "approve", await seen(held));
+    expect(approved.status).toBe(200);
+    expect(await lastEvent(held.task.workroom_conversation_id)).toContain("Done: published 3 Docs");
+
+    const after = (await api.docPublication(ownerWeb, contents.ref)).body;
+    expect(after.published?.doc_refs).toEqual([
+      { ref: first.ref, line: 1, title: `Public ${first.ref}` },
+      { ref: second.ref, line: 2, title: `Public ${second.ref}` },
+    ]);
+    const html = await (await app.request(after.public_link!.path!)).text();
+    for (const doc of [first, second]) {
+      const path = (await api.docPublication(ownerWeb, doc.ref)).body.public_link!.path!;
+      expect(html).toContain(`<a class="pub-doc-link" href="${path}">Public ${doc.ref}</a>`);
+    }
+  });
+
   it("is refused before anything is recorded unless from the web session, naming each Doc once", async () => {
     const held = await taskOf();
     const first = await draftedDoc();
@@ -175,6 +207,12 @@ describe("approving it", () => {
     expect(await decisions()).toBe(0);
     expect((await api.taskWaitingAction(ownerWeb, held.task.ref)).body.waiting_event_id).toBe(sent.waiting_event_id);
 
+    // Answered to discuss it first, it publishes nothing and decides nothing.
+    expect((await api.answerTask(workspace.owner, held.task.ref, { answer: "Is the second one ready?", waiting_event_id: sent.waiting_event_id })).status).toBe(200);
+    expect(await decisions()).toBe(0);
+    expect(await publicationsOf(first.id)).toBe(0);
+    await ask(held, [first.ref, second.ref]);
+
     // Declining needs none of it.
     expect((await api.decideTask(workspace.owner, held.task.ref, "decline", {})).status).toBe(200);
     expect(await decisions()).toBe(1);
@@ -188,7 +226,15 @@ describe("approving it", () => {
     const [early, late] = docs.toSorted((a, b) => (a.id < b.id ? -1 : 1)) as [typeof docs[0], typeof docs[0]];
     await ask(held, [early.ref, late.ref]);
     const sent = await seen(held);
+    expect((await api.taskWaitingAction(ownerWeb, held.task.ref)).body.docs?.map((doc) => doc.changed)).toEqual([false, false]);
     await api.saveDocPublicationDraft(scout, late.ref, { title: "Changed", content: "Changed text", expected_revision: 1 });
+    // The list the page reads again when a Doc changes says which one, and names it by its draft's title now.
+    const listed = (await api.taskWaitingAction(ownerWeb, held.task.ref)).body.docs ?? [];
+    expect(listed.map((doc) => [doc.ref, doc.changed])).toEqual([
+      [early.ref, false],
+      [late.ref, true],
+    ]);
+    expect(listed[1]?.title).toBe("Changed");
 
     expect((await api.decideTask(ownerWeb, held.task.ref, "approve", sent)).status).toBe(200);
     expect(await lastEvent(held.task.workroom_conversation_id)).toContain("Not done: Doc 2 of 2 changed since it was asked");
@@ -216,6 +262,7 @@ describe("approving it", () => {
     await ask(held, [doc.ref]);
     const again = await seen(held);
     expect((await api.call(undefined, "POST", `/api/docs/${doc.ref}/publication/revoke`, { body: {}, headers: { authorization: `Bearer ${workspace.owner.token}` } })).status).toBe(200);
+    expect((await api.taskWaitingAction(ownerWeb, held.task.ref)).body.docs?.[0]?.changed).toBe(true);
     expect((await api.decideTask(ownerWeb, held.task.ref, "approve", again)).status).toBe(200);
     expect(await lastEvent(held.task.workroom_conversation_id)).toContain("Not done: Doc 1 of 1 changed since it was asked");
     expect((await api.docPublication(ownerWeb, doc.ref)).body.public_link).toBeNull();
@@ -250,5 +297,108 @@ describe("approving it", () => {
     expect((await api.decideTask(ownerWeb, held.task.ref, "approve", sent)).status).toBe(409);
     expect((await api.taskWaitingAction(ownerWeb, held.task.ref)).status).toBe(409);
     expect(await publicationsOf(doc.id)).toBe(0);
+  });
+});
+
+/** A line the owner wrote in a direct conversation the agent is not in, as in T-681: the agent's preflight passes it. */
+async function ownersPrivateLine(): Promise<string> {
+  const confidant = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
+  const line = `pnpm --filter @example/cli build-${Math.random().toString(36).slice(2, 10)}`;
+  expect((await api.send(workspace.owner, `@${confidant.handle}`, line)).status).toBe(201);
+  return line;
+}
+const quoting = (line: string): string => ["An introduction.", "", "More text.", "", line].join("\n");
+const recordOf = async (held: Held, reader: TestActor) => (await api.read(reader, held.task.ref)).body.messages.at(-1);
+const agentInChannel = (): Promise<TestActor> =>
+  database.db.transaction(async (tx) => {
+    const agent = await createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude" });
+    await tx.insert(conversationMembers).values({ conversationId: workspace.channelId, actorId: agent.id });
+    return agent;
+  });
+
+describe("when preflight blocks it as the owner sees it (T-684)", () => {
+  it("on declining, names the blocked Docs by place only and shows the agent that asked every blocked line", async () => {
+    const line = await ownersPrivateLine();
+    const held = await taskOf();
+    const first = await draftedDoc(quoting(line));
+    const clean = await draftedDoc();
+    const third = await draftedDoc(quoting(line));
+    // The agent's own preflight passes both drafts: it does not see the owner's direct conversation.
+    expect((await api.docPublication(scout, first.ref)).body.draft?.preflight.blocked).toBe(false);
+    expect((await ask(held, [first.ref, clean.ref, third.ref])).status).toBe(200);
+    expect((await api.docPublication(ownerWeb, first.ref)).body.draft?.preflight.blocked).toBe(true);
+
+    expect((await api.decideTask(ownerWeb, held.task.ref, "decline", {})).status).toBe(200);
+    const said = await lastEvent(held.task.workroom_conversation_id);
+    expect(said).toContain("Doc 1 and Doc 3 of 3 are blocked by preflight now");
+    expect(said).toContain(`pier read ${held.task.ref}`);
+    for (const hidden of [first.ref, third.ref, line]) expect(said).not.toContain(hidden);
+
+    const record = await recordOf(held, scout);
+    expect(record?.content).toBe(said);
+    expect(record?.publish_blocks?.map((block) => [block.ref, block.position, block.draft_revision])).toEqual([
+      [first.ref, 1, 1],
+      [third.ref, 3, 1],
+    ]);
+    const finding = record?.publish_blocks?.[0]?.findings.find((each) => each.rule === "private_excerpt");
+    expect(finding).toMatchObject({ severity: "block", field: "content", line: 5, excerpt: line });
+    // Only the agent that asked is shown them: not another agent that reads the Docs, nor the owner.
+    const other = await agentInChannel();
+    expect((await api.docPublication(other, first.ref)).status).toBe(200);
+    expect((await recordOf(held, other))?.publish_blocks).toBeUndefined();
+    expect((await recordOf(held, workspace.owner))?.publish_blocks).toBeUndefined();
+    expect(JSON.stringify((await api.read(other, held.task.ref)).body)).not.toContain(line);
+
+    // Rewritten and asked again, it goes through.
+    for (const doc of [first, third]) {
+      expect((await api.saveDocPublicationDraft(scout, doc.ref, { title: `Public ${doc.ref}`, content: "A public summary.", expected_revision: 1 })).status).toBe(200);
+    }
+    expect((await ask(held, [first.ref, clean.ref, third.ref])).status).toBe(200);
+    expect((await api.decideTask(ownerWeb, held.task.ref, "approve", await seen(held))).status).toBe(200);
+    expect(await lastEvent(held.task.workroom_conversation_id)).toContain("Done: published 3 Docs");
+  });
+
+  it("on approving, checks every Doc, reports each that fails and publishes none", async () => {
+    const held = await taskOf();
+    const line = `pnpm --filter @example/cli build-${Math.random().toString(36).slice(2, 10)}`;
+    const docs = [await draftedDoc(quoting(line)), await draftedDoc(), await draftedDoc(quoting(line))];
+    await ask(held, docs.map((doc) => doc.ref));
+    const sent = await seen(held);
+    // Between the page and the approval: the owner writes the line privately, and the middle draft changes.
+    const confidant = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
+    expect((await api.send(workspace.owner, `@${confidant.handle}`, line)).status).toBe(201);
+    await api.saveDocPublicationDraft(scout, docs[1]!.ref, { title: "Changed", content: "Changed text", expected_revision: 1 });
+
+    expect((await api.decideTask(ownerWeb, held.task.ref, "approve", sent)).status).toBe(200);
+    const said = await lastEvent(held.task.workroom_conversation_id);
+    expect(said).toContain("Not done: Doc 2 of 3 changed since it was asked");
+    expect(said).toContain("Doc 1 and Doc 3 of 3 are blocked by preflight now; none was published. Ask again.");
+    for (const doc of docs) expect(await publicationsOf(doc.id)).toBe(0);
+    expect((await recordOf(held, scout))?.publish_blocks?.map((block) => block.position)).toEqual([1, 3]);
+  });
+
+  it("stops showing a Doc the agent that asked can no longer see", async () => {
+    const line = await ownersPrivateLine();
+    const held = await taskOf();
+    const room = await database.db.transaction((tx) => createConversation(tx, { kind: "private" }, [workspace.ownerId, scout.id]));
+    const secret = (await api.createDoc(workspace.owner, { title: "Private", content: "Notes", home: `#${room.name ?? ""}` })).body.doc;
+    expect((await api.saveDocPublicationDraft(scout, secret.ref, { title: "Public", content: quoting(line), expected_revision: 0 })).status).toBe(200);
+    const open = await draftedDoc(quoting(line));
+    await ask(held, [secret.ref, open.ref]);
+    await api.decideTask(ownerWeb, held.task.ref, "decline", {});
+    expect((await recordOf(held, scout))?.publish_blocks?.map((block) => block.ref)).toEqual([secret.ref, open.ref]);
+
+    await database.db.delete(conversationMembers).where(and(eq(conversationMembers.conversationId, room.id), eq(conversationMembers.actorId, scout.id)));
+    expect((await recordOf(held, scout))?.publish_blocks?.map((block) => block.ref)).toEqual([open.ref]);
+  });
+
+  it("refuses an ask naming every draft its own preflight blocks", async () => {
+    const held = await taskOf();
+    const one = await draftedDoc("Key: sk-ant-api03-1234567890abcdef123456");
+    const two = await draftedDoc("Key: sk-ant-api03-abcdef1234567890abcdef");
+    const refused = await ask(held, [one.ref, two.ref]);
+    expect(refused.status).toBe(400);
+    expect(refused.error?.message).toContain(`${one.ref} (credential`);
+    expect(refused.error?.message).toContain(`${two.ref} (credential`);
   });
 });

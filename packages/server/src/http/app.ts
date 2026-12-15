@@ -19,7 +19,6 @@ import {
   unarchiveChannelBodySchema,
   pairingClaimBodySchema,
   pairingStartBodySchema,
-  updateAgentBodySchema,
   updateRunnerBodySchema,
   createTaskBodySchema,
   taskAnswerBodySchema,
@@ -84,16 +83,13 @@ import {
   createChannel,
   listManagedAgents,
   listRunners,
-  moveAgent,
   type RunnerLiveness,
   removeFromChannel,
-  setAgentModel,
-  setAgentRuntime,
-  setAgentRole,
   updateRunner,
 } from "../admin.ts";
 import { listActors } from "../actors/listActors.ts";
 import { updateMyProfile } from "../actors/updateProfile.ts";
+import { serveAgentSettings } from "./agentSettingsRoutes.ts";
 import { serveAttachments } from "../attachments/attachments.ts";
 import { diskStore, type FileStore } from "../attachments/store.ts";
 import type { BackgroundRegistry } from "../background/backgroundRegistry.ts";
@@ -109,6 +105,7 @@ import { authenticate, type Actor } from "../auth/tokens.ts";
 import { requireOwnOrigin, requireOwnPageRead, serveWebLogin } from "../auth/webLogin.ts";
 import { actorOfSession } from "../auth/webSessions.ts";
 import { isUuid } from "../ids.ts";
+import { messageTransaction } from "../db/asyncCommit.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { setChannelGuide } from "../conversations/guides.ts";
 import { setWatching } from "../conversations/attention.ts";
@@ -170,6 +167,7 @@ import { serveDocs } from "./docsRoutes.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
 import { serveMcp } from "./mcpRoutes.ts";
 import { httpMcpUpstream, type McpUpstream } from "../mcp/upstream.ts";
+import { serveLater } from "./laterRoutes.ts";
 import { serveSaved } from "./savedRoutes.ts";
 import { serveSidebar } from "./sidebarRoutes.ts";
 import { serveRefs } from "./refsRoutes.ts";
@@ -179,6 +177,7 @@ import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
 import { pauseAnswer, resumeAnswer, serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
 import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
 import { serveWebPage } from "./webPage.ts";
+import { serveGithubWebhook } from "./githubRoutes.ts";
 
 export interface AppDependencies {
   readonly db: DbPool;
@@ -188,8 +187,8 @@ export interface AppDependencies {
   readonly isDraining: () => boolean;
   /** Called after a new message has been committed. */
   readonly onMessageSent?: (message: MessageDto) => void;
-  /** Called after a Doc, its text, its comments, or an actor's personal Doc pins changed. */
-  readonly onDocChanged?: (actorId?: string) => void;
+  /** After a change to Docs: with `actorId` to that actor's pins only, with `doc` to that one Doc alone (T-700). */
+  readonly onDocChanged?: (actorId?: string, doc?: { readonly ref: string; readonly conversationId: string }) => void;
   /** Called after an actor's profile changed (such as their avatar seed). */
   readonly onActorsChanged?: (actorId?: string) => void;
   /** Called after channels or an actor's personal channel pins changed. */
@@ -198,6 +197,8 @@ export interface AppDependencies {
   readonly onChannelArchivedChanged?: (conversationId: string) => void;
   /** Called after an actor's personal unread counts or inbox state changed. */
   readonly onInboxChanged?: (actorId: string) => void;
+  /** A person put off what waits on them, or brought it back (inbox/later.ts): their inbox and the Tasks changed. */
+  readonly onLaterChanged?: (actorId: string) => void;
   /** A channel was renamed: the pages that list it fetch the list again. */
   readonly onChannelRenamed?: (conversationId: string) => void;
   /** Called after receipts of messages in the conversation changed: someone they were meant for read them. */
@@ -244,6 +245,8 @@ export interface AppDependencies {
   readonly mcp?: McpConnections | undefined;
   /** How those servers are called (mcp/upstream.ts). Without it, over HTTP. */
   readonly mcpUpstream?: McpUpstream | undefined;
+  /** GitHub's webhook secret, and what a signed delivery rings (github/webhook.ts). Without it there is no such route. */
+  readonly githubWebhook?: { readonly secret: string; readonly ring: () => void } | undefined;
   /** Optional overrides for Doc public preview preflight (used in tests). */
   readonly publicPreviewOptions?: PublicPreviewOptions | undefined;
 }
@@ -259,6 +262,7 @@ export function createApp({
   onChannelsChanged,
   onChannelArchivedChanged,
   onInboxChanged,
+  onLaterChanged,
   onChannelRenamed,
   onReceiptsChanged,
   onRunEnded,
@@ -284,6 +288,7 @@ export function createApp({
   mcpUpstream = httpMcpUpstream(),
   runnerPackage,
   publicPreviewOptions,
+  githubWebhook,
 }: AppDependencies): Hono<Env> {
   const app = new Hono<Env>();
   app.use(captureRoute);
@@ -319,6 +324,7 @@ export function createApp({
   serveWebLogin(app, { db });
   serveRunnerPackage(app, db, runnerPackage);
   serveInstallScript(app, runnerPackage);
+  if (githubWebhook !== undefined) serveGithubWebhook(app, githubWebhook);
 
   // A computer being added has no token yet: see auth/runnerPairing.ts.
   const smallBody = bodyLimit({
@@ -345,6 +351,7 @@ export function createApp({
     isOnline: isRunnerOnline ?? (() => false),
     defaultIdleStopMinutes: (id) => runnerPauses?.defaultIdleStopMinutes(id),
     acceptsWork: (runnerId) => runnerPauses?.acceptsWork(runnerId) ?? false,
+    drainOf: (runnerId) => runnerPauses?.drainOf(runnerId),
     resetsInFlight: (runnerId) => runtimeUsage?.resetsInFlight(runnerId) ?? 0,
     defaultTaskSlots,
   };
@@ -476,20 +483,7 @@ export function createApp({
     const agent = await db.transaction((tx) => createAgent(tx, c.var.actor, body));
     return c.json({ agent }, 201);
   });
-  app.patch("/api/agents/:handle", beforeParsing(requireOwner), async (c) => {
-    const { runtime, model, effort, runner, role } = valid(parseWith(updateAgentBodySchema, await jsonBody(c.req)));
-    const handle = c.req.param("handle");
-    const ended = await db.transaction(async (tx) => {
-      // The move and the runtime first: they lock the agent's Runs before the agent, and changing the model locks the agent.
-      const moved = runner === undefined ? [] : (await moveAgent(tx, c.var.actor, { handle, runner })).ended;
-      const switched = runtime === undefined ? [] : await setAgentRuntime(tx, c.var.actor, { handle, runtime, model, effort });
-      if (runtime === undefined && (model !== undefined || effort !== undefined)) await setAgentModel(tx, c.var.actor, { handle, model, effort });
-      if (role !== undefined) await setAgentRole(tx, c.var.actor, { handle, role });
-      return [...moved, ...switched];
-    });
-    for (const run of ended) onRunEnded?.(run);
-    return c.json(await listManagedAgents(db, c.var.actor));
-  });
+  serveAgentSettings(app, { db, onActorsChanged, onRunEnded });
   // Archiving an agent: nothing wakes it until it is unarchived (actors/agentArchive.ts).
   app.post("/api/agents/:handle/archive", beforeParsing(requireOwner), async (c) => {
     const { response, endedRuns } = await db.transaction((tx) => archiveAgent(tx, c.var.actor, c.req.param("handle"), now()));
@@ -696,7 +690,7 @@ export function createApp({
   app.on(...apiV1.listMessages.route, async (c) => {
     const query = valid(parseWith(apiV1.listMessages.query, c.req.query()));
     const changes: ReceiptChanges = new Set();
-    const page = await db.transaction((tx) => readMessages(tx, c.var.actor, c.req.param("target"), query, changes));
+    const page = await messageTransaction(db, (tx) => readMessages(tx, c.var.actor, c.req.param("target"), query, changes));
     tellReceipts(changes);
     return c.json(page);
   });
@@ -734,7 +728,7 @@ export function createApp({
   app.on(...apiV1.markRead.route, async (c) => {
     const body = valid(parseWith(apiV1.markRead.body, await jsonBody(c.req)));
     const changes: ReceiptChanges = new Set();
-    const read = await db.transaction((tx) => markRead(tx, c.var.actor, c.req.param("target"), body.up_to_seq, changes));
+    const read = await messageTransaction(db, (tx) => markRead(tx, c.var.actor, c.req.param("target"), body.up_to_seq, changes));
     tellReceipts(changes);
     onInboxChanged?.(c.var.actor.id);
     return c.json(read);
@@ -752,12 +746,11 @@ export function createApp({
   app.on(...apiV1.sendMessage.route, async (c) => {
     const body = valid(parseWith(apiV1.sendMessage.body, await jsonBody(c.req)));
     const seen = parseSeenCursor(c.req.header(SEEN_UP_TO_SEQ_HEADER), c.req.header(SEEN_MESSAGE_IDS_HEADER));
-
-    const { joinEvent, ...result } = await db.transaction(async (tx) => {
+    const { joinEvent, ...result } = await messageTransaction(db, async (tx) => {
       const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen);
       // A message sent again was answered for the first time it was sent.
       return sent.replayed ? sent : { ...sent, ...(await notWokenBy(tx, [sent.message.id])) };
-    });
+    }, { durable: (sent) => sent.joinEvent !== undefined }); // Putting someone in a channel changes who sees it.
     if (!result.replayed) onMessageSent?.(result.message);
     // Those the message put in the channel, recorded there: in another conversation when it was sent in a thread.
     if (joinEvent !== undefined) onMessageSent?.(joinEvent);
@@ -860,9 +853,10 @@ export function createApp({
     return c.json(response);
   });
 
-  serveCollab(app, { db, now, release });
+  serveCollab(app, { db, now });
   serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });
+  serveLater(app, { db, onLaterChanged });
   serveMcp(app, { db, mcp, upstream: mcpUpstream, now });
   serveConversationUsage(app, { db, runLogs });
   serveAgentMcp(app, { db, runLogs });

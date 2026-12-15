@@ -117,3 +117,15 @@ export function queryRefresherOf(queries: QueryClient): QueryRefresher {
   }
   return refresher;
 }
+
+/** A profile change affects rosters, archived agents, detail cards and the usage table. */
+export function refreshActorQueries(refresher: QueryRefresher): Promise<void> {
+  return refresher.refresh(
+    { queryKey: ["actors"] },
+    { queryKey: ["me"] },
+    { queryKey: ["manage", "members"] },
+    { queryKey: ["manage", "agents"] },
+    { queryKey: ["runs", "agent"] },
+    { queryKey: ["runs", "workspace-usage"] },
+  );
+}

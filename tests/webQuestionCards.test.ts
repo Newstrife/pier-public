@@ -33,8 +33,17 @@ describeWeb("a card of several questions (T-473)", () => {
       const page = await context.newPage();
       await signIn(page);
       await page.goto(`${server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
+      // The card opens folded above the Task's messages, which keep the screen (T-711); its button opens it, and the
+      // messages keep room beside it.
+      const banner = page.locator(`[data-task-waiting="${ref}"]`);
+      const listHeight = async () => (await page.locator("[data-message-scroller]").boundingBox())?.height ?? 0;
+      await banner.getByRole("button", { name: "Answer 3 questions…" }).waitFor();
+      expect(await banner.getAttribute("data-folded")).toBe("true");
+      expect(await listHeight()).toBeGreaterThan(400);
+      await banner.getByRole("button", { name: "Answer 3 questions…" }).tap();
       const card = page.locator(`[data-question-card="${ref}"]`).first();
       await card.waitFor();
+      expect(await listHeight()).toBeGreaterThan(200);
       const question = (index: number) => card.locator(`[data-question-index="${index}"]`);
 
       await question(0).getByRole("radio", { name: /After screenshots/ }).tap();
@@ -51,7 +60,7 @@ describeWeb("a card of several questions (T-473)", () => {
       expect(await question(0).getAttribute("aria-invalid")).toBeNull();
       expect((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("waiting");
 
-      // What was chosen is kept across a reload.
+      // What was chosen is kept across a reload, and the card opens again to show it.
       await page.reload({ waitUntil: "networkidle" });
       await card.waitFor();
       expect(await question(1).getByRole("checkbox", { name: "README" }).getAttribute("aria-checked")).toBe("true");
@@ -116,6 +125,7 @@ describeWeb("a card of several questions (T-473)", () => {
       const page = await context.newPage();
       await signIn(page);
       await page.goto(`${server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Answer the question…" }).tap();
       const card = page.locator(`[data-question-card="${ref}"]`).first();
       await card.locator('.diagram-frame[data-drawn="true"]').waitFor();
       expect(await card.locator("strong").textContent()).toBe("Draft");
@@ -200,6 +210,49 @@ describeWeb("a card of several questions (T-473)", () => {
       await page.getByRole("button", { name: "Answer 2 questions…" }).click();
       await page.locator(`[data-question-card="${two}"]`).first().waitFor();
       expect(await page.getByRole("textbox", { name: "Answer" }).count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("folds a long phone request, even one shown whole with ready answers, and folds an open reply without losing it (T-711)", { timeout: 60_000 }, async ({ web }) => {
+    const { api, browser, server, signIn, workspace: { owner, agent } } = web;
+    const note = `Which release goes out first?\n\n${"The background, step by step, with what each choice costs. ".repeat(8)}`;
+    const ask = async (options?: unknown) => {
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Plan the release", assignee: agent.handle });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+      await api("PATCH", `/api/tasks/${task.ref}`, {
+        status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: note,
+        ...(options === undefined ? {} : { waiting_options: options }),
+      }, agent.token);
+      return task.ref;
+    };
+    const withOptions = await ask([{ text: "Runner first" }, { text: "Server first" }]);
+    const plain = await ask();
+
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${withOptions}`, { waitUntil: "networkidle" });
+      const optionsBanner = page.locator(`[data-task-waiting="${withOptions}"]`);
+      await optionsBanner.getByRole("button", { name: "Answer…" }).waitFor();
+      expect(await optionsBanner.getAttribute("data-folded")).toBe("true");
+      expect(await optionsBanner.locator("[data-waiting-option]").count()).toBe(0);
+      await optionsBanner.getByRole("button", { name: "Answer…" }).tap();
+      await optionsBanner.getByRole("button", { name: "Answer: Runner first" }).waitFor();
+
+      await page.goto(`${server.url}/#/t/${plain}`, { waitUntil: "networkidle" });
+      const banner = page.locator(`[data-task-waiting="${plain}"]`);
+      await banner.getByRole("button", { name: "Answer…" }).tap();
+      const box = banner.getByRole("textbox", { name: "Answer" });
+      await box.fill("Runner first, then the server");
+      await banner.getByRole("button", { name: "Show less" }).tap();
+      expect(await banner.getAttribute("data-folded")).toBe("true");
+      expect(await box.count()).toBe(0);
+      await banner.getByRole("button", { name: "Answer…" }).tap();
+      expect(await box.inputValue()).toBe("Runner first, then the server");
+      expect((await api<TaskResponse>("GET", `/api/tasks/${plain}`)).task.status).toBe("waiting");
     } finally {
       await context.close();
     }

@@ -66,8 +66,9 @@ describeWeb("What Activity lists (T-547)", () => {
       const split = page.getByRole("button", { name: "Show side by side" });
       await split.waitFor();
       await split.click();
+      // The header narrows when the page has drawn the two panes.
+      await expect.poll(async () => (await main.boundingBox())!.width, { timeout: 15_000 }).toBeLessThan(fullWidth);
       const splitWidth = (await main.boundingBox())!.width;
-      expect(splitWidth).toBeLessThan(fullWidth);
       expect((await list.boundingBox())!.width).toBeGreaterThanOrEqual(splitWidth - 40);
       const stacked = (await title.boundingBox())!;
       expect((await preview.boundingBox())!.y).toBeGreaterThanOrEqual(stacked.y + stacked.height);

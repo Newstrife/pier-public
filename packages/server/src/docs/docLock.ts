@@ -24,6 +24,12 @@ export interface LockedDoc {
   readonly wakeDepth: number;
 }
 
+/** The Doc a change was made to, as browsers are told of it, naming it to those who may see it (`WebHub.docChanged`). */
+export type ChangedDoc = Pick<LockedDoc, "ref" | "conversationId">;
+
+/** Only what `ChangedDoc` holds of `doc`, so a result does not carry the Doc's text along. */
+export const changedDoc = (doc: ChangedDoc): ChangedDoc => ({ ref: doc.ref, conversationId: doc.conversationId });
+
 /** Checks the writer may see the Doc and its Run is live, then locks the Doc until commit. */
 export async function lockDoc(tx: DbTx, writer: Actor, reference: string): Promise<LockedDoc> {
   const run = writer.run === undefined ? undefined : await holdRunLive(tx, writer.run.id);

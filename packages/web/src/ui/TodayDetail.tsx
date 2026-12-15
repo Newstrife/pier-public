@@ -1,35 +1,15 @@
 import type { TaskDayEntryDto, TaskTrendsResponse, WorkspaceUsageDayDto } from "@pier/shared/protocol";
 
 import type { TodayPanel } from "../paneRoute.ts";
-import { hashForAgentReview, hashForCollab, hashForManageSection, hashForManageUsage, hashForTarget, hashForToday } from "../routes.ts";
+import { hashForCollab, hashForManageSection, hashForManageUsage, hashForTarget, hashForToday } from "../routes.ts";
 import { type DayView } from "../tasks/today.ts";
 import { averageWait, type Hour, type ReportDay, usageFigures, waitText } from "../tasks/todayReport.ts";
 import { formatDateKeyDay, formatDateKeyShort, formatHourMinute } from "../time.ts";
 import { LINK, REF } from "./bits.tsx";
-import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { usePane } from "./PaneContext.ts";
 import { SidePane } from "./SidePane.tsx";
 import { ReportLink } from "./TodayCharts.tsx";
 import { CostText, UsageSummary } from "./UsageSummary.tsx";
-import { useAgentReview, messageOf } from "./session.ts";
-
-const Agent = createLazyComponent(async () => (await import("./AgentReview.tsx")).AgentLine);
-
-function Review({ zone }: { zone: string }) {
-  const read = useAgentReview("7d");
-  return (
-    <div className="@container">
-      <a href={hashForAgentReview("7d")} className={LINK}>Open the full seven-day review</a>
-      <p className="my-2 text-xs">The review covers the last seven days through now, including merges reported by PR tracking.</p>
-      {read.error && <p role="alert">{messageOf(read.error)} <button onClick={() => void read.refetch()}>Retry</button></p>}
-      {read.isPending && "Loading…"}
-      {read.data?.agents.length === 0 && <p>No agents to review.</p>}
-      <LazySlot label="agent reviews" resetKey="review">
-        {read.data?.agents.map((row) => <Agent key={row.handle} row={row} zone={zone} />)}
-      </LazySlot>
-    </div>
-  );
-}
 
 function Week({ days, todayKey }: { days: readonly ReportDay[]; todayKey: string }) {
   return (
@@ -96,7 +76,7 @@ export function TodayDetail({ panel, hours, view, week, todayKey, zone, usage, t
   const date = week.at(-1)!.date;
   const titles: Record<string, string> = {
     done: "Completed Tasks", merged: "Tasks with merged PRs", moving: "Moving Tasks", week: "Seven-day trends",
-    review: "Agent review", usage: "Token usage", requests: "Requests for you", computers: "Computers",
+    usage: "Token usage", requests: "Requests for you", computers: "Computers",
   };
   const title = titles[panel] ?? `Completed at ${hour?.label ?? "—"}`;
   const list = panel === "done" || panel === "merged" || panel === "moving" || panel.startsWith("hour-");
@@ -110,7 +90,6 @@ export function TodayDetail({ panel, hours, view, week, todayKey, zone, usage, t
     if (full) {
       if (panel === "week") return <Week days={week} todayKey={todayKey} />;
       if (panel === "usage" && usage) return <DayUsage usage={usage} />;
-      if (panel === "review") return <Review zone={zone} />;
       if (panel === "requests" && trends) return (
         <>
           <p>Formal requests made on {formatDateKeyDay(date)} count until the request ends, the day ends or now, whichever comes first.</p>
@@ -134,7 +113,7 @@ export function TodayDetail({ panel, hours, view, week, todayKey, zone, usage, t
   };
   return (
     <SidePane title={title} ariaLabel={title} backHref={base} backLabel="Back to Today"
-      subtitle={panel !== "review" && panel !== "week" ? formatDateKeyShort(date) : undefined}
+      subtitle={panel !== "week" ? formatDateKeyShort(date) : undefined}
       closeLabel="Close report" restoreLabel="Restore report width" maximizeLabel="Maximize report"
       maximized={maximized} onToggleMaximize={() => setMaximized(!maximized)} onClose={close}>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 text-sm wrap-anywhere">

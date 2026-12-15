@@ -79,7 +79,7 @@ private_node() {
       fail "Node.js 24 or later is not on PATH, and nodejs.org has none for musl systems such as Alpine. Install Node.js 24 with npm, and run this again."
     fi
     # Said on stderr: what this prints on stdout is the directory.
-    say "Fetching Node.js $NODE_VERSION for Pier into $home…" >&2
+    say "Fetching Node.js $NODE_VERSION for Pier into ${home}…" >&2
     mkdir -p "$home"
     curl -fsSL --proto '=https' "https://nodejs.org/dist/v$NODE_VERSION/$name.tar.gz" -o "$staging/node.tar.gz" ||
       fail "Could not fetch Node.js from nodejs.org."
@@ -114,6 +114,17 @@ main() {
     *) fail "Pier runs on x64 and arm64 computers, not on $(uname -m)." ;;
   esac
   for tool in curl tar; do command -v "$tool" >/dev/null 2>&1 || fail "$tool is needed, and not on PATH."; done
+  # The service has one name per user. One there already, with no login of this computer's in PIER_HOME, runs a
+  # daemon of another home, or one started with a runner token (bootstrap's): pairing anew would replace it.
+  if [ ! -e "$PIER_HOME/runner.json" ]; then
+    if [ "$os" = linux ]; then
+      service_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/pier-daemon.service"
+    else
+      service_file="$HOME/Library/LaunchAgents/com.rubycatco.pier.daemon.plist"
+    fi
+    [ ! -e "$service_file" ] ||
+      fail "This user runs a Pier daemon already ($service_file), and $PIER_HOME holds no login of this computer's: adding this computer anew would replace that daemon. Upgrade that one instead (pier daemon upgrade; for a daemon started with a runner token, see Moving a computer from a checkout to the service in docs/computers.md), or run this as another user."
+  fi
   if [ "$os" = linux ]; then
     systemctl --user show-environment >/dev/null 2>&1 ||
       fail "systemctl --user cannot reach this user's service manager: there is no systemd, or this shell has no user session (as under su or sudo). Log in as this user directly, and run this again."
@@ -177,7 +188,7 @@ if (command === "paired") {
   const runner = await readSaved();
   if (runner === undefined) process.exit(3);
   if (new URL(runner.server_url).origin !== server) {
-    fail(`This computer runs agents for ${runner.server_url} (${saved}). Uninstall that first (pier daemon uninstall, then remove the file), or set PIER_HOME to keep another one.`);
+    fail(`This computer runs agents for ${runner.server_url} (${saved}). Uninstall that first (pier daemon uninstall, then remove the file).`);
   }
 } else if (command === "pair") {
   const pairing = await post("/pair/start", { machine: hostname() });
@@ -223,7 +234,7 @@ HELPER
     "$node" "$helper" pair "$server" "$PIER_HOME" </dev/null
   fi
 
-  say "Fetching Pier $PIER_PACKAGE_VERSION…"
+  say "Fetching Pier ${PIER_PACKAGE_VERSION}…"
   "$node" "$helper" fetch "$server" "$PIER_HOME" "$PIER_PACKAGE_SHA256" "$staging/pier.tgz" </dev/null
 
   # --- 5. The package, as the service ---

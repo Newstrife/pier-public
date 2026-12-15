@@ -7,6 +7,8 @@
  * - Raw HTML in Markdown is always escaped in HTML and emitted literally in `text/plain`.
  * - v1 degrades all user links and images in the Markdown body to reviewed plain text:
  *   no user `<a>`, no user `href`, no `<img>`, no `src`, and reference definitions never appear in output.
+ * - The one link from the body: a `D-n` in prose becomes a link to that Doc's live public page, titled with its public
+ *   title, or `[unavailable]`, from the `PublicDocLinks` the caller read for this rendering (`publicDocRefs.ts`, T-702).
  * - A ```mermaid block is drawn on the server into allowlisted inline SVG, or stays code (`publicDiagram.ts`).
  * - Long documents (`>= 3` top-level `h1`–`h3` sections) receive a zero-script Table of Contents
  *   generated solely from the approved Markdown AST (`href="#sec-<slug>"` -> unique `id="sec-<slug>"` in HTML).
@@ -21,6 +23,7 @@ import { unified } from "unified";
 import type { DegradedMarkdownTargetDto } from "@pier/shared/protocol";
 
 import { DiagramBudget, diagramSourceOf, PUBLIC_DIAGRAM_CSS, publicDiagramHtml } from "./publicDiagram.ts";
+import { NO_PUBLIC_DOC_LINKS, PUBLIC_DOC_REF_NODE, resolvePublicDocRefs, type PublicDocLinks } from "./publicDocRefs.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
@@ -29,6 +32,8 @@ interface MdastNode {
   readonly type: string;
   readonly value?: string;
   readonly url?: string;
+  /** A resolved Doc reference's `/p/<token>` (`PUBLIC_DOC_REF_NODE`). */
+  readonly path?: string;
   readonly alt?: string | null;
   readonly title?: string | null;
   readonly depth?: number;
@@ -92,6 +97,7 @@ function plainTextOf(node: MdastNode): string {
 function visitorTextOf(node: MdastNode): string {
   switch (node.type) {
     case "text":
+    case PUBLIC_DOC_REF_NODE:
     case "inlineCode":
     case "code":
     case "html":
@@ -208,10 +214,14 @@ export function inspectPublicMarkdown(content: string): InspectedMarkdown {
   return { links, images, definitions, codeBlockLines, renderedBlocks };
 }
 
+/** Parses a public body, its Doc references resolved through `links` (none given: all `[unavailable]`). */
+function parsePublicBody(content: string, links: PublicDocLinks): MdastNode {
+  return resolvePublicDocRefs(parser.parse(content) as unknown as MdastNode, links);
+}
+
 /** Renders approved Markdown to static HTML with links and images degraded to plain text. */
-export function renderPublicMarkdownBody(content: string): string {
-  const root = parser.parse(content) as unknown as MdastNode;
-  return serializePublicMarkdownAst(root);
+export function renderPublicMarkdownBody(content: string, links: PublicDocLinks = NO_PUBLIC_DOC_LINKS): string {
+  return serializePublicMarkdownAst(parsePublicBody(content, links));
 }
 
 interface PublicTocItem {
@@ -358,6 +368,10 @@ function serializePublicMarkdownAst(
         return "<br>";
       case "text":
         return escapeHtml(node.value ?? "");
+      case PUBLIC_DOC_REF_NODE:
+        return node.path === undefined
+          ? `<span class="pub-doc-unavailable">${escapeHtml(node.value ?? "")}</span>`
+          : `<a class="pub-doc-link" href="${escapeHtml(node.path)}">${escapeHtml(node.value ?? "")}</a>`;
       case "html":
         // Raw HTML is never executed or interpreted: show it verbatim as escaped text.
         return escapeHtml(node.value ?? "");
@@ -628,6 +642,8 @@ body {
   text-decoration-color: var(--border);
   text-underline-offset: 3px;
 }
+.pub-doc-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.pub-doc-unavailable { color: var(--muted); }
 .pub-image {
   display: inline-block;
   padding: 0.05em 0.4em;
@@ -778,11 +794,10 @@ const PUBLIC_PREVIEW_LIGHTHOUSE_COMMENT = [
 ].join("\n");
 
 /** Complete static HTML document for an approved public preview artifact. */
-export function renderPublicPreviewDocument(artifact: {
-  readonly title: string;
-  readonly content: string;
-  readonly byline: string | null;
-}): string {
+export function renderPublicPreviewDocument(
+  artifact: { readonly title: string; readonly content: string; readonly byline: string | null },
+  links: PublicDocLinks = NO_PUBLIC_DOC_LINKS,
+): string {
   const safeTitle = escapeHtml(artifact.title);
   const trimmedByline = artifact.byline !== null && artifact.byline.trim() !== "" ? artifact.byline.trim() : null;
   const bylineHtml = trimmedByline !== null ? `<p class="pub-byline">${escapeHtml(trimmedByline)}</p>` : "";
@@ -792,7 +807,7 @@ export function renderPublicPreviewDocument(artifact: {
   if (artifact.content.trim() === "") {
     bodyHtml = '<p class="pub-empty">This preview has no body text.</p>';
   } else {
-    const root = parser.parse(artifact.content) as unknown as MdastNode;
+    const root = parsePublicBody(artifact.content, links);
     const extracted = extractPublicToc(root);
     tocItems = extracted.toc;
     bodyHtml = serializePublicMarkdownAst(root, extracted.headingIds);
@@ -1014,6 +1029,8 @@ function serializePublicMarkdownTextAst(root: MdastNode): string {
       (parent.children ?? []).map((child) => renderInline(child, options)).join("");
 
     switch (node.type) {
+      case PUBLIC_DOC_REF_NODE:
+        return node.path === undefined ? (node.value ?? "") : `${normalizeHeaderField(node.value ?? "")} (${node.path})`;
       case "text":
       case "html": {
         const value = (node.value ?? "").replace(/\r\n?/g, "\n");
@@ -1207,17 +1224,15 @@ function serializePublicMarkdownTextAst(root: MdastNode): string {
 }
 
 /** Renders approved Markdown body to clean plain text with links and images degraded to reviewed text. */
-export function renderPublicMarkdownTextBody(content: string): string {
-  const root = parser.parse(content) as unknown as MdastNode;
-  return serializePublicMarkdownTextAst(root);
+export function renderPublicMarkdownTextBody(content: string, links: PublicDocLinks = NO_PUBLIC_DOC_LINKS): string {
+  return serializePublicMarkdownTextAst(parsePublicBody(content, links));
 }
 
 /** Complete RFC/memo-style UTF-8 plain-text document for an approved public preview artifact. */
-export function renderPublicPreviewText(artifact: {
-  readonly title: string;
-  readonly content: string;
-  readonly byline: string | null;
-}): string {
+export function renderPublicPreviewText(
+  artifact: { readonly title: string; readonly content: string; readonly byline: string | null },
+  links: PublicDocLinks = NO_PUBLIC_DOC_LINKS,
+): string {
   const cleanTitle = normalizeHeaderField(artifact.title) || "Untitled";
   const cleanByline = artifact.byline !== null ? normalizeHeaderField(artifact.byline) : "";
   const headerLines = [
@@ -1233,7 +1248,7 @@ export function renderPublicPreviewText(artifact: {
   if (artifact.content.trim() === "") {
     sections.push("(This preview has no body text.)");
   } else {
-    const root = parser.parse(artifact.content) as unknown as MdastNode;
+    const root = parsePublicBody(artifact.content, links);
     const { toc } = extractPublicToc(root);
     if (toc.length >= 3) {
       const tocLines = toc.map((item) => `${"  ".repeat(item.indent + 1)}- ${item.text}`);

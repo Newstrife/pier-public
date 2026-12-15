@@ -54,6 +54,8 @@ function usageWith({ connected = [workspace.runnerId], readWaitMs = 1_000, reset
     usage: (runtime) => (runtime === "claude" ? CLAUDE : CODEX),
     reset: () => "reset",
   };
+  /** Set by a test while the computer's runtime is being switched to another account. */
+  const switching = { now: false };
   const usage = createRuntimeUsage({
     db: database.db,
     send: (runnerId, frame) => {
@@ -73,12 +75,13 @@ function usageWith({ connected = [workspace.runnerId], readWaitMs = 1_000, reset
     isRunnerOnline: (runnerId) => connected.includes(runnerId),
     isRunnerHeld: held,
     onAccountFreed: () => freed.push(clock.now),
+    isSwitching: () => switching.now,
     now: () => clock.now,
     readWaitMs,
     resetWaitMs,
   });
   const requests = (type: ServerFrame["type"]) => sent.filter(({ frame }) => frame.type === type).map(({ frame }) => frame);
-  return { usage, sent, requests, clock, answer, freed };
+  return { usage, sent, requests, clock, answer, freed, switching };
 }
 
 describe("reading a runtime's usage on a computer", () => {
@@ -523,6 +526,66 @@ describe("spending a limit reset", () => {
 
     expect(retried).toMatchObject({ outcome: "already_redeemed", settled: true });
     expect(requests("runtime:limit_reset").map((frame) => frame.type === "runtime:limit_reset" && frame.idempotency_key)).toEqual([key, key]);
+  });
+
+  it("does not ask again once the computer may be on another account, whose reset a retry could spend (T-749)", async () => {
+    const { usage, requests, answer } = usageWith({ resetWaitMs: 20 });
+    const key = randomUUID();
+    delete answer.reset;
+    expect(await usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: key })).toMatchObject({ outcome: "unknown", settled: false });
+
+    // Claude's switch is not Codex's: the attempt may still be asked again.
+    usage.moved(workspace.runnerId, "claude");
+    expect(await usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: key })).toMatchObject({ outcome: "unknown" });
+    expect(requests("runtime:limit_reset")).toHaveLength(2);
+
+    usage.moved(workspace.runnerId, "codex");
+    answer.reset = () => "reset";
+    await expect(usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: key })).rejects.toThrow(/switched to another Codex account since this attempt/);
+    await expect(usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: key })).rejects.toBeInstanceOf(LimitResetRefusedError);
+    expect(requests("runtime:limit_reset")).toHaveLength(2);
+
+    // A new attempt, made looking at the new account, is that account's.
+    expect(await usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: randomUUID() })).toMatchObject({ outcome: "reset", settled: true });
+  });
+
+  it("keeps the new account's wait and usage when the old account's reset is heard of after the switch (T-749)", async () => {
+    const { usage, sent, answer, freed } = usageWith({ resetWaitMs: 20 });
+    delete answer.reset;
+    await usage.read(owner, workspace.runnerId, "codex", { refresh: false });
+    await usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: randomUUID() });
+    const [request] = sent.filter(({ frame }) => frame.type === "runtime:limit_reset");
+    if (request?.frame.type !== "runtime:limit_reset") throw new Error("no request");
+
+    usage.moved(workspace.runnerId, "codex");
+    await limitWait();
+    usage.resetAnswered(workspace.runnerId, { type: "runtime:limit_reset_result", request_id: request.frame.request_id, runtime: "codex", outcome: "reset" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(await waitsForLimit()).toBe(true);
+    expect(freed).toEqual([]);
+    expect(await usage.read(owner, workspace.runnerId, "codex", { refresh: false })).toMatchObject({ can_redeem: true });
+  });
+
+  it("spends nothing while the computer is being switched to another account, and says when one is being spent (T-749)", async () => {
+    const { usage, requests, switching, answer } = usageWith({ resetWaitMs: 300 });
+    switching.now = true;
+    await expect(usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: randomUUID() })).rejects.toThrow(/is switching to another Codex account now/);
+    expect(requests("runtime:limit_reset")).toEqual([]);
+
+    switching.now = false;
+    delete answer.reset;
+    const key = randomUUID();
+    const spending = usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: key });
+    await expect.poll(() => usage.resetBeingSpent(workspace.runnerId, "codex")).toBe(true);
+    expect(usage.resetBeingSpent(workspace.runnerId, "claude")).toBe(false);
+    expect(await spending).toMatchObject({ outcome: "unknown" });
+    expect(usage.resetBeingSpent(workspace.runnerId, "codex")).toBe(false);
+
+    // An attempt whose outcome is not known is not asked again while a switch is under way either.
+    switching.now = true;
+    await expect(usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: key })).rejects.toBeInstanceOf(LimitResetRefusedError);
+    expect(requests("runtime:limit_reset")).toHaveLength(1);
   });
 
   it("learns the outcome from an answer that comes after it stopped waiting", async () => {

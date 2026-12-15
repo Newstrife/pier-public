@@ -46,6 +46,7 @@ import {
 import { ActivityMentionRow } from "./ActivityMentionRow.tsx";
 import { ActivityRequestRow } from "./ActivityRequestRow.tsx";
 import { ActivityRow } from "./ActivityRow.tsx";
+import { ActivityLaterRowSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession, useThreadInbox } from "./session.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 
@@ -208,7 +209,8 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
     [filteredRows, nowMs, displayTimeZone],
   );
   const visibleTargets = useMemo(
-    () => dayGroups.flatMap((group) => group.rows.map((row) => row.target)),
+    // What is put off is folded away, out of stepping (T-687).
+    () => dayGroups.flatMap((group) => group.key === "later" ? [] : group.rows.map((row) => row.target)),
     [dayGroups],
   );
 
@@ -309,7 +311,8 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
   // them so, which keyboard stepping follows.
   const questions = requests.filter((row) => !isMentionRequest(row));
   const mentions = requests.filter(isMentionRequest);
-  const timeline = dayGroups.filter((group) => group.key !== "requests");
+  const later = dayGroups.find((group) => group.key === "later")?.rows ?? [];
+  const timeline = dayGroups.filter((group) => group.key !== "requests" && group.key !== "later");
   // Questions and comments keep their room while there are few of them, however many mentions and messages wait too.
   const compact = !requestsReady || questions.length > 3;
   const senders = useMemo(
@@ -399,7 +402,7 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
                   </span>
                 </h2>
                 <span className="ml-auto text-xs text-ink-500 max-[360px]:hidden dark:text-ink-400">
-                  {requests.length > 1 && requests[0]?.request?.age && "Oldest first"}
+                  {requests.length > 1 && (requests[0]?.request?.urgent ? "Urgent first" : requests[0]?.request?.age && "Oldest first")}
                 </span>
                 <button
                   type="button"
@@ -424,6 +427,11 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
                   ))}
                 </ul>
               )}
+              <LaterFoldSlot count={later.length} className={questions.length + mentions.length > 0 ? "mt-2" : ""}>
+                <ul aria-label="Later" className={`mt-1 ${LIST_PANEL}`}>
+                  {later.map((row) => <ActivityLaterRowSlot key={row.id} row={row} now={nowMs} onOpenTask={openTaskFromList} />)}
+                </ul>
+              </LaterFoldSlot>
             </section>}
             {!onlyRequests && timeline.length === 0 && !(unreadThreads ? threadInbox.isError : activity.isError) && (
               <div className={EMPTY_LIST}>

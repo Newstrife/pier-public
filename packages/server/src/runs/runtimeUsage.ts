@@ -54,7 +54,7 @@ export const RESET_ATTEMPT_WINDOW_MS = 60 * 60_000;
 const ATTEMPT_KEPT_MS = 24 * 60 * 60_000;
 
 const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", pi: "Pi", kimi: "Kimi Code", dsh: "DeepSeek Harness", "minimax-code": "MiniMax Code" };
-const nameOf = (runtime: string): string => RUNTIME_NAMES[runtime] ?? runtime;
+export const nameOf = (runtime: string): string => RUNTIME_NAMES[runtime] ?? runtime;
 
 function checkRuntime(runtime: string): void {
   if (!(AGENT_RUNTIMES as readonly string[]).includes(runtime)) {
@@ -71,6 +71,11 @@ export interface RuntimeUsage {
   redeem(actor: Actor, runnerId: string, runtime: string, body: LimitResetBody): Promise<LimitResetResponse>;
   /** The runtime was switched to another account (runtimeAccounts.ts): the old account's reads are dropped, and a read under way is not kept. */
   forget(runnerId: string, runtime: string): Promise<void>;
+  /**
+   * The runtime's sign-in on the machine changed or may have (runtimeAccounts.ts): the attempts to spend a reset made
+   * before are the old account's, and are not asked again, which could spend a reset of the new one.
+   */
+  moved(runnerId: string, runtime: string): void;
   /** A daemon's `runtime:usage`. */
   answered(runnerId: string, frame: RuntimeUsageFrame): void;
   /** A daemon's `runtime:limit_reset_result`, also one that comes after the server stopped waiting. */
@@ -78,6 +83,8 @@ export interface RuntimeUsage {
   disconnected(runnerId: string): void;
   /** How many limit resets the runner's daemon is spending now. */
   resetsInFlight(runnerId: string): number;
+  /** A reset of the runtime's is being spent on the runner now: its account is not switched meanwhile. */
+  resetBeingSpent(runnerId: string, runtime: string): boolean;
 }
 
 interface Read {
@@ -109,6 +116,8 @@ interface Attempt {
   readonly runnerId: string;
   readonly runtime: string;
   readonly startedAt: number;
+  /** How often the machine's runtime had been switched when it was made (`switches`): it is of the account there was then. */
+  readonly account: number;
   /** `pending` while the daemon is at it; `unknown` when its outcome was not seen; otherwise what it was. */
   state: "pending" | "unknown" | "settled";
   outcome?: LimitResetOutcome;
@@ -146,6 +155,7 @@ export function createRuntimeUsage({
   isRunnerOnline,
   isRunnerHeld = () => false,
   onAccountFreed,
+  isSwitching = () => false,
   now = () => Date.now(),
   readWaitMs = RUNTIME_USAGE_TIMING.readTimeoutMs + 5_000,
   resetWaitMs = RUNTIME_USAGE_TIMING.resetTimeoutMs + 10_000,
@@ -157,6 +167,8 @@ export function createRuntimeUsage({
   readonly isRunnerHeld?: (runnerId: string) => boolean;
   /** A reset freed an account that waited for its limit: its agents may start turns again. */
   readonly onAccountFreed?: () => void;
+  /** The runtime's sign-in on the machine is being switched to another account now: no reset is spent meanwhile. */
+  readonly isSwitching?: (runnerId: string, runtime: string) => boolean;
   readonly now?: () => number;
   readonly readWaitMs?: number;
   readonly resetWaitMs?: number;
@@ -175,8 +187,9 @@ export function createRuntimeUsage({
   const attempts = new Map<string, Attempt>();
   /** Which attempt each reset request sent to a daemon belongs to. */
   const resetRequests = new Map<string, string>();
-  /** How often each machine's runtime was switched to another account: a read begun before a switch is the old account's. */
+  /** How often each machine's runtime was or may have been switched to another account: a read or an attempt begun before is the old account's. */
   const switches = new Map<string, number>();
+  const sameAccount = (attempt: Attempt): boolean => (switches.get(credentialKeyOf(attempt.runnerId, attempt.runtime)) ?? 0) === attempt.account;
 
   const findRunner = async (runnerId: string): Promise<Runner> => {
     const [row] = isUuid(runnerId)
@@ -364,6 +377,8 @@ export function createRuntimeUsage({
     // A read under way may answer from before the reset: it is not kept. The last read is still shown, and the page
     // says a reset was spent since; the account is read again when someone asks.
     reading.delete(credentialKeyOf(attempt.runnerId, attempt.runtime));
+    // The machine is on another account since: this one's reset neither ends that one's wait nor marks its usage.
+    if (!sameAccount(attempt)) return;
     // `already_redeemed` says a reset was spent for this key, not which wait it ended: the wait stays, and the usage
     // read next shows the account as it is.
     attempt.aftermath = Promise.all([
@@ -413,6 +428,11 @@ export function createRuntimeUsage({
   };
 
   return {
+    moved(runnerId, runtime) {
+      const key = credentialKeyOf(runnerId, runtime);
+      switches.set(key, (switches.get(key) ?? 0) + 1);
+    },
+
     async forget(runnerId, runtime) {
       const key = credentialKeyOf(runnerId, runtime);
       switches.set(key, (switches.get(key) ?? 0) + 1);
@@ -477,7 +497,7 @@ export function createRuntimeUsage({
     },
 
     async redeem(actor, runnerId, runtime, { idempotency_key: given, reset_id: resetId }) {
-      if (!isOwner(actor)) throw new ForbiddenError("Only a person can spend a limit reset.");
+      if (!isOwner(actor)) throw new ForbiddenError("Only the owner can spend a limit reset. Ask the owner, naming the machine and runtime: pier manual owner says how.");
       checkRuntime(runtime);
       const runner = await findRunner(runnerId);
       if (!REDEEMABLE_RUNTIMES.includes(runtime)) {
@@ -495,7 +515,9 @@ export function createRuntimeUsage({
         throw new InvalidRequestError("That key names an attempt on another computer or runtime. Make a new key for a new attempt.");
       }
 
+      const switching = `${runner.name} is switching to another ${nameOf(runtime)} account now. Nothing was spent; try again once it has.`;
       if (attempt === undefined) {
+        if (isSwitching(runner.id, runtime)) throw new LimitResetRefusedError(switching);
         const ofAccount = [...attempts.values()].filter((each) => credentialKeyOf(each.runnerId, each.runtime) === account);
         if (ofAccount.some((each) => each.state === "pending")) {
           throw new LimitResetRefusedError("A reset is being spent on this account now. Wait for its outcome.");
@@ -504,7 +526,7 @@ export function createRuntimeUsage({
           throw new LimitResetRefusedError(`At most ${RESET_ATTEMPTS_PER_WINDOW} attempts to spend a reset are taken per account in an hour. Try again later.`);
         }
         if (!isRunnerOnline(runner.id)) throw new RunnerUnavailableError(`${runner.name} is not connected. Nothing was spent.`);
-        attempt = { runnerId: runner.id, runtime, startedAt: now(), state: "pending" };
+        attempt = { runnerId: runner.id, runtime, startedAt: now(), account: switches.get(account) ?? 0, state: "pending" };
         attempts.set(key, attempt);
         try {
           const wait = await quotaWaitOf(db, account);
@@ -519,7 +541,13 @@ export function createRuntimeUsage({
       } else if (attempt.state === "pending") {
         await attempt.answer;
       } else if (attempt.state === "unknown" || attempt.outcome === "not_attempted") {
-        // Asked again under the same key: the runtime spends nothing a second time.
+        // Asked again under the same key: the runtime spends nothing a second time, on the account it was first asked on.
+        if (!sameAccount(attempt)) {
+          throw new LimitResetRefusedError(
+            `${runner.name} was switched to another ${nameOf(runtime)} account since this attempt, so it is not tried again: that could spend a reset of the new account. Whether the earlier account's reset was spent shows in its usage once the computer is on it again.`,
+          );
+        }
+        if (isSwitching(runner.id, runtime)) throw new LimitResetRefusedError(switching);
         if (!isRunnerOnline(runner.id)) throw new RunnerUnavailableError(`${runner.name} is not connected. Try again once it is.`);
         console.info(`Runtime usage: @${actor.handle} retries spending a ${runtime} limit reset on ${runner.name} (attempt ${key}).`);
         await dispatch(runner, key, attempt, resetId);
@@ -558,6 +586,10 @@ export function createRuntimeUsage({
       console.info(`Runtime usage: the daemon answered attempt ${key}: ${frame.outcome}.`);
       settle(attempt, frame.outcome, frame.reason);
       attempt.wake?.();
+    },
+
+    resetBeingSpent(runnerId, runtime) {
+      return [...attempts.values()].some((attempt) => attempt.runnerId === runnerId && attempt.runtime === runtime && attempt.state === "pending");
     },
 
     resetsInFlight(runnerId) {

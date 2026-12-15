@@ -500,7 +500,7 @@ export function formatRunLogs({ run_id: runId, first, entries, total }: RunLogsR
 const WAITING_FOR = { answer: "an answer", approval: "approval", external: "something outside Pier" } as const;
 
 /** `in progress`, `waiting for an answer`, `todo (held up)`: how far a Task is. */
-function taskState(task: TaskDto): string {
+export function taskState(task: TaskDto): string {
   const status =
     task.status === "waiting" && task.waiting_on !== null
       ? `waiting for ${WAITING_FOR[task.waiting_on]}${task.waiting_for === null ? "" : ` from @${task.waiting_for}`}`
@@ -547,7 +547,11 @@ export function formatTask(task: TaskDto, now: Date = new Date()): string {
       ? []
       : [`  options     ${(task.waiting_options ?? []).map((option) => `"${option.text}"${option.decision === undefined ? "" : ` (${option.decision === "approved" ? "approves" : "declines"})`}`).join(", ")}`]),
     ...((task.waiting_questions ?? []).length === 0 ? [] : ["  questions", ...waitingQuestionLines(task.waiting_questions ?? []).map((line) => `    ${line}`)]),
+    ...(task.waiting_urgent == null ? [] : [`  urgent      ${task.waiting_urgent}`]),
     ...(task.waiting_since === null ? [] : [`  asked       ${minute(task.waiting_since)}`]),
+    ...(task.waiting_later_until == null || task.waiting_for === null
+      ? []
+      : [`  later       @${task.waiting_for} put it off until ${minute(task.waiting_later_until)}; asking anew brings it back`]),
     `  assignee    ${task.assignee === null ? "nobody" : `@${task.assignee}`}`,
     `  home        ${task.home === null ? "none: everyone sees it" : task.home.target}`,
     `  created     ${minute(task.created_at)} by @${task.created_by}`,

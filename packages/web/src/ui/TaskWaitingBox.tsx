@@ -5,13 +5,15 @@ import { MAX_TASK_NOTE_LENGTH, MAX_TASK_RESULT_LENGTH, type TaskDto } from "@pie
 import { enterKeyAction } from "../keyboard.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
-import { offeredOptions } from "../tasks/waitingOptions.ts";
+import { answerButtonLabel } from "../tasks/questionCard.ts";
+import { foldsOnPhone, offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import { DANGER_BUTTON, FIELD, formatTime, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
-import { useCoarsePointer, useKeyboardViewport } from "./session.ts";
+import { AllContextButton } from "./decisionContextOpen.tsx";
+import { useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { PublishDocsReview } from "./PublishDocsReview.tsx";
 import { reviewedOnTaskPage } from "../tasks/publishReview.ts";
@@ -25,13 +27,16 @@ const REPLY_PLACEHOLDER: Record<TaskReplyChoice, string> = {
   answer: "Your answer resumes the Task.",
   approve: "A note for the agent, such as a condition (optional)",
   decline: "Why not, or what to do instead (optional)",
+  discuss: "What to ask or change first. Nothing is approved; the agent replies and can ask again.",
 };
 /** Written after "Other…" next to ready options to approve or decline: the decision is chosen with the note. */
 const EITHER_DECISION_PLACEHOLDER = "Add a note, then approve or decline.";
+const REPLY_SUBMIT: Record<TaskReplyChoice, string> = { answer: "Answer", approve: "Approve", decline: "Decline", discuss: "Send, not approved" };
 const REPLY_LABEL: Record<TaskReplyChoice, string> = {
   answer: "Answer",
   approve: "Note with the approval",
   decline: "Reason for declining",
+  discuss: "What to discuss first",
 };
 
 function TaskDecisionForm({
@@ -52,7 +57,7 @@ function TaskDecisionForm({
   onSubmit(choice: TaskReplyChoice): void;
   onCancel(): void;
 }) {
-  const either = eitherDecision && deciding !== "answer";
+  const either = eitherDecision && deciding !== "answer" && deciding !== "discuss";
   const coarsePointer = useCoarsePointer();
   const composition = useCompositionTracker();
   const form = useRef<HTMLDivElement>(null);
@@ -61,7 +66,8 @@ function TaskDecisionForm({
   useLayoutEffect(() => {
     if (form.current?.contains(document.activeElement)) form.current.scrollIntoView({ block: "nearest" });
   }, [visualHeightPx]);
-  const canSubmit = !busy && (deciding !== "answer" || note.trim() !== "");
+  // An answer, or a discussion, is its words: empty, it withdraws nothing.
+  const canSubmit = !busy && ((deciding !== "answer" && deciding !== "discuss") || note.trim() !== "");
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (composition.isComposingKey(event.nativeEvent)) return;
@@ -102,6 +108,10 @@ function TaskDecisionForm({
               <Icon name="close" />
               Decline
             </button>
+            <button type="button" className={OUTLINE_BUTTON} disabled={!canSubmit || note.trim() === ""} onClick={() => onSubmit("discuss")}>
+              <Icon name="thread" />
+              Discuss first
+            </button>
           </>
         ) : (
           <button
@@ -110,7 +120,7 @@ function TaskDecisionForm({
             disabled={!canSubmit}
             onClick={() => onSubmit(deciding)}
           >
-            {deciding === "approve" ? "Approve" : deciding === "decline" ? "Decline" : "Answer"}
+            {REPLY_SUBMIT[deciding]}
           </button>
         )}
         <button type="button" className={QUIET_BUTTON} disabled={busy} onClick={onCancel}>
@@ -146,13 +156,19 @@ export function TaskWaitingBox({
   setDeciding(choice: TaskReplyChoice | undefined): void;
   setNote(note: string): void;
   onSubmitDecision(choice: TaskReplyChoice): void;
-  readonly variant: "banner" | "card" | "phone";
+  /** `dock`: only the controls, under the "All context" view, which shows the request itself (T-691). */
+  readonly variant: "banner" | "card" | "phone" | "dock";
 }) {
   const request = requestKeyForTask(task);
-  const [toggledFor, setToggledFor] = useState<string | null>(null);
+  const { taskDrafts } = useSession();
+  // A phone's folded card opens where a reply was already begun on it: a reply box opened from elsewhere, or answers
+  // picked on its questions (after a reload too). Only a folding card reads this; any other is open on a phone.
+  const [toggledFor, setToggledFor] = useState<string | null>(() =>
+    variant === "phone" && request !== null && (deciding !== undefined || taskDrafts.get(task.ref).picks?.request === request) ? request : null,
+  );
+  const [seenDeciding, setSeenDeciding] = useState(deciding);
   const hasDecisionControls = mayDecide || answerable;
   const toggled = toggledFor !== null && toggledFor === request;
-  const expanded = hasDecisionControls ? !toggled : toggled;
   const options = offeredOptions(task, { answerable, mayDecide });
   // A request to publish Docs: its own review takes the place of every other way to decide.
   const reviewHere = mayDecide && reviewedOnTaskPage(task);
@@ -161,9 +177,22 @@ export function TaskWaitingBox({
   const asksQuestions = questions.length > 0;
   const whole = task.waiting_action != null || options.length > 0;
   const prompt = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole }), [task.waiting_note, whole]);
+  const phone = variant === "phone";
+  // On a phone a long request opens folded, so the Task's own conversation stays in view (T-711).
+  // Long as written, even where ready answers have it shown whole.
+  const long = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole: false }).hasMore, [task.waiting_note]);
+  const folds = phone && hasDecisionControls && !reviewHere && foldsOnPhone({ long, questions: questions.length, options });
+  // Choosing a reply opens a folded card; "Show less" folds it again, the reply kept, until it is opened again.
+  if (deciding !== seenDeciding) {
+    setSeenDeciding(deciding);
+    if (folds && deciding !== undefined) setToggledFor(request);
+  }
+  const expanded = folds ? toggled : hasDecisionControls ? !toggled : toggled;
+  const folded = folds && !expanded;
   const heading = waitingHeading(task);
   const shownText = expanded ? prompt.full : prompt.headline;
-  const isBanner = variant !== "card";
+  const dock = variant === "dock";
+  const isBanner = variant === "banner" || phone;
   const decisionButtonRefs = useRef<Partial<Record<TaskReplyChoice, HTMLButtonElement | null>>>({});
   const pendingFocusChoiceRef = useRef<TaskReplyChoice | undefined>(undefined);
   const cancelDecision = useCallback(() => {
@@ -182,21 +211,26 @@ export function TaskWaitingBox({
     target?.focus({ preventScroll: true });
   }, [hidden, hasDecisionControls, deciding]);
 
-  return (
-    <div
-      data-task-waiting={task.ref}
-      className={
-        isBanner
-          ? `${asksQuestions ? "max-h-[calc(var(--app-height,100dvh)*0.72)]" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} shrink-0 overflow-y-auto border-b border-signal-200/70 bg-signal-50/45 px-4 py-2.5 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100`
-          : `mt-3 rounded-lg px-3.5 py-3 ring-1 ring-inset ${asking ? QUESTION_BOX.agent : QUESTION_BOX.person}`
-      }
-    >
+  const openFolded = (): void => {
+    // A plain question opens straight to its answer box; anything else opens to read and choose.
+    setToggledFor(request);
+    if (deciding === undefined && answerable && options.length === 0 && !asksQuestions) setDeciding("answer");
+  };
+
+  const head = (
+    <>
       {isBanner && hasDecisionControls && (
-        <div className="mb-1.5 flex items-start gap-2">
-          <h2 className="min-w-0 flex-1 text-[17px] leading-snug font-bold break-words">{task.title}</h2>
-          {variant === "phone" && <ReferencesChip refText={task.ref} compact />}
+        <div className={`mb-1.5 flex gap-2 ${phone ? "items-center" : "items-start"}`}>
+          <h2
+            title={phone ? task.title : undefined}
+            className={`min-w-0 flex-1 font-bold ${phone ? "truncate text-[15px] leading-snug" : "text-[17px] leading-snug break-words"}`}
+          >
+            {task.title}
+          </h2>
+          {phone && <ReferencesChip refText={task.ref} compact />}
         </div>
       )}
+      {!dock && (
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
         <p className={`min-w-0 text-[13px] break-words font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-900 dark:text-signal-200"}`}>
           <Icon name="thread" className="mr-1 inline size-3.5 align-[-2px]" />
@@ -208,7 +242,9 @@ export function TaskWaitingBox({
             </span>
           )}
         </p>
-        {prompt.hasMore && (deciding !== undefined || hasDecisionControls) && (
+        <span className="ml-auto" />
+        {task.waiting_note !== null && <AllContextButton taskRef={task.ref} className="-my-1" />}
+        {(folds ? expanded : prompt.hasMore && (deciding !== undefined || hasDecisionControls)) && (
           <button
             type="button"
             aria-expanded={expanded}
@@ -219,7 +255,27 @@ export function TaskWaitingBox({
           </button>
         )}
       </div>
-      {shownText !== null && (
+      )}
+    </>
+  );
+
+  const body = folded ? (
+    <>
+      {/* Its first two lines, as written: a headline cut out of it may need more, or break its Markdown. */}
+      {prompt.full !== null && (
+        <div className="request-prose mt-1.5 line-clamp-2">
+          <Markdown text={prompt.full} tldr />
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`} disabled={busy} onClick={openFolded}>
+          {asksQuestions ? answerButtonLabel(questions.length) : mayDecide ? "Decide…" : "Answer…"}
+        </button>
+      </div>
+    </>
+  ) : (
+    <>
+      {shownText !== null && !dock && (
         <div className="request-prose mt-1.5">
           <Markdown text={shownText} tldr />
         </div>
@@ -227,8 +283,8 @@ export function TaskWaitingBox({
       {asksQuestions && deciding === undefined && (
         <QuestionCardForm task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} />
       )}
-      {reviewHere ? (
-        <PublishDocsReview task={task} mayDecide />
+      {reviewHere && deciding !== "discuss" ? (
+        <PublishDocsReview task={task} mayDecide onDiscuss={() => setDeciding("discuss")} />
       ) : deciding !== undefined ? (
         <div className="mt-2.5">
           <TaskDecisionForm
@@ -297,6 +353,17 @@ export function TaskWaitingBox({
                 >
                   Decline…
                 </button>
+                <button
+                  ref={(node) => {
+                    decisionButtonRefs.current.discuss = node;
+                  }}
+                  type="button"
+                  className={isBanner ? `${QUIET_BUTTON} px-2.5 py-1 text-xs` : QUIET_BUTTON}
+                  disabled={busy}
+                  onClick={() => setDeciding("discuss")}
+                >
+                  Discuss first…
+                </button>
               </>
             )}
             {prompt.hasMore && !hasDecisionControls && (
@@ -311,6 +378,35 @@ export function TaskWaitingBox({
             )}
           </div>
         )
+      )}
+    </>
+  );
+
+  return (
+    <div
+      data-task-waiting={task.ref}
+      data-folded={folds ? String(folded) : undefined}
+      className={
+        dock
+          ? "max-h-[45%] shrink-0 overflow-y-auto border-t border-signal-200/70 bg-signal-50/60 px-4 py-3 text-sm dark:border-signal-900/60 dark:bg-signal-950/30"
+          : phone
+          ? // Open, it takes under half the height, its head stays put and the rest scrolls: the messages keep the other half.
+            "flex max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 flex-col border-b border-signal-200/70 bg-signal-50/45 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100"
+          : isBanner
+          ? `${asksQuestions ? "max-h-[calc(var(--app-height,100dvh)*0.72)]" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} shrink-0 overflow-y-auto border-b border-signal-200/70 bg-signal-50/45 px-4 py-2.5 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100`
+          : `mt-3 rounded-lg px-3.5 py-3 ring-1 ring-inset ${asking ? QUESTION_BOX.agent : QUESTION_BOX.person}`
+      }
+    >
+      {phone ? (
+        <>
+          <div className="shrink-0 px-4 pt-2.5">{head}</div>
+          <div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-2.5">{body}</div>
+        </>
+      ) : (
+        <>
+          {head}
+          {body}
+        </>
       )}
     </div>
   );

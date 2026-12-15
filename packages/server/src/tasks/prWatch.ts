@@ -18,8 +18,9 @@
  * what is waited for stays as it was, and the agent decides what follows. Each result is one hop further than the
  * Task's last Run, which pushed what it is about; once that reaches the limit for changes to Tasks, it is only said.
  *
- * Which Tasks and how often (docs/DESIGN.md §4.5, item 4): every 2 minutes, fixed, the server sends
- * `task:pr_watch_request` to each connected daemon that says `task_pr_watch` in `runner:ready`. Tasks that are
+ * Which Tasks and how often (docs/DESIGN.md §4.5, item 4): 2 minutes after the last round ended, or sooner when
+ * GitHub pushes that something changed (prWatchSchedule.ts), the server sends `task:pr_watch_request` to each
+ * connected daemon that says `task_pr_watch` in `runner:ready`. Tasks that are
  * closed, in the backlog, or a person's are not watched. A daemon offline, too old to say `task_pr_watch`, or unable
  * to read GitHub is not asked or says nothing that round; its agents set their own wakes as before. How a daemon
  * finds a Task's pull requests and reads their checks and Codex reviews is in the daemon's workspaces/prWatch.ts.
@@ -28,7 +29,7 @@
  * assignee's name, not unread, and no reason for the Freshness Gate. (1) The checks on a head passed, or which
  * failed: a pass the first time and again once a failure was said after it; each failure, down to the runs that
  * failed, the first time and again once a pass was said after it. A pass says how many checks GitHub listed then,
- * since one not created yet is not among them. (2) A Codex review ended, once per kind and head. (3) The pull request
+ * since one not created yet is not among them (`pier manual wakes` says so once). (2) A Codex review ended, once per kind and head. (3) The pull request
  * merged or closed. Besides these, the first time an open one is seen a line says it is watched, so the agent knows
  * it need set no wake to look; that line wakes nobody, not even while the Task waits for something outside Pier. It
  * is said again when one said to be closed is seen open by a later reading (`watching:<asked_at>`), and a later
@@ -53,6 +54,7 @@ import { actors, conversations, messages, runs, tasks, taskWorkspaces } from "..
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { schedulePrRounds, type PrRoundSchedule } from "./prWatchSchedule.ts";
 import type { TaskPrs } from "./taskPrs.ts";
 
 /** In an event's metadata: which pull request it is about, which result it says, and of which reading. */
@@ -174,8 +176,8 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrRes
       key: reopened ? `watching:${before.asked_at}` : "watching",
       kind: "said",
       content:
-        `${reopened ? `sees ${name} open again and watches it` : `watches ${name}`} (${pr.url}) for ${ref}: when its checks finish, Codex reviews it, or it is merged or closed, ` +
-        "it is said here and whoever has the Task is woken. No pier wake is needed for these.",
+        `${reopened ? `sees ${name} open again and watches it` : `watches ${name}`} for ${ref} (${pr.url}): checks, Codex reviews and merge or close are ` +
+        "posted here and wake whoever has the Task. No pier wake needed.",
     });
   }
   if (pr.state === "merged") {
@@ -183,7 +185,7 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrRes
     results.push({
       key: `merged:${commit}`,
       kind: "ended",
-      content: `sees ${name} merged as ${short(commit)}. If that was all of ${ref}'s work, close it: pier task done ${ref} "…"`,
+      content: `${name} merged as ${short(commit)}. If that was all of ${ref}'s work: pier task done ${ref} "…"`,
     });
     return results;
   }
@@ -192,7 +194,7 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrRes
       results.push({
         key: again("closed") ? `closed:${pr.head}:${before.asked_at}` : `closed:${pr.head}`,
         kind: "ended",
-        content: `sees ${name} closed without being merged, at ${short(pr.head)}.`,
+        content: `${name} closed without merging, at ${short(pr.head)}.`,
       });
     }
     return results;
@@ -200,16 +202,15 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrRes
   const checks = checksResult(pr, name, before);
   if (checks !== undefined) results.push(checks);
   for (const review of pr.reviews ?? []) {
-    const what = review.kind === "security" ? "security review" : "code review";
     const outcome =
       review.status !== "completed"
-        ? `it ended as ${review.status}`
+        ? `ended as ${review.status}`
         : review.findings === true
-          ? `it found something; read it with gh pr view ${pr.number} --comments`
+          ? `found something, read it with gh pr view ${pr.number} --comments`
           : review.findings === false
-            ? "it found nothing"
-            : "it is done";
-    results.push({ key: `review:${review.kind}:${pr.head}:${review.status}`, kind: "result", content: `sees Codex's ${what} of ${name} at ${short(pr.head)}: ${outcome}.` });
+            ? "found nothing"
+            : "is done";
+    results.push({ key: `review:${review.kind}:${pr.head}:${review.status}`, kind: "result", content: `${name}: Codex ${review.kind} review at ${short(pr.head)} ${outcome}.` });
   }
   return results;
 }
@@ -238,16 +239,22 @@ function checksResult(pr: PrStatusDto, name: string, before: PrBefore): PrResult
   const said = marks.some((mark) => is(mark.key, signature));
   const again = said && last !== undefined && is(last.key, "pass") !== passes;
   if (said && !again) return undefined;
-  const listed = total === 1 ? "the 1 check" : `all ${total} checks`;
+  // Only the checks GitHub listed then are counted: `pier manual wakes` says so once, not every pass.
   return {
     key: again ? `${ofHead}${signature}:${before.asked_at}` : `${ofHead}${signature}`,
     kind: "result",
     content: passes
-      ? `sees the checks on ${name} pass ${again ? "again " : ""}at ${short(pr.head)}${again ? ", after failing" : ""}: ${listed} GitHub listed at the time. ` +
-        "Checks not created by then are not counted: before merging, make sure the required ones are among them."
-      : `sees the checks on ${name} fail ${again ? "again " : ""}at ${short(pr.head)}${again ? ", after passing" : ""}: ${failed.join(", ")}.`,
+      ? `${name}: checks pass ${again ? "again " : ""}at ${short(pr.head)} (${total}/${total})${again ? ", after failing" : ""}.`
+      : `${name}: checks fail ${again ? "again " : ""}at ${short(pr.head)}${again ? ", after passing" : ""}. Failed: ${failed.map(failedName).join(", ")}.`,
   };
 }
+
+/**
+ * A failed check as the daemon names it, `name (conclusion)`: a plain failure is said by the line already, so only
+ * another conclusion (timed out, cancelled, …) stays beside the name.
+ */
+const failedName = (named: string): string =>
+  named.replace(/ \(([a-z_]+)\)$/, (_, conclusion: string) => (conclusion === "failure" ? "" : ` (${conclusion.replaceAll("_", " ")})`));
 
 /**
  * Says in the Task's workroom what it has not said yet of the pull requests read at `askedAt`. Resolves to the
@@ -488,29 +495,34 @@ export async function watchOnce(options: {
   );
 }
 
-/** Asks every `intervalMs`, one round after the other, until stopped. A round that fails is logged and the next one runs. */
-export function startPrWatch(options: Parameters<typeof watchOnce>[0] & { readonly intervalMs?: number }): { stop(): Promise<void> } {
-  const intervalMs = options.intervalMs ?? PR_WATCH_INTERVAL_MS;
-  let stopped = false;
-  let timer: NodeJS.Timeout | undefined;
-  let round: Promise<void> = Promise.resolve();
+/**
+ * Asks every `intervalMs`, one round after the other, until stopped, and sooner when GitHub says something changed
+ * (`soon`, prWatchSchedule.ts). A round that fails is logged and the next one runs. A round brought forward, and one
+ * that said something, logs where it came from and how many workrooms it wrote to: nothing of what it said.
+ */
+export function startPrWatch(options: Parameters<typeof watchOnce>[0] & { readonly intervalMs?: number }): PrRoundSchedule {
   const halted = Promise.withResolvers<void>();
-  const next = (): void => {
-    if (stopped) return;
-    timer = setTimeout(() => {
-      round = timeTick("pr_watch", () => watchOnce({ ...options, halted: halted.promise }))
-        .catch((error: unknown) => console.error("Watching the Tasks' pull requests failed:", error))
-        .finally(next);
-    }, intervalMs);
-    timer.unref();
-  };
-  next();
+  const schedule = schedulePrRounds({
+    intervalMs: options.intervalMs ?? PR_WATCH_INTERVAL_MS,
+    run: async (source) => {
+      let written = 0;
+      const onWritten = (workroomId: string, wakes: boolean): void => {
+        written += 1;
+        options.onWritten(workroomId, wakes);
+      };
+      try {
+        await timeTick("pr_watch", () => watchOnce({ ...options, onWritten, halted: halted.promise }));
+      } catch (error) {
+        console.error("Watching the Tasks' pull requests failed:", error);
+      }
+      if (source === "push" || written > 0) console.log(`pr_watch round (${source}) wrote to ${written} workroom(s)`);
+    },
+  });
   return {
+    soon: () => schedule.soon(),
     async stop() {
-      stopped = true;
-      clearTimeout(timer);
       halted.resolve();
-      await round;
+      await schedule.stop();
     },
   };
 }

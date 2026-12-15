@@ -3,7 +3,7 @@ import { expect } from "vitest";
 import type { DocResponse, SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
-describeWeb("Task Links (T-591)", () => {
+describeWeb("The Map of a Task, a Doc or a thread (T-591, T-679)", () => {
   it("shows where a Task came from and what it led to, centers another Task, and opens from a thread without losing its draft", { timeout: 90_000 }, async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
@@ -43,31 +43,38 @@ describeWeb("Task Links (T-591)", () => {
       const page = await context.newPage();
       await signIn(page);
       await page.goto(`${server.url}/#/t/${plan.ref}`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: "Links", exact: true }).click();
+      await page.getByRole("button", { name: "Map", exact: true }).click();
       await page.waitForURL(`**/#/t/${plan.ref}?v=links`);
       const view = page.locator(`[data-links="${plan.ref}"]`);
-      // A layered graph first: the message above the plan, the piece below it, the follow-up dashed below the piece.
-      const graph = view.locator("[data-links-graph]");
-      await graph.locator(`[data-link-node="${followUp.ref}"]`).waitFor();
-      const top = async (id: string) => (await graph.locator(`[data-link-node="${id}"]`).boundingBox())?.y ?? Number.NaN;
-      expect(await top(`${channel}:${asked}`)).toBeLessThan(await top(plan.ref));
-      expect(await top(plan.ref)).toBeLessThan(await top(piece.ref));
-      expect(await top(piece.ref)).toBeLessThan(await top(followUp.ref));
-      expect(await graph.locator(`[data-link-edge="${piece.ref} ${followUp.ref}"]`).getAttribute("stroke-dasharray")).toBe("5 4");
-      expect(await graph.locator(`[data-link-edge="${plan.ref} ${piece.ref}"]`).getAttribute("stroke-dasharray")).toBeNull();
-      const collab = graph.locator(`[data-link-collab="${piece.ref}"]`);
+      // Read left to right: the message that started the plan, the plan, the piece made from it, a line between each.
+      const map = view.locator(`[data-map="${plan.ref}"]`);
+      const origin = map.locator(`[data-map-group="chain"] [data-link-node="${channel}:${asked}"]`);
+      const made = map.locator(`[data-map-group="made_from_it"] [data-link-node="${piece.ref}"]`);
+      await made.waitFor();
+      const left = async (locator: typeof origin) => (await locator.boundingBox())?.x ?? Number.NaN;
+      expect(await left(origin)).toBeLessThan(await left(map.locator("[data-map-center]")));
+      expect(await left(map.locator("[data-map-center]"))).toBeLessThan(await left(made));
+      await expect.poll(() => map.locator("[data-map-wire]").count()).toBe(2);
+      expect(await map.getByText("started it", { exact: true }).count()).toBe(1);
+      // Where it is now, above the map.
+      await view.locator(`[data-task-now="${plan.ref}"]`).getByRole("heading", { name: new RegExp(`With @${agent.handle}, not started`) }).waitFor();
+      // The follow-up only names the piece: not in the plan's map, counted in its outline.
+      expect(await view.locator(`[data-link-mention="${followUp.ref}"]`).count()).toBe(0);
+      expect(await view.locator('[data-map-fold="outline"] summary').innerText()).toContain("1 further out than the map shows");
+      const collab = made.locator(`[data-link-collab="${piece.ref}"]`);
       expect(await collab.innerText()).toBe(`${workspace.owner.handle} → ${agent.handle} · 1 ask`);
       expect(await collab.getAttribute("title")).toContain(`asked ${workspace.owner.handle}: answered`);
-      expect(await collab.getAttribute("href")).toBe(`#/t/${piece.ref}?v=flow`);
-      // On a phone, ◎ stays inside its box.
+      expect(await collab.getAttribute("href")).toBe(`#/t/${piece.ref}?v=links`);
+      // On a phone the columns stack, and ◎ stays inside its box.
       await page.setViewportSize({ width: 375, height: 812 });
-      const box = graph.locator(`[data-link-node="${piece.ref}"]`);
+      await expect.poll(async () => (await origin.boundingBox())?.y ?? 0).toBeLessThan((await made.boundingBox())?.y ?? 0);
+      await expect.poll(() => map.locator("[data-map-wire]").count()).toBe(0);
       await expect.poll(async () => {
-        const [card, center] = await Promise.all([box.boundingBox(), box.locator("[data-link-center]").boundingBox()]);
+        const [card, center] = await Promise.all([made.boundingBox(), made.locator("[data-link-center]").boundingBox()]);
         return card !== null && center !== null && center.x >= card.x && center.x + center.width <= card.x + card.width;
       }).toBe(true);
       await page.setViewportSize({ width: 1280, height: 900 });
-      await view.getByRole("button", { name: "Outline", exact: true }).click();
+      await view.locator('[data-map-fold="outline"] summary').click();
       const cameFrom = view.getByRole("region", { name: "Came from" });
       const ledTo = view.getByRole("region", { name: "Led to" });
       await ledTo.locator(`[data-link-item="${piece.ref}"]`).waitFor();
@@ -84,9 +91,13 @@ describeWeb("Task Links (T-591)", () => {
       await pieceItem.locator(`[data-link-center="${piece.ref}"]`).first().click();
       await page.waitForURL(`**/#/t/${piece.ref}?v=links`);
       const recentered = page.locator(`[data-links="${piece.ref}"]`);
+      // The plan, and the message it came from before it, started the piece; the follow-up only names it.
+      await recentered.locator(`[data-map-group="chain"] [data-link-node="${plan.ref}"]`).waitFor();
+      expect(await recentered.locator(`[data-map-group="chain"] [data-link-node="${channel}:${asked}"]`).count()).toBe(1);
+      // The outline stays open, as it was left.
       await recentered.getByRole("region", { name: "Came from" }).locator(`[data-link-item="${plan.ref}"]`).waitFor();
       // A node opens what it is.
-      await recentered.locator(`[data-link-node="${followUp.ref}"]`).getByRole("link", { name: followUp.ref, exact: true }).click();
+      await recentered.locator(`[data-link-mention="${followUp.ref}"]`).getByRole("link", { name: followUp.ref, exact: true }).click();
       await expect.poll(() => page.url()).toContain(followUp.ref);
 
       // From the thread under the message the plan came from, beside its draft.
@@ -106,7 +117,7 @@ describeWeb("Task Links (T-591)", () => {
     }
   });
 
-  it("opens a Doc's Links: its Tasks under it drawn solid, and back to its text", { timeout: 90_000 }, async ({
+  it("opens a Doc's Map: its Tasks under it on the map, a mere name below it, and back to its text", { timeout: 90_000 }, async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
     const { agent } = workspace;
@@ -123,20 +134,20 @@ describeWeb("Task Links (T-591)", () => {
         if (request.method() === "POST" && request.url().includes(`/api/docs/${doc.ref}/read`)) reads.push(request.url());
       });
       await page.goto(`${server.url}/#/d/${doc.ref}?v=links`, { waitUntil: "networkidle" });
-      const graph = page.locator(`[data-links="${doc.ref}"] [data-links-graph]`);
-      await graph.locator(`[data-link-node="${named.ref}"]`).waitFor();
-      expect(await graph.locator(`[data-link-edge="${doc.ref} ${part.ref}"]`).getAttribute("stroke-dasharray")).toBeNull();
-      expect(await graph.locator(`[data-link-edge="${doc.ref} ${named.ref}"]`).getAttribute("stroke-dasharray")).toBe("5 4");
+      const graph = page.locator(`[data-links="${doc.ref}"] [data-map]`);
+      // The Task under it is on the map; the one that only names it is a mention below it.
+      await graph.locator(`[data-map-group="under_it"] [data-link-node="${part.ref}"]`).waitFor();
+      expect(await page.locator(`[data-links="${doc.ref}"] [data-map-mentions] [data-link-mention="${named.ref}"]`).count()).toBe(1);
       await page.waitForTimeout(1_000);
       expect(reads).toEqual([]);
       await page.locator("header[data-doc-toolbar]").getByRole("link", { name: "Text", exact: true }).click();
       await page.waitForURL(`**/#/d/${doc.ref}`);
       await page.locator("[data-doc-article]").waitFor();
       await expect.poll(() => reads.length).toBeGreaterThan(0);
-      await page.locator("header[data-doc-toolbar]").getByRole("link", { name: "Links", exact: true }).click();
+      await page.locator("header[data-doc-toolbar]").getByRole("link", { name: "Map", exact: true }).click();
       await page.waitForURL(`**/#/d/${doc.ref}?v=links`);
       await graph.locator(`[data-link-node="${part.ref}"]`).waitFor();
-      // Public preview from the Links view shows the preview, not the graph.
+      // Public preview from the Map shows the preview, not the map.
       await page.getByRole("button", { name: `More actions for ${doc.ref}` }).click();
       await page.getByRole("menuitem", { name: "Public preview" }).click();
       await page.waitForURL(`**/#/d/${doc.ref}`);
@@ -179,7 +190,7 @@ describeWeb("Task Links (T-591)", () => {
       await page.evaluate(`history.pushState({ pierBack: "#/activity" }, "", "#/d/${doc.ref}"); dispatchEvent(new PopStateEvent("popstate"))`);
       const back = page.getByRole("link", { name: "Back to Activity" });
       await back.waitFor();
-      for (const [view, hash] of [["Links", `#/d/${doc.ref}?v=links`], ["Text", `#/d/${doc.ref}`]] as const) {
+      for (const [view, hash] of [["Map", `#/d/${doc.ref}?v=links`], ["Text", `#/d/${doc.ref}`]] as const) {
         await page.getByRole("button", { name: `More actions for ${doc.ref}` }).click();
         await page.getByRole("menuitem", { name: view, exact: true }).click();
         await expect.poll(() => new URL(page.url()).hash).toBe(hash);

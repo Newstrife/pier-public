@@ -13,11 +13,15 @@
  * When it changes, browsers are told to refresh runs and tasks.
  */
 
+import type { RunnerPauseDto } from "@pier/shared/protocol";
+
 export type WaitCause =
   /** The agent has no runtime or no machine set. */
   | { readonly reason: "no_runner" }
   /** Its machine is not connected, or is draining. */
   | { readonly reason: "runner_offline"; readonly runnerId: string }
+  /** Its machine is connected but paused (runnerPause.ts): by an owner, or by an upgrade of its daemon. */
+  | { readonly reason: "runner_paused"; readonly runnerId: string; readonly by: RunnerPauseDto["by"] }
   /** Its Runs kept failing; it is tried again at `until`. */
   | { readonly reason: "backoff"; readonly until: Date }
   /** The account of its runtime on its machine waits for a limit. */

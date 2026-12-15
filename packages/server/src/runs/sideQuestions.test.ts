@@ -312,7 +312,7 @@ describe("whether a live Run can be asked", () => {
 
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" };
     const forAgent = await listLiveRuns(database.db, agent, { localOnly: false, isRunnerOnline: () => true });
-    expect(forAgent.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: false, allowed: false, reason: "Only a person can ask a side question." });
+    expect(forAgent.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: false, allowed: false, reason: "Only the owner can ask a side question. An agent asks the Run's agent in a message, or, as an admin, reads its transcript with pier runs logs." });
   });
 });
 

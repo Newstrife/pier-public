@@ -9,7 +9,7 @@
 import type { Context, Env, Hono } from "hono";
 
 import { parseWith, runnerPauseBodySchema } from "@pier/shared/core";
-import type { ApiErrorCode, ApiErrorResponse, RunnerPauseDto, RunnerPauseResponse, RunnerResumeResponse } from "@pier/shared/protocol";
+import { RUN_ID_HEADER, type ApiErrorCode, type ApiErrorResponse, type RunnerPauseDto, type RunnerPauseResponse, type RunnerResumeResponse } from "@pier/shared/protocol";
 
 import { describeRunner, type RunnerLiveness } from "../admin.ts";
 import { authenticateRunner } from "../auth/tokens.ts";
@@ -17,10 +17,11 @@ import type { DbPool } from "../db/client.ts";
 import { InvalidRequestError, RunnerNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import type { Orchestrator } from "../runs/orchestrator.ts";
 import type { LiftOutcome, PauseOutcome } from "../runs/runnerPause.ts";
+import { INTERRUPT_AFTER_LIMITS } from "../runs/upgradeInterrupt.ts";
 import { noteCaller, noteErrorCode } from "../slowOperations.ts";
 
 /** The orchestrator's part in pausing: it applies a pause between the frames it sends. */
-export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "acceptsWork" | "defaultIdleStopMinutes">;
+export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "acceptsWork" | "defaultIdleStopMinutes" | "drainOf" | "announceUpgradeInterrupt" | "interruptForUpgrade">;
 
 export interface RunnerControlOptions {
   readonly db: DbPool;
@@ -57,6 +58,11 @@ function pausedByAnother(c: Context, pause: RunnerPauseDto): Response {
 
 export function serveRunnerControl<E extends Env>(app: Hono<E>, { db, liveness, pauses, readJson }: RunnerControlOptions): void {
   const runnerOf = async (c: Context): Promise<string | Response> => {
+    // A Run's loopback proxy sends the runner token on the Run's behalf and names the Run: these routes are the
+    // daemon's alone, so a Run could otherwise pause its machine or interrupt its siblings' turns.
+    if (c.req.header(RUN_ID_HEADER) !== undefined) {
+      return c.json(errorBody("UNAUTHENTICATED", "Only this computer's daemon may use its runner routes, not a Run."), 401);
+    }
     const runnerId = await authenticateRunner(db, c.req.header("authorization"));
     if (runnerId !== undefined) {
       noteCaller("runner");
@@ -83,6 +89,26 @@ export function serveRunnerControl<E extends Env>(app: Hono<E>, { db, liveness, 
     if (!body.ok) throw new InvalidRequestError(body.message);
     if (body.value.id === undefined) throw new InvalidRequestError("Name the pause with `id`, so that the same request can lift it.");
     return pauseAnswer(c, await needPauses().pauseRunner(runnerId, { id: body.value.id, by: "upgrade", reason: body.value.reason ?? "" }));
+  });
+
+  // An upgrade that may cut work short (runs/upgradeInterrupt.ts): announce, then interrupt what is due. Each answers
+  // 409 `not_paused` / `no_report` when the runner is not under that pause, or its daemon has not said what is busy.
+  app.post("/api/runner/pause/:id/announce", async (c) => {
+    const runnerId = await runnerOf(c);
+    if (typeof runnerId !== "string") return runnerId;
+    const body = (await readJson(c)) as { readonly minutes?: unknown } | undefined;
+    const minutes = typeof body?.minutes === "number" && Number.isFinite(body.minutes) ? body.minutes : Number.NaN;
+    if (!(minutes >= INTERRUPT_AFTER_LIMITS.minMinutes && minutes <= INTERRUPT_AFTER_LIMITS.maxMinutes)) {
+      throw new InvalidRequestError(`Give \`minutes\` from ${INTERRUPT_AFTER_LIMITS.minMinutes} to ${INTERRUPT_AFTER_LIMITS.maxMinutes}.`);
+    }
+    const answer = await needPauses().announceUpgradeInterrupt(runnerId, c.req.param("id"), minutes);
+    return c.json(answer, answer.kind === "announced" ? 200 : 409);
+  });
+  app.post("/api/runner/pause/:id/interrupt", async (c) => {
+    const runnerId = await runnerOf(c);
+    if (typeof runnerId !== "string") return runnerId;
+    const answer = await needPauses().interruptForUpgrade(runnerId, c.req.param("id"));
+    return c.json(answer, answer.kind === "not_paused" || answer.kind === "no_report" ? 409 : 200);
   });
 
   app.delete("/api/runner/pause/:id", async (c) => {

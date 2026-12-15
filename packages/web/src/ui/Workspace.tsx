@@ -66,6 +66,7 @@ import { LazyPlaceView } from "./LazyRoutes.tsx";
 import { MobileBottomNav } from "./MobileBottomNav.tsx";
 import { useDeviceNotifications } from "./PushSettings.tsx";
 import { LazySignInNotices } from "./LazyPanels.tsx";
+import { DecisionContextHost } from "./decisionContextOpen.tsx";
 import { followSignInElsewhere, type SignedInPage } from "./signInElsewhere.ts";
 import { ReleaseDialog, StaleReleaseBanner } from "./ReleaseInfo.tsx";
 import {
@@ -730,6 +731,7 @@ function Shell({
               />
             )}
             <LazySignInNotices notifications={deviceNotifications} />
+            <DecisionContextHost />
             <WorkspacePanes hash={rawHash}>
               {place === undefined ? (
                 <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>

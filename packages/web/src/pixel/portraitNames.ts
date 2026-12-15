@@ -1,0 +1,28 @@
+import type { CatPortrait, HUMAN_PORTRAITS } from "@pier/shared/protocol";
+
+export const PORTRAIT_NAMES: Readonly<Record<CatPortrait | (typeof HUMAN_PORTRAITS)[number], string>> = {
+  "pier:blue-cap": "Blue cap",
+  "pier:yellow-hat": "Girl in a yellow hat",
+  "pier:red-knit": "Red knit cap",
+  "pier:hibiscus": "Red hair with a hibiscus",
+  "pier:spectacles": "Curls and glasses",
+  "pier:skipper": "Skipper with a white cap",
+  "pier:topknot": "High bun and gold earrings",
+  "pier:sou-wester": "Yellow rain hat",
+  "pier:lilac": "Purple bob with hair clips",
+  "pier:teal-cap": "Teal cap and glasses",
+  "pier:red-beret": "Red beret and blond hair",
+  "pier:silver": "Silver hair and beard",
+  "pier:pick": "White cat with a red scarf",
+  "pier:bighead": "Gray cat in a teal beanie",
+  "pier:tibo": "Orange tabby with glasses",
+  "pier:scout": "Black cat in a yellow raincoat",
+  "pier:calico": "Calico with a pink flower",
+  "pier:bell": "Siamese with a gold bell",
+  "pier:tuxedo": "Tuxedo cat with a bow tie",
+  "pier:headphones": "Lilac cat with headphones",
+  "pier:captain": "Brown cat in a captain’s hat",
+  "pier:shades": "Gold tabby in sunglasses",
+  "pier:beret": "Pink cat with a red beret",
+  "pier:diver": "Sleepy silver cat in a teal hood",
+};

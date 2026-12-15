@@ -79,11 +79,15 @@ export interface TaskUpdatedEvent {
 }
 
 /**
- * A Doc was made or changed, or its comments were: `GET /api/docs` and the Doc's own requests have
- * the details. It names no Doc, as `task:updated` names no Task: the page asks again for what it shows.
+ * A Doc was made or changed, or its comments or publication were: `GET /api/docs` and the Doc's own requests
+ * have the details. With `doc_ref`, only that Doc changed, and only connections whose actor may see it are told
+ * (T-700): the page asks again for its lists and for that Doc's own requests. Without it, any Doc may have changed
+ * (an actor's pins, who is in a channel), and the page asks again for every Doc it shows.
  */
 export interface DocUpdatedEvent {
   readonly type: "doc:updated";
+  /** `D-12`: the one Doc that changed. Absent when the change is not about one Doc. */
+  readonly doc_ref?: string | undefined;
 }
 
 /**

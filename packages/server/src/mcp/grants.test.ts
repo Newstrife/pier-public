@@ -173,8 +173,13 @@ describe("asking for a grant", () => {
     const everywhere = (await ask(held, { for_agent: true })).body.task;
     expect(everywhere.waiting_note).toContain(`wherever it works: every Task, direct conversation and channel, for 30 days from approval. Closing ${held.task.ref} does not end it.`);
 
+    // Answered to discuss it first, it gives nothing.
+    expect((await api.answerTask(workspace.owner, held.task.ref, { answer: "Why every Task?", waiting_event_id: everywhere.waiting_event_id })).status).toBe(200);
+    expect(await seenByOwner()).toEqual([]);
+
     // Declined, it gives nothing.
-    await api.decideTask(workspace.owner, held.task.ref, "decline", { waiting_event_id: everywhere.waiting_event_id });
+    const again = (await ask(held, { for_agent: true })).body.task;
+    await api.decideTask(workspace.owner, held.task.ref, "decline", { waiting_event_id: again.waiting_event_id });
     expect(await seenByOwner()).toEqual([]);
   });
 });

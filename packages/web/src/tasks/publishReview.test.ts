@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocPublicationStateResponse, PublishDocHeldDto, TaskWaitingActionReviewResponse } from "@pier/shared/protocol";
 
-import { checkPublishDoc, publishAck, reviewedOnTaskPage } from "./publishReview.ts";
+import { approveLabel, checkPublishDoc, publishAck, reviewedOnTaskPage, summarizePublish, summaryLine } from "./publishReview.ts";
 
 const SHA = "a".repeat(64);
 const WARNINGS = "b".repeat(64);
@@ -34,10 +34,12 @@ function state(ref: string, change: { revision?: number; nonce?: string; blocked
         degraded_images: [],
       },
       preview_html: "<html></html>",
+      doc_refs: [],
     },
     published: null,
     public_link: null,
     latest_publication: null,
+    linked_from: [],
   } as DocPublicationStateResponse;
 }
 
@@ -57,6 +59,10 @@ describe("reviewing a request to publish Docs", () => {
 
   it("marks a Doc changed when its revision or confirmation code moved, and blocked when preflight blocks it", () => {
     expect(checkPublishDoc(held("D-1"), undefined).kind).toBe("loading");
+    // The request's list says it changed before the Doc's own state is read again.
+    expect(checkPublishDoc({ ...held("D-1"), changed: true }, state("D-1")).kind).toBe("changed");
+    expect(checkPublishDoc({ ...held("D-1"), changed: true }, undefined).kind).toBe("changed");
+    expect(checkPublishDoc({ ...held("D-1"), changed: false }, state("D-1")).kind).toBe("ready");
     expect(checkPublishDoc(held("D-1"), state("D-1", { revision: 3 })).kind).toBe("changed");
     expect(checkPublishDoc(held("D-1"), state("D-1", { nonce: "revoked-since" })).kind).toBe("changed");
     expect(checkPublishDoc(held("D-1"), state("D-1", { blocked: true })).kind).toBe("blocked");
@@ -78,5 +84,27 @@ describe("reviewing a request to publish Docs", () => {
     expect(publishAck({ waiting_event_id: "event-1" }, review(docs), [ready[0]!, { kind: "changed" }])).toBeUndefined();
     expect(publishAck({ waiting_event_id: "event-1" }, review(docs), ready.slice(0, 1))).toBeUndefined();
     expect(publishAck({ waiting_event_id: "event-1" }, review(docs, "event-1", 1), ready)).toBeUndefined();
+  });
+
+  it("sums up several Docs in one line and names on the button the warnings approving confirms", () => {
+    const docs = [held("D-1"), held("D-2"), held("D-3")];
+    const checking = summarizePublish(docs, [checkPublishDoc(docs[0]!, state("D-1")), { kind: "loading" }]);
+    expect(checking).toMatchObject({ total: 3, checking: 2, ready: 1, warnings: 0 });
+    expect(summaryLine(checking)).toBe("3 Docs · all get a new public link · checking 2");
+    expect(approveLabel(checking)).toBe("Publish 3 Docs");
+
+    const mixed = [held("D-1"), { ...held("D-2"), new_link: false }, held("D-3")];
+    const done = summarizePublish(mixed, [
+      checkPublishDoc(mixed[0]!, state("D-1")),
+      checkPublishDoc(mixed[1]!, state("D-2", { warnings: true })),
+      checkPublishDoc(mixed[2]!, state("D-3", { blocked: true })),
+    ]);
+    expect(done).toMatchObject({ checking: 0, ready: 2, withWarnings: 1, warnings: 1, blocked: 1, newLinks: 2 });
+    expect(summaryLine(done)).toBe("3 Docs · 2 get a new link, 1 update theirs · 1 blocked, 1 Doc with warnings");
+    expect(approveLabel(done)).toBe("Confirm 1 warning and publish 3 Docs");
+
+    const one = summarizePublish([held("D-1")], [checkPublishDoc(held("D-1"), state("D-1"))]);
+    expect(summaryLine(one)).toBe("1 Doc · gets a new public link · ready");
+    expect(approveLabel(one)).toBe("Publish 1 Doc");
   });
 });

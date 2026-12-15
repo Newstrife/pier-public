@@ -1,7 +1,7 @@
 /**
- * The accounts a runtime on a machine may be signed in to, and switching it to another one (T-649). The owner keeps
- * several Claude accounts on a machine with magpie (github.com/yetone/magpie), which moves Claude Code's own sign-in
- * between them; Pier holds no credential and only asks the machine's daemon to run magpie there. Listing and switching
+ * The accounts a runtime on a machine may be signed in to, and switching it to another one (T-649; Codex with T-749).
+ * The owner keeps several accounts of a runtime on a machine with magpie (github.com/yetone/magpie), which moves the
+ * runtime's own sign-in between them; Pier holds no credential and only asks the machine's daemon to run magpie there. Listing and switching
  * share one pair of frames: `runtime:account_request` names `switch_to` to switch, and nothing to list. A daemon that
  * says `RUNTIME_ACCOUNTS_FEATURE` understands them; magpie may still be missing there, which the answer says.
  *
@@ -30,8 +30,14 @@ export const RUNTIME_ACCOUNT_TIMING = {
 /** The daemon says it understands `runtime:account_request`. */
 export const RUNTIME_ACCOUNTS_FEATURE = "runtime_accounts";
 
+/**
+ * The runtimes whose accounts Pier lists and switches, and magpie's name for each (`magpie accounts <agent>`). How a
+ * runtime's sign-in is checked after a switch is the daemon's (daemon/src/runtime/runtimeAccounts.ts).
+ */
+export const MAGPIE_AGENTS: Readonly<Record<string, string>> = { claude: "claude", codex: "codex" };
+
 /** The runtimes whose accounts Pier lists and switches. */
-export const SWITCHABLE_RUNTIMES: readonly string[] = ["claude"];
+export const SWITCHABLE_RUNTIMES: readonly string[] = Object.keys(MAGPIE_AGENTS);
 
 export interface RuntimeAccountDto {
   /** magpie's name for it, which a switch names: the email, with " · " and the organization where it has one. */
@@ -50,7 +56,8 @@ export interface RuntimeAccountDto {
 /**
  * `listed`: here are the accounts. `switched`: the runtime is signed in to the account asked for now, checked by a new
  * process of the runtime's. `same`: it already was, and nothing changed. `unknown_account`, `lapsed`: nothing was
- * done. `unavailable`: magpie is not installed or did not answer, and nothing changed. `unsupported`: not this runtime.
+ * done. `unavailable`: magpie is not installed or did not answer, and nothing changed. `unsupported`: not this runtime,
+ * or not by this daemon, which is older than the server.
  * `failed`: magpie refused, as when the keychain is locked; nothing changed. `unknown`: the switch was made or may have
  * been, and the new sign-in could not be checked: look at the list again.
  */

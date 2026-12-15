@@ -9,7 +9,8 @@
  * question (`waiting_event_id`) and they can still see it; for a message, its conversation still has a message that
  * needs them (`newestNeedingMessage`), and the push tells of the newest such one. So a question already answered, a
  * Task reassigned, a message read at a computer, a mention in a Task since done or canceled, or a person removed from
- * a private channel never produces a late notification.
+ * a private channel never produces a late notification. Nor does what they put off ("Later", inbox/later.ts) while it
+ * is put off: its own push comes when it comes back.
  *
  * Each subscription's `preview` decides what the lock screen shows. On: for a question the title is "@who requests
  * an answer" (or "approval") "· T-n" and the body the first 80 characters of the waiting note, else of the Task
@@ -33,7 +34,8 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, docComments, docs, messages, pushDeliveries, pushSubscriptions, tasks, webSessions } from "../db/schema.ts";
 import { DOC_REVIEW_DIRECT_COMMENT_KEY } from "../docs/comments.ts";
 import { getInbox } from "../inbox/getInbox.ts";
-import { newestNeedingMessage } from "../inbox/needsMe.ts";
+import { returnDueLater } from "../inbox/later.ts";
+import { newestNeedingMessage, putOffSql } from "../inbox/needsMe.ts";
 import { prunePushOutcomes, recordPushOutcome } from "./outcomes.ts";
 import { activeSubscription, instanceKeys, supportedEndpoint } from "./subscriptions.ts";
 
@@ -77,7 +79,8 @@ async function taskQuestion(db: DbPool, job: Job, recipient: Recipient) {
     .innerJoin(tasks, eq(tasks.workroomConversationId, messages.conversationId))
     .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId)).innerJoin(root, isRootOfConversation)
     .where(and(currentJob(job, recipient.id), eq(tasks.waitingEventId, job.eventId),
-      eq(tasks.status, "waiting"), inArray(tasks.waitingOn, ["approval", "answer"]), eq(tasks.waitingForId, recipient.id), visibleTo(recipient.id)));
+      eq(tasks.status, "waiting"), inArray(tasks.waitingOn, ["approval", "answer"]), eq(tasks.waitingForId, recipient.id), visibleTo(recipient.id),
+      sql`NOT ${putOffSql(recipient.id, tasks.workroomConversationId)}`));
   if (!current) return undefined;
   const ref = `T-${current.number}`;
   const content: Content = {
@@ -96,6 +99,8 @@ async function messageNews(db: DbPool, job: Job, recipient: Recipient, conversat
     .innerJoin(pushSubscriptions, eq(pushSubscriptions.id, pushDeliveries.subscriptionId))
     .innerJoin(webSessions, eq(webSessions.id, pushSubscriptions.sessionId)).where(currentJob(job, recipient.id));
   if (!current) return undefined;
+  const [putOff] = await db.select({ yes: putOffSql(recipient.id, conversationId) }).from(sql`(SELECT 1) AS one`);
+  if (putOff?.yes === true) return undefined;
   const newest = await newestNeedingMessage(db, recipient, conversationId);
   if (!newest) return undefined;
   const [news] = await db.select({
@@ -212,7 +217,11 @@ export async function deliverNextPush(db: DbPool, request: typeof fetch = fetch)
   return true;
 }
 
-export function startPushDelivery(db: DbPool) {
+/**
+ * Runs the queue every 3 seconds; each pass first brings back what people put off that came due, queueing its push
+ * (inbox/later.ts), and tells `onLaterReturned` whose pages to look again.
+ */
+export function startPushDelivery(db: DbPool, { onLaterReturned }: { readonly onLaterReturned?: (actorIds: readonly string[]) => void } = {}) {
   let stopped = false;
   let pending: Promise<void> | undefined;
   let prunedAt = 0;
@@ -223,6 +232,8 @@ export function startPushDelivery(db: DbPool) {
         prunedAt = Date.now();
         await prunePushOutcomes(db);
       }
+      const returned = await returnDueLater(db);
+      if (returned.length > 0) onLaterReturned?.([...new Set(returned.map((row) => row.actorId))]);
       while (await deliverNextPush(db)) {
         if (stopped) break;
       }

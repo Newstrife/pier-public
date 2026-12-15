@@ -598,7 +598,7 @@ export function sidebarFooterPlaces(options: {
       href: MANAGE_HASH,
       sigil: "manage",
       label: "Manage",
-      open: place?.kind === "manage" || place?.kind === "manage_usage" || place?.kind === "agent_review",
+      open: place?.kind === "manage" || place?.kind === "manage_usage",
     },
     { kind: "settings", href: SETTINGS_HASH, sigil: "settings", label: "Settings", open: place?.kind === "settings" },
   ];
@@ -694,7 +694,6 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
     case "settings":
     case "manage":
     case "manage_usage":
-    case "agent_review":
       return "more";
     case "conversation":
     // Phones reach search from the Channels list's filter.

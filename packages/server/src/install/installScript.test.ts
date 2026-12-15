@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { Hono } from "hono";
@@ -61,7 +61,7 @@ describe("the install script", () => {
   });
 
   it("says, before it changes anything, that there is no package, or one too old for it", async () => {
-    expect(installUnavailable(undefined)).toMatch(/offers no runner package.*Quick start/);
+    expect(installUnavailable(undefined)).toMatch(/offers no runner package\. Build its image with docker compose up --build.*Running a computer from a checkout/);
     expect(installUnavailable(offered(false, "0.1.0"))).toMatch(/runner package 0\.1\.0, which this script cannot install.*by hand/);
     expect(installUnavailable(offered(true))).toBeUndefined();
 
@@ -81,6 +81,28 @@ describe("the install script", () => {
       expect(result.code, server).toBe(1);
       expect(result.stderr, server).toContain("is not the address of a Pier server");
     }
+  });
+
+  it("stops before pairing when this user's service runs a daemon this home has no login for", async () => {
+    const script = renderInstallScript(offered(true));
+    const service =
+      process.platform === "darwin"
+        ? join(scratch, "Library", "LaunchAgents", "com.rubycatco.pier.daemon.plist")
+        : join(scratch, ".config", "systemd", "user", "pier-daemon.service");
+    await mkdir(dirname(service), { recursive: true });
+    await writeFile(service, "written by another home's install\n");
+
+    const result = await pipeToSh(script, "https://pier.example");
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`pier install: This user runs a Pier daemon already (${service})`);
+    expect(result.stdout).toBe("");
+    expect(await readFile(service, "utf8")).toBe("written by another home's install\n");
+  });
+
+  it("ends no variable name against a character outside ASCII, which macOS's sh in the C locale reads as part of it", () => {
+    // `$home…` is `${home\xe2}` there: unbound, and the script stops (T-712).
+    expect(renderInstallScript(offered(true))).not.toMatch(/\$[A-Za-z_]\w*[^\p{ASCII}]/u);
   });
 
   it("refuses a value that could end its quotes", () => {

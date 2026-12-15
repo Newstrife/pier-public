@@ -29,6 +29,9 @@ beforeEach(async () => {
 function accountsWith({ waitMs = 1_000 } = {}) {
   const sent: RuntimeAccountRequestFrame[] = [];
   const switched: string[] = [];
+  const moved: string[] = [];
+  /** Set by a test while a limit reset is being spent on the computer. */
+  const spending = { now: false };
   let finishSwitch: (() => void) | undefined;
   const accounts = createRuntimeAccounts({
     db: database.db,
@@ -42,28 +45,35 @@ function accountsWith({ waitMs = 1_000 } = {}) {
         switched.push(`${runnerId}/${runtime}`);
         finishSwitch = resolve;
       }),
+    onMoved: async (_runnerId, runtime) => {
+      moved.push(runtime);
+      // As dropping the old account's usage read does, before the owner is answered.
+      await new Promise((resolve) => setImmediate(resolve));
+      moved.push(`${runtime} dropped`);
+    },
+    resetBeingSpent: () => spending.now,
     waitMs,
   });
   accounts.ready(workspace.runnerId, [RUNTIME_ACCOUNTS_FEATURE]);
   const owner = person(workspace.ownerId, "owner");
   const reply = (frame: RuntimeAccountRequestFrame, outcome: RuntimeAccountResultFrame["outcome"], extra: Partial<RuntimeAccountResultFrame> = {}) =>
-    accounts.answered(workspace.runnerId, { type: "runtime:account_result", request_id: frame.request_id, runtime: "claude", outcome, accounts: ACCOUNTS, ...extra });
+    accounts.answered(workspace.runnerId, { type: "runtime:account_result", request_id: frame.request_id, runtime: frame.runtime, outcome, accounts: ACCOUNTS, ...extra });
   const nextFrame = async (): Promise<RuntimeAccountRequestFrame> => {
     while (sent.length === 0) await new Promise((resolve) => setImmediate(resolve));
     return sent.shift() as RuntimeAccountRequestFrame;
   };
-  return { accounts, owner, sent, switched, reply, nextFrame, finish: () => finishSwitch?.() };
+  return { accounts, owner, sent, switched, moved, spending, reply, nextFrame, finish: () => finishSwitch?.() };
 }
 
 describe("a computer's Claude accounts (T-649)", () => {
-  it("are listed and switched for the owner only, of Claude only, on a daemon that understands it", async () => {
+  it("are listed and switched for the owner only, of the runtimes Pier switches only, on a daemon that understands it", async () => {
     const { accounts, owner } = accountsWith();
     await expect(accounts.list(person(workspace.ownerId, "member"), workspace.runnerId, "claude")).rejects.toBeInstanceOf(ForbiddenError);
     await expect(accounts.list({ ...owner, kind: "agent" }, workspace.runnerId, "claude")).rejects.toBeInstanceOf(ForbiddenError);
     await expect(accounts.switchTo(person(workspace.ownerId, "admin"), workspace.runnerId, "claude", { account: "bob@example.com" })).rejects.toBeInstanceOf(
       ForbiddenError,
     );
-    await expect(accounts.list(owner, workspace.runnerId, "codex")).rejects.toBeInstanceOf(InvalidRequestError);
+    await expect(accounts.list(owner, workspace.runnerId, "antigravity")).rejects.toBeInstanceOf(InvalidRequestError);
 
     accounts.ready(workspace.runnerId, ["task_prs"]);
     await expect(accounts.list(owner, workspace.runnerId, "claude")).rejects.toThrow(/older than this server/);
@@ -137,5 +147,84 @@ describe("a computer's Claude accounts (T-649)", () => {
     finish();
     expect((await switching).outcome).toBe("switched");
     expect(switched).toHaveLength(1);
+  });
+
+  it("does the same for Codex, in Codex's name, and ends only Codex's waits (T-749)", async () => {
+    const { accounts, owner, reply, nextFrame, switched, finish } = accountsWith();
+    const listing = accounts.list(owner, workspace.runnerId, "codex");
+    const listFrame = await nextFrame();
+    expect(listFrame).toMatchObject({ type: "runtime:account_request", runtime: "codex" });
+    reply(listFrame, "listed");
+    expect(await listing).toMatchObject({ runtime: "codex", outcome: "listed", accounts: ACCOUNTS });
+
+    const switching = accounts.switchTo(owner, workspace.runnerId, "codex", { account: "bob@example.com · Keel" });
+    reply(await nextFrame(), "switched", { from: "ada@example.com" });
+    expect(switched).toEqual([`${workspace.runnerId}/codex`]);
+    finish();
+    expect(await switching).toMatchObject({ runtime: "codex", outcome: "switched", message: expect.stringMatching(/^Codex is signed in to this account now\. New Codex sessions/) });
+
+    const again = accounts.switchTo(owner, workspace.runnerId, "codex", { account: "bob@example.com · Keel" });
+    reply(await nextFrame(), "same");
+    expect((await again).message).toBe("Codex was already signed in to this account. Nothing changed.");
+  });
+
+  it("says to update a daemon that knows the frames but not the runtime (T-749)", async () => {
+    const { accounts, owner, reply, nextFrame, switched } = accountsWith();
+    const switching = accounts.switchTo(owner, workspace.runnerId, "codex", { account: "bob@example.com · Keel" });
+    reply(await nextFrame(), "unsupported", { accounts: undefined, reason: "Pier lists and switches the accounts of claude only." });
+    expect(await switching).toMatchObject({ outcome: "unsupported", accounts: [], message: expect.stringMatching(/older than this server and cannot switch Codex accounts: update it/) });
+    expect(switched).toEqual([]);
+  });
+
+  it("ignores an answer that names another runtime than was asked, and answers a list lost to a disconnection in its own runtime's name (T-749)", async () => {
+    const { accounts, owner, reply, nextFrame, switched, moved, finish } = accountsWith();
+    const switching = accounts.switchTo(owner, workspace.runnerId, "codex", { account: "bob@example.com · Keel" });
+    const frame = await nextFrame();
+    accounts.answered(workspace.runnerId, { type: "runtime:account_result", request_id: frame.request_id, runtime: "claude", outcome: "switched", accounts: ACCOUNTS });
+    accounts.answered("00000000-0000-4000-8000-000000000000", { type: "runtime:account_result", request_id: frame.request_id, runtime: "codex", outcome: "switched" });
+    expect(switched).toEqual([]);
+    expect(moved).toEqual([]);
+    reply(frame, "switched");
+    finish();
+    expect((await switching).outcome).toBe("switched");
+    expect(switched).toEqual([`${workspace.runnerId}/codex`]);
+
+    const listing = accounts.list(owner, workspace.runnerId, "codex");
+    await nextFrame();
+    accounts.disconnected(workspace.runnerId);
+    expect(await listing).toMatchObject({ runtime: "codex", outcome: "unavailable", message: expect.stringContaining("disconnected") });
+  });
+
+  it("keeps a switch and a limit reset of one runtime apart (T-749)", async () => {
+    const { accounts, owner, reply, nextFrame, sent, moved, spending, finish } = accountsWith({ waitMs: 50 });
+    spending.now = true;
+    await expect(accounts.switchTo(owner, workspace.runnerId, "codex", { account: "bob@example.com · Keel" })).rejects.toThrow(/A Codex limit reset is being spent/);
+    expect(sent).toEqual([]);
+    spending.now = false;
+
+    expect(accounts.switching(workspace.runnerId, "codex")).toBe(false);
+    // Told that the sign-in changed or may have, so that an attempt to spend a reset made before is not asked again.
+    for (const [outcome, tells] of [["same", false], ["failed", false], ["lapsed", false], ["unknown", true], ["switched", true]] as const) {
+      moved.length = 0;
+      const asked = accounts.switchTo(owner, workspace.runnerId, "codex", { account: "bob@example.com · Keel" });
+      const frame = await nextFrame();
+      expect(accounts.switching(workspace.runnerId, "codex")).toBe(true);
+      expect(accounts.switching(workspace.runnerId, "claude")).toBe(false);
+      reply(frame, outcome);
+      expect(moved).toEqual(tells ? ["codex"] : []);
+      finish();
+      await asked;
+      // The owner is answered only once the usage read of the account before is dropped.
+      expect(moved).toEqual(tells ? ["codex", "codex dropped"] : []);
+      expect(accounts.switching(workspace.runnerId, "codex")).toBe(false);
+    }
+
+    // A daemon that does not answer may have switched.
+    moved.length = 0;
+    expect((await accounts.switchTo(owner, workspace.runnerId, "codex", { account: "bob@example.com · Keel" })).outcome).toBe("unknown");
+    expect(moved).toEqual(["codex", "codex dropped"]);
+    moved.length = 0;
+    expect((await accounts.list(owner, workspace.runnerId, "codex")).outcome).toBe("unavailable");
+    expect(moved).toEqual([]);
   });
 });

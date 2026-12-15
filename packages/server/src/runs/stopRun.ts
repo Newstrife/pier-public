@@ -23,7 +23,7 @@ import { acknowledgeDeliveries, endRun, type EndedRun } from "./runLifecycle.ts"
 
 export async function stopRunAsked(tx: DbTx, actor: Actor, runId: string, now = new Date()): Promise<EndedRun> {
   // The person Pier serves, whichever machine the Run is on: never an agent.
-  if (!isOwner(actor)) throw new ForbiddenError("Only a person can stop a Run.");
+  if (!isOwner(actor)) throw new ForbiddenError("Only the owner can stop a Run. To have one stopped, ask the owner: pier manual owner says how.");
   if (!isUuid(runId)) throw new RunNotFoundError(runId);
   const [run] = await tx
     .select({ id: runs.id })

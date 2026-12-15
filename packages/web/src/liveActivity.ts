@@ -6,6 +6,7 @@ import {
   activityWithRequests,
   describeActivityRow,
   flattenActivityPages,
+  putOff,
   type ActivityChip,
   type ActivityKindFilter,
   type ActivityRowView,
@@ -74,9 +75,9 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
   // The Board's cards lend a Task its live chips. Only a request is listed whatever its read state; any other
   // Task comes in through the history, or by being unread when it is older than the loaded pages (T-547). One
   // still open beside the list stays, so answering an old request does not pull its row out from under the reader.
-  for (const { id: group, cards } of arrangeBoard({ ...work, closed: [] })) {
+  for (const { id: group, cards, later = [] } of arrangeBoard({ ...work, closed: [] })) {
     if (group === "closed") continue;
-    for (const card of cards) {
+    for (const card of [...cards, ...later]) {
       const { task } = card;
       const id = task.workroom_conversation_id;
       const loaded = entries.get(id);
@@ -94,8 +95,16 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
       // A question outranks a mention in the same Task: the row is the question's, and opens the Task (T-585).
       const row = describe(request === undefined ? entry : { ...entry, needs_me_message: undefined });
       // A Task not waiting on the reader still waits on them while a mention of them in it is unread.
-      const waiting = group === "requests" || row.group === "requests";
-      rows.set(id, { ...row, group: waiting ? "requests" : undefined, request, chips: taskChips(card, row, now, zone) });
+      const waiting = group === "requests" || row.group === "requests" || row.group === "later";
+      const laterTarget = { conversationId: id, waitingEventId: task.waiting_event_id, seq: entry.needs_me_message?.seq };
+      const shown = { ...row, request, chips: taskChips(card, row, now, zone) };
+      // Put off by the reader, as the Task says (T-687); a mention alone is put off as its row says.
+      const until = card.later ?? (group === "requests" ? undefined : row.later);
+      rows.set(id, !waiting
+        ? { ...shown, group: undefined }
+        : until !== undefined
+          ? putOff({ ...shown, needsMyAction: true }, until, laterTarget)
+          : { ...shown, group: "requests", needsMyAction: true, highlighted: true, later: undefined, laterTarget });
     }
   }
 

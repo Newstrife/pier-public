@@ -169,8 +169,8 @@ describeWeb("Today", () => {
       await agents.evaluate((element) => element.scrollIntoView({ block: "center" }));
       const offset = await agents.evaluate((element) => element.getBoundingClientRect().top);
       expect(offset).toBeLessThan(550);
-      await agents.getByRole("link", { name: "Agent review" }).tap();
-      await page.getByRole("button", { name: "Review @" + web.workspace.agent.handle }).waitFor();
+      await agents.getByRole("link", { name: "Token usage" }).tap();
+      await page.getByRole("region", { name: "Token usage" }).getByText("Total tokens").waitFor();
       await page.goBack();
       await agents.waitFor();
       // WebKit can round the scroll position by a CSS pixel when restoring the phone layout.

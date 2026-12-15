@@ -231,6 +231,7 @@ export function MobileConversationList({
   const [filterQuery, setFilterQuery] = useState("");
   const composition = useCompositionTracker();
   const [reordering, setReordering] = useState(false);
+  const [dmsUnfolded, setDmsUnfolded] = useState(false);
 
   useEffect(() => {
     if (hiddenBehindPlace && filterQuery !== "") {
@@ -473,12 +474,13 @@ export function MobileConversationList({
             )}
 
             {model.directMessages.length > 0 && (
+              // Folded until opened (T-693): the ones with something new are in Active above.
               <SidebarSection
                 id="dms"
                 count={model.directMessages.length}
-                collapsed={collapsed.dms}
+                collapsed={!dmsUnfolded}
                 summary={summarizeCollapsedSection(model.directMessages)}
-                onToggle={onToggleSection}
+                onToggle={() => setDmsUnfolded((on) => !on)}
               >
                 <ul data-mobile-dm-grid="" className="grid grid-cols-2 min-[360px]:grid-cols-3">
                   {model.directMessages.map((item) => (

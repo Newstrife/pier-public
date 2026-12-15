@@ -38,6 +38,19 @@ export function weeklyQuota(record: CachedRuntimeUsageDto | undefined, nowMs: nu
   };
 }
 
+/**
+ * Why a runtime shows no weekly quota, in words rather than a dash: never read, read but with no account-wide
+ * weekly window, or read before a reset (or over a week ago) so that what it said no longer holds.
+ */
+export function quotaGap(record: CachedRuntimeUsageDto | undefined, nowMs: number): string | undefined {
+  if (!record) return "Not read yet";
+  if (weeklyQuota(record, nowMs)) return undefined;
+  return accountWeek(record.windows) ? "Reset since read" : "No weekly limit";
+}
+
+/** A reading older than this is marked as old: its value is shown dimmed, with how long ago it was read. */
+export const QUOTA_STALE_MS = 3_600_000;
+
 const compact = (text: string) => text.replace(/ min\b/g, "m").replace(/ ([dh])\b/g, "$1");
 
 /** Count active turns per agent, including conversations. Only Task turns enter the Task fraction. */
@@ -63,6 +76,7 @@ export function comparisonRows(
     const available = installed.includes(runtime);
     const record = available ? usage.find((item) => item.runner_id === runner.id && item.runtime === runtime) : undefined;
     const quota = weeklyQuota(record, nowMs);
+    const readMs = record ? nowMs - Date.parse(record.read_at) : 0;
     const counts = group?.counts;
     const showSlots = groups !== undefined && ((runner.accepts_work && available) || Boolean(counts?.atWorkTotal));
     const used = counts?.atWorkTasks ?? 0;
@@ -74,8 +88,10 @@ export function comparisonRows(
       primary,
       important: primary || Boolean(quota || group?.atWork.length || group?.queued.length || group?.limit),
       quota,
+      gap: available ? quotaGap(record, nowMs) : undefined,
       failed: record?.refresh_failed,
       age: record && compact(readAgo(record.read_at, new Date(nowMs))),
+      stale: readMs >= QUOTA_STALE_MS,
       slots: showSlots ? {
         used, cap,
         ratio: cap ? Math.min(used / cap, 1) : 0,
@@ -85,4 +101,54 @@ export function comparisonRows(
   });
   const visible = rows.some((row) => row.important) ? rows.filter((row) => row.important) : rows;
   return visible.toSorted((a, b) => Number(b.primary) - Number(a.primary) || a.label.localeCompare(b.label));
+}
+
+const resetsIn = (reset: string) => (reset === "—" ? undefined : `Resets in ${reset}`);
+
+export interface ComputerAttention {
+  readonly key: string;
+  readonly text: string;
+  /** `rose` when agents are held back now, `amber` when something runs low, `neutral` for an update to make. */
+  readonly tone: "rose" | "amber" | "neutral";
+  readonly title?: string | undefined;
+}
+
+/**
+ * What on one computer asks for the owner's hand, most pressing first, so the list can say it at the top of the
+ * card: a weekly quota used up or running low, memory or disk running low, a daemon older than the server.
+ * Readings from a computer that is offline are left out: its status says so already.
+ */
+export function computerAttention({
+  online,
+  rows,
+  machine,
+  daemonChanges,
+}: {
+  readonly online: boolean;
+  readonly rows: readonly Pick<ReturnType<typeof comparisonRows>[number], "runtime" | "label" | "quota">[];
+  readonly machine: readonly { readonly kind: "memory" | "disk"; readonly low: boolean; readonly usedRatio: number; readonly title: string }[];
+  readonly daemonChanges: number;
+}): ComputerAttention[] {
+  if (!online) return [];
+  const items: ComputerAttention[] = [];
+  for (const { runtime, label, quota } of rows) {
+    if (quota?.level === "full") items.push({ key: `quota-${runtime}`, text: `${label} weekly quota used up`, tone: "rose", title: resetsIn(quota.reset) });
+  }
+  for (const { runtime, label, quota } of rows) {
+    if (quota?.level === "high") items.push({ key: `quota-${runtime}`, text: `${label} ${quota.remaining} left this week`, tone: "amber", title: resetsIn(quota.reset) });
+  }
+  for (const item of machine) {
+    if (!item.low) continue;
+    const used = `${Math.round(item.usedRatio * 100)}%`;
+    items.push({ key: item.kind, text: item.kind === "disk" ? `Disk ${used} full` : `Memory ${used} used`, tone: "amber", title: item.title });
+  }
+  if (daemonChanges > 0) {
+    items.push({
+      key: "daemon",
+      text: "Daemon out of date",
+      tone: "neutral",
+      title: `${daemonChanges} agent ${daemonChanges === 1 ? "change" : "changes"} since it was built: run pier daemon upgrade on it.`,
+    });
+  }
+  return items;
 }

@@ -356,3 +356,48 @@ describe("a mention or message row says who wants the reader and opens at it (T-
     ]);
   });
 });
+
+describe("what the reader puts off waits under Later, out of what waits on them (T-687)", () => {
+  const until = "2026-12-12T14:25:00Z";
+  const asked: TaskDto = { ...task, waiting_for: "owner", waiting_for_kind: "human", waiting_on: "approval" };
+  const putOff: TaskDto = { ...asked, waiting_later_until: until };
+  const dm: InboxEntry = {
+    conversation: { id: "dm", kind: "dm", name: null, target: "@scout" }, unread: 2, unread_capped: false, mentioned: false,
+    needs_me: true, last_chat_at: "2026-12-12T13:00:00Z", needs_me_message: said(4, "Got a minute?", "2026-12-12T13:00:00Z", "scout"),
+  };
+
+  it("names what a Later on a waiting row puts off, as the reader sees it", () => {
+    const rows = rowsOf([asked], [dm]);
+    expect(rows.map((row) => [row.target, row.group, row.laterTarget])).toEqual([
+      [task.ref, "requests", { conversationId: "room", waitingEventId: "ask", seq: undefined }],
+      ["@scout", "requests", { conversationId: "dm", waitingEventId: undefined, seq: 4 }],
+    ]);
+  });
+
+  it("moves a put-off question and a put-off message under Later, the soonest back first, and counts neither", () => {
+    const rows = rowsOf([putOff], [{ ...dm, later_until: "2026-12-13T13:00:00Z" }]);
+    expect(rows.map((row) => [row.target, row.group, row.later, row.needsMyAction])).toEqual([
+      [task.ref, "later", until, false], ["@scout", "later", "2026-12-13T13:00:00Z", false],
+    ]);
+    expect(countRequests(rows, "all")).toBe(0);
+    // Still listed while only unread and waiting are shown; the message keeps its unread.
+    const shown = filterActivityRows(rows, { ...DEFAULT_ACTIVITY_FILTER, onlyRequests: true });
+    expect(groupActivityRows(shown, new Date(now)).map((group) => [group.label, group.rows.map((row) => row.target)])).toEqual([
+      ["Later", [task.ref, "@scout"]],
+    ]);
+    expect(rows.find((row) => row.target === "@scout")?.unread?.count).toBe(2);
+  });
+
+  it("goes by the Task over an older history page: a question no longer put off waits on the reader again", () => {
+    const rows = rowsOf([asked], [], [{ entries: [{ ...history, task: asked, later_until: until }] }]);
+    expect(rows.map((row) => [row.group, row.later])).toEqual([["requests", undefined]]);
+  });
+
+  it("folds put-off questions under the Board's Waiting on you, out of its cards and its count", () => {
+    const columns = arrangeBoard({ ...work, open: [putOff, { ...asked, id: "other", ref: "T-2", workroom_conversation_id: "room2" }], closed: [] });
+    const waitingOnYou = columns.find((column) => column.id === "requests");
+    expect(waitingOnYou?.cards.map((card) => card.task.ref)).toEqual(["T-2"]);
+    expect(waitingOnYou?.later?.map((card) => [card.task.ref, card.later])).toEqual([[task.ref, until]]);
+    expect(columns.find((column) => column.id === "waiting")?.cards).toEqual([]);
+  });
+});

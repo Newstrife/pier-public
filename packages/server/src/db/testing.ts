@@ -355,6 +355,11 @@ export async function setTaskMergedPrs(db: DbPool, taskNumber: number, prs: Task
  * it, such as `review:code:<head>:completed`.
  */
 export async function sayPrResult(db: DbPool, taskNumber: number, pr: string, key: string, head: string, content: string): Promise<void> {
+  await sayTaskEvent(db, taskNumber, content, { ...BY_SERVER, [PR_RESULT_KEY]: { pr, key, head, asked_at: new Date().toISOString() } });
+}
+
+/** An event in the workroom of `T-<number>` in its assignee's name, such as a wake it set or came back from. */
+export async function sayTaskEvent(db: DbPool, taskNumber: number, content: string, metadata: Record<string, unknown> = {}): Promise<void> {
   await db.transaction(async (tx) => {
     const [task] = await tx
       .select({ workroom: schema.tasks.workroomConversationId, assignee: schema.tasks.assigneeId })
@@ -366,7 +371,7 @@ export async function sayPrResult(db: DbPool, taskNumber: number, pr: string, ke
       senderId: task.assignee,
       kind: "event",
       content,
-      metadata: { ...BY_SERVER, [PR_RESULT_KEY]: { pr, key, head, asked_at: new Date().toISOString() } },
+      metadata,
       countsUnread: false,
       breaksFreshness: false,
     });

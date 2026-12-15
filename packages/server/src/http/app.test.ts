@@ -821,6 +821,31 @@ describe("who is here", () => {
     expect(actors.some((actor) => actor.id === workspace.agentId)).toBe(true);
   });
 
+  it("lets only the owner assign or reset a cat without changing the agent's work", async () => {
+    let changes = 0;
+    const client = apiClient(createApp({ db: database.db, isDraining: () => false, onActorsChanged: () => changes++ }));
+    const { owner, agent, agentId } = await seed();
+    const member = await human();
+    const path = `/api/agents/${agent.handle}`;
+    const body = { avatar_seed: "pier:calico" };
+    const current = async () => (await client.actors(owner)).body.actors.find((row) => row.id === agentId);
+    const before = await current();
+    for (const caller of [member, agent]) {
+      expect((await client.call(caller.token, "PATCH", path, { body })).status).toBe(403);
+    }
+    for (const avatar_seed of ["pier:yellow-hat", "unknown", ""]) {
+      expect((await client.call(owner.token, "PATCH", path, { body: { avatar_seed } })).status).toBe(400);
+    }
+    expect((await client.call(owner.token, "PATCH", `/api/agents/${owner.handle}`, { body })).status).toBe(400);
+    expect(changes).toBe(0);
+    expect((await client.call(owner.token, "PATCH", path, { body })).status).toBe(200);
+    expect(await current()).toEqual({ ...before, ...body });
+    expect(changes).toBe(1);
+    expect((await client.call(owner.token, "PATCH", path, { body: { avatar_seed: null } })).status).toBe(200);
+    expect(await current()).toEqual(before);
+    expect(changes).toBe(2);
+  });
+
   it("lets a signed-in person update and reset only their own avatar_seed, and notifies listeners", async () => {
     let actorChanges = 0;
     const trackedApi = apiClient(

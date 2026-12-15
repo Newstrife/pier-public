@@ -16,7 +16,7 @@ import {
 import { hashForDebug, hashForTarget } from "../routes.ts";
 import { formatFullDateTime } from "../time.ts";
 import { AgentTag, ALERT, Avatar, CHIP, formatTime, LINK, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
-import { messageOf, useChannels, useDisplayTimeZone, useDocs, useInbox, useRuns, useSession, useTasks } from "./session.ts";
+import { messageOf, useActors, useChannels, useDisplayTimeZone, useDocs, useInbox, useRuns, useSession, useTasks } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
 
 export interface MessageTraceTarget {
@@ -41,6 +41,7 @@ export interface MessageTracePaneProps {
  */
 export function MessageTracePane({ target, maximized, onToggleMaximize, onClose }: MessageTracePaneProps) {
   const { api } = useSession();
+  const actors = useActors().data?.actors;
   const channels = useChannels().data?.channels ?? [];
   const inbox = useInbox().data?.entries ?? [];
   const openTasks = useTasks("open").data?.tasks ?? [];
@@ -156,6 +157,7 @@ export function MessageTracePane({ target, maximized, onToggleMaximize, onClose 
               <AgentGroupSection
                 key={group.agentHandle ?? "__broadcast__"}
                 group={group}
+                portrait={actors?.find((actor) => actor.handle === group.agentHandle)?.avatar_seed}
                 highlightedId={highlightedId}
                 onHoverStep={setHighlightedId}
                 onJumpToStep={jumpToStep}
@@ -211,6 +213,7 @@ function EventSummary({
 }
 
 function AgentGroupSection({
+  portrait,
   group,
   highlightedId,
   onHoverStep,
@@ -218,6 +221,7 @@ function AgentGroupSection({
   registerStep,
 }: {
   readonly group: AgentTraceGroup;
+  readonly portrait: string | null | undefined;
   readonly highlightedId: string | undefined;
   onHoverStep(traceId: string | undefined): void;
   onJumpToStep(traceId: string): void;
@@ -232,7 +236,7 @@ function AgentGroupSection({
       <div className="flex flex-wrap items-center gap-2 border-b border-ink-200 px-3 py-2 dark:border-ink-800">
         {agentHandle !== null ? (
           <>
-            <Avatar handle={agentHandle} agent size="small" />
+            <Avatar handle={agentHandle} agent size="small" seed={portrait} />
             <span className="min-w-0 text-sm font-semibold break-words">@{agentHandle}</span>
             <AgentTag />
             {noticeOnly && <span className={`${CHIP} ${TONE.neutral}`}>Inbox notice only</span>}

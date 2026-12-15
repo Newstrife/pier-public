@@ -92,6 +92,15 @@ function UsageCard({
   const [refreshing, setRefreshing] = useState(false);
   // While a reset is being spent, a read would show the account as it was before.
   const [spending, setSpending] = useState(false);
+  // Counts the times the sign-in changed or may have: an attempt to spend a reset begun before is not retried on the
+  // account there is now, here or on the server (T-749).
+  const [signIn, setSignIn] = useState(0);
+  const moved = (): void => {
+    keepPendingResetKey(runner.id, runtime, undefined);
+    setSignIn((count) => count + 1);
+    // What was read may be of the account before, also when the switch could not be checked: it is read anew.
+    void queries.resetQueries({ queryKey }).then(updateSummary);
+  };
   const now = new Date(useNow(true, 30_000));
   const name = runtimeName(runtime);
 
@@ -134,7 +143,7 @@ function UsageCard({
       </header>
       {data?.usage.status === "available" && data.usage.account !== undefined && <p className={`wrap-anywhere ${NOTE}`}>{data.usage.account}</p>}
       {/* A switch: what was read of the old account is not shown again, and the new one is read on the next look. */}
-      {switchable && <RuntimeAccounts runner={runner} runtime={runtime} onSwitched={() => void queries.resetQueries({ queryKey }).then(updateSummary)} />}
+      {switchable && <RuntimeAccounts runner={runner} runtime={runtime} onMoved={moved} />}
       {limit !== undefined && Date.parse(limit.until) > now.getTime() && <LimitNotice limit={limit} className="mt-2" />}
 
       {data === undefined ? (
@@ -173,6 +182,7 @@ function UsageCard({
             </p>
           )}
           <LimitResets
+            key={signIn}
             runner={runner}
             runtime={runtime}
             data={data}

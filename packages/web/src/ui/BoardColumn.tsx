@@ -5,6 +5,8 @@ import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { ICON_BUTTON_SM } from "./bits.tsx";
 import { BoardIcon } from "./BoardIcon.tsx";
 import { Card } from "./BoardCard.tsx";
+import { LaterBackSlot, LaterFoldSlot } from "./LazyLater.tsx";
+import { hashForTarget, isPlainLeftClick } from "../routes.ts";
 import { boardColumnClasses, boardColumnLayout } from "./boardColumnClasses.ts";
 
 const ICON_TONE: Record<BoardColumnId, string> = {
@@ -71,7 +73,9 @@ export function Column({
 }) {
   const titleId = `board-column-${column.id}`;
   const empty = column.cards.length === 0;
-  const layout = boardColumnLayout({ id: column.id, singleColumn, empty: empty && !onFold && !keepPlace, hasNote: note !== undefined });
+  // A column holding put-off items keeps its width, so its Later fold has room.
+  const holdsLater = (column.later?.length ?? 0) > 0;
+  const layout = boardColumnLayout({ id: column.id, singleColumn, empty: empty && !onFold && !keepPlace && !holdsLater, hasNote: note !== undefined });
   const classes = boardColumnClasses(layout, column.id, stacked, empty);
   const requests = column.id === "requests";
   return (
@@ -145,6 +149,30 @@ export function Column({
           </li>
         )}
       </ul>
+      {holdsLater && column.later !== undefined && (
+        <LaterFoldSlot count={column.later.length} className="mt-2 shrink-0">
+          <ul aria-label="Later" className="mt-1 max-h-60 divide-y divide-ink-200/75 overflow-y-auto rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900">
+            {column.later.map(({ task, later }) => (
+              <li key={task.id} data-later-target={task.ref} className="flex items-center gap-2 px-2.5 py-1.5">
+                <a
+                  href={hashForTarget(task.ref)}
+                  title={task.title}
+                  onClick={(event) => {
+                    if (!isPlainLeftClick(event)) return;
+                    event.preventDefault();
+                    onSelectCard(task.ref);
+                  }}
+                  className="flex min-w-0 flex-1 items-baseline gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-signal-500"
+                >
+                  <span className="shrink-0 font-mono text-[11px] text-ink-500 dark:text-ink-400">{task.ref}</span>
+                  <span className="min-w-0 truncate text-[13px] text-ink-700 dark:text-ink-200">{task.title}</span>
+                </a>
+                {later !== undefined && <LaterBackSlot conversationId={task.workroom_conversation_id} name={task.ref} until={later} now={now} />}
+              </li>
+            ))}
+          </ul>
+        </LaterFoldSlot>
+      )}
       {note !== undefined && <p className="shrink-0 px-2 pt-2 text-xs text-ink-500 dark:text-ink-300">{note}</p>}
     </section>
   );

@@ -18,6 +18,8 @@ import {
   type DocContentResponse,
   type DocEditRefusedDetails,
   type DocPublicationStateResponse,
+  type PublicDocRefDto,
+  type PublicLinkingPageDto,
   type DocSettledDetails,
   type DocDto,
   type DocResponse,
@@ -55,6 +57,7 @@ import {
   withNotWoken,
 } from "./format.ts";
 import { formatDocs } from "./docList.ts";
+import { formatTaskViews, readTaskViews } from "./taskViews.ts";
 
 export const DOC_HELP = `Usage: pier doc <command> [options]
 
@@ -68,7 +71,8 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
                                    (with a folder: only that folder and the folders under it)
       --home <target>              only those whose Home is this channel or direct conversation
       --archived                   only archived ones
-  show <D-n>                     A Doc's text as it is now, and its open comments
+  show <D-n>                     A Doc's text as it is now, its open comments, and the Tasks each
+                                 pier-view block in it selects (pier manual task-views)
       --blame                      who last changed each block, and in which version
       --outline                    only its opening and its numbered sections
       --section <n|heading>        only that section, its subsections included, as written
@@ -240,10 +244,10 @@ async function showOne({ client, show }: DocContext, args: string[]): Promise<nu
   const path = docPath(positionals[0]);
   const doc = await client.get<DocContentResponse>(path);
   if (!values.outline && values.section === undefined) {
-    const { comments } = await client.get<DocCommentsResponse>(`${path}/comments`);
-    show({ ...doc, comments }, (response) => {
+    const [{ comments }, views] = await Promise.all([client.get<DocCommentsResponse>(`${path}/comments`), readTaskViews(client, doc.content)]);
+    show({ ...doc, comments, ...(views.length === 0 ? {} : { views }) }, (response) => {
       const open = formatComments(response.comments, { openOnly: true });
-      return open === "" ? formatDoc(response, values.blame) : `${formatDoc(response, values.blame)}\n\n${open}`;
+      return [formatDoc(response, values.blame), open, formatTaskViews(views)].filter((part) => part !== "").join("\n\n");
     });
     return EXIT.done;
   }
@@ -259,8 +263,10 @@ async function showOne({ client, show }: DocContext, args: string[]): Promise<nu
   const found = findSection(structure, name);
   if (found.found === null) throw new UsageError(formatSectionNotFound(doc.doc.ref, name, doc.content, found.candidates));
   const section = found.found;
-  show({ doc: doc.doc, section, text: sectionText(doc.content, section), open_comment_threads: threads }, () =>
-    formatDocSection(doc, section, values.blame, threads),
+  const text = sectionText(doc.content, section);
+  const views = await readTaskViews(client, text, doc.content.slice(0, section.start).split("\n").length);
+  show({ doc: doc.doc, section, text, open_comment_threads: threads, ...(views.length === 0 ? {} : { views }) }, () =>
+    [formatDocSection(doc, section, values.blame, threads), formatTaskViews(views)].filter((part) => part !== "").join("\n\n"),
   );
   return EXIT.done;
 }
@@ -469,6 +475,14 @@ function formatPublicationState(state: DocPublicationStateResponse, includeHtml:
         (state.public_link.path === null ? "" : `  ${state.public_link.path}`)
       : "  live     none",
   ];
+  // The live public pages that name this Doc and so link to it once it is published (T-702); a server before it sends none.
+  const linkedFrom = (state as { readonly linked_from?: readonly PublicLinkingPageDto[] }).linked_from;
+  if (linkedFrom !== undefined) {
+    lines.push(
+      `  linked from  ${linkedFrom.length === 0 ? "no live public page you can see" : linkedFrom.map((page) => `${page.ref} “${page.title}”`).join(", ")}`,
+      "    (anyone who can open a public page that names this Doc can open it from there, also after it is revoked and published again)",
+    );
+  }
   if (state.draft === null) {
     lines.push("  draft    none");
     return lines.join("\n");
@@ -490,6 +504,14 @@ function formatPublicationState(state: DocPublicationStateResponse, includeHtml:
     lines.push(
       `  degraded  ${draft.preflight.degraded_links.length} link(s), ${draft.preflight.degraded_images.length} image(s) rendered as text`,
     );
+  }
+  // What each Doc reference becomes on the public page now (T-702); a server before it sends none.
+  const docRefs: readonly PublicDocRefDto[] = (draft as { readonly doc_refs?: readonly PublicDocRefDto[] }).doc_refs ?? [];
+  if (docRefs.length > 0) {
+    lines.push(`  doc refs  ${docRefs.filter((each) => each.title !== null).length} of ${docRefs.length} link to a live public page`);
+    for (const each of docRefs) {
+      lines.push(`    ${each.ref}${each.line === null ? "" : ` (L${each.line})`} → ${each.title === null ? "[unavailable]" : `“${each.title}”`}`);
+    }
   }
   return lines.join("\n");
 }

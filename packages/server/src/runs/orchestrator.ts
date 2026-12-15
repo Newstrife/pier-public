@@ -34,6 +34,7 @@ import {
   type MessageDto,
   type RunEventFrame,
   type RunnerDrainingFrame,
+  type RunnerDrainFrame,
   type RunnerPauseDto,
   type RunnerReadyFrame,
   type RunReceivedFrame,
@@ -61,6 +62,7 @@ import { composeDelivery, type Delivery } from "./composeDelivery.ts";
 import { slotCounter } from "./runnerConfig.ts";
 import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivity.ts";
 import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
+import { announceInterrupt, interruptForUpgrade, runnerNameOf, type Announced, type InterruptRefusal, type Interrupted, type PausedRunner } from "./upgradeInterrupt.ts";
 import { createWaitingWakesRegistry, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
 import { createTraceRecorder, forgetOldTraces, sourcesHandedTo, type TraceEntry, type Wait } from "./wakeTraces.ts";
 import {
@@ -171,12 +173,21 @@ export interface OrchestratorOptions {
 type OrchestratorFrame =
   | RunnerReadyFrame
   | RunnerDrainingFrame
+  | RunnerDrainFrame
   | RunEventFrame
   | RunReceivedFrame
   | RunTurnStartFrame
   | RunTurnEndFrame
   | RunStoppedFrame
   | WorkspaceSettledFrame;
+
+/** What a paused runner's daemon last said keeps it from coming to rest (`runner:drain`). */
+export interface RunnerDrain {
+  readonly pauseId: string;
+  readonly busy: RunnerDrainFrame["busy"];
+  readonly quiet: boolean;
+  readonly reportedAt: Date;
+}
 
 export interface Orchestrator {
   handleFrame(runnerId: string, frame: OrchestratorFrame): Promise<void>;
@@ -196,6 +207,12 @@ export interface Orchestrator {
   changePauseInOrder<T>(work: () => Promise<{ readonly value: T; readonly pause?: PauseChange | undefined }>): Promise<T>;
   /** Whether the runner is given work now: its daemon is connected and ready, speaks a protocol of the server's, and is neither shutting down nor paused. */
   acceptsWork(runnerId: string): boolean;
+  /** While the runner is paused, which Runs its daemon last said keep it from coming to rest; undefined when it has not said. */
+  drainOf(runnerId: string): RunnerDrain | undefined;
+  /** For the upgrade that paused the runner: announces that its busy Task Runs are stopped after `minutes` (upgradeInterrupt.ts). */
+  announceUpgradeInterrupt(runnerId: string, pauseId: string, minutes: number): Promise<Announced | { readonly kind: InterruptRefusal }>;
+  /** For the upgrade that paused the runner: stops the announced Runs that are due, all or none (upgradeInterrupt.ts). */
+  interruptForUpgrade(runnerId: string, pauseId: string): Promise<Interrupted | { readonly kind: InterruptRefusal }>;
   /** The runner's runtime was switched to another account (runtimeAccounts.ts): its old account's waits end, in order with its frames. */
   accountSwitched(runnerId: string, runtime: string): Promise<void>;
   /** Only daemons that report a default can apply the owner's idle limit. */
@@ -345,7 +362,8 @@ export function createOrchestrator({
    * Runners whose daemon has said `runner:ready` on its current connection: whether it said it is shutting down
    * (`runner:draining`), whether it speaks a protocol version of the server's, and its pause (runnerPause.ts).
    */
-  const readyRunners = new Map<string, { draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; mcpEntry: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean }>();
+  // `drain`: its daemon's last `runner:drain` for the pause it is under now, on this connection (T-737).
+  const readyRunners = new Map<string, { draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; mcpEntry: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined }>();
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let passWaiting = false;
@@ -365,12 +383,18 @@ export function createOrchestrator({
   const pauseChanged = (change: PauseChange): void => {
     const runner = readyRunners.get(change.runnerId);
     if (change.kind === "paused") {
-      if (runner !== undefined) runner.pause = change.pause;
+      if (runner !== undefined) {
+        if (runner.pause?.id !== change.pause.id) runner.drain = undefined;
+        runner.pause = change.pause;
+      }
       send(change.runnerId, { type: "runner:paused", pause: change.pause });
       onRunsChanged?.();
       return;
     }
-    if (runner !== undefined) runner.pause = undefined;
+    if (runner !== undefined) {
+      runner.pause = undefined;
+      runner.drain = undefined;
+    }
     send(change.runnerId, { type: "runner:resumed" });
     onRunsChanged?.();
     requestPassInBackground();
@@ -391,10 +415,20 @@ export function createOrchestrator({
   };
 
   const leaseFrom = (now: Date): Date => new Date(now.getTime() + config.leaseMs);
-  const acceptsRuns = (runnerId: string): boolean => {
+  /** The runner as an upgrade's request finds it: paused by that upgrade, with its daemon's report for that pause. */
+  const pausedForUpgrade = async (runnerId: string, pauseId: string): Promise<PausedRunner | InterruptRefusal> => {
     const runner = readyRunners.get(runnerId);
-    return runner !== undefined && !runner.draining && runner.speaks && runner.pauseKnown && runner.pause === undefined;
+    if (runner?.pause?.id !== pauseId || runner.pause.by !== "upgrade") return "not_paused";
+    if (runner.drain?.pauseId !== pauseId) return "no_report";
+    return { runnerId, runnerName: await runnerNameOf(db, runnerId), pauseId, busy: runner.drain.busy };
   };
+  /** Why the runner takes no work now, if it does not: paused while connected (and by whom), or away, shutting down and the like. */
+  const notTakingWork = (runnerId: string): WaitCause | undefined => {
+    const runner = readyRunners.get(runnerId);
+    if (runner === undefined || runner.draining || !runner.speaks || !runner.pauseKnown) return { reason: "runner_offline", runnerId };
+    return runner.pause === undefined ? undefined : { reason: "runner_paused", runnerId, by: runner.pause.by };
+  };
+  const acceptsRuns = (runnerId: string): boolean => notTakingWork(runnerId) === undefined;
 
   // --- One pass ---
 
@@ -534,13 +568,15 @@ export function createOrchestrator({
     // what agents say waits for the turn to end. Other conversations wait for their own Run.
     // A machine that is gone holds up all of it, this conversation too.
     if (here !== undefined) return deliverInto(run, agent, here, slots, { onlyFromHuman: true });
-    return acceptsRuns(run.runnerId) ? undefined : wait({ reason: "runner_offline", runnerId: run.runnerId });
+    const notTaking = notTakingWork(run.runnerId);
+    return notTaking === undefined ? undefined : wait(notTaking);
   }
 
   async function startRun(agent: Agent, need: Need, slots: ReturnType<typeof slotCounter>): Promise<Served> {
     const { runtime, defaultRunnerId: runnerId } = agent;
     if (runtime === null || runnerId === null) return wait({ reason: "no_runner" });
-    if (!acceptsRuns(runnerId)) return wait({ reason: "runner_offline", runnerId });
+    const notTaking = notTakingWork(runnerId);
+    if (notTaking !== undefined) return wait(notTaking);
     const now = config.now();
     if (agent.wakeBackoffUntil !== null && agent.wakeBackoffUntil > now) return wait({ reason: "backoff", until: agent.wakeBackoffUntil });
     const forTask = need.taskId !== null;
@@ -694,7 +730,8 @@ export function createOrchestrator({
     slots: ReturnType<typeof slotCounter>,
     options: { readonly onlyFromHuman?: boolean } = {},
   ): Promise<Served> {
-    if (!acceptsRuns(run.runnerId)) return wait({ reason: "runner_offline", runnerId: run.runnerId });
+    const notTaking = notTakingWork(run.runnerId);
+    if (notTaking !== undefined) return wait(notTaking);
     const conversationId = run.targetConversationId;
     // A new session is shown how the Task or the Doc stands, as the first one of a Run is.
     const deliveryFor = (sessionStart?: SessionStart) =>
@@ -1444,6 +1481,14 @@ export function createOrchestrator({
             if (runner !== undefined) runner.draining = true;
             break;
           }
+          case "runner:drain": {
+            // Only for the pause it is under now: one sent before it was lifted, or for another, says nothing.
+            const runner = readyRunners.get(runnerId);
+            if (runner?.pause?.id !== frame.pause_id) break;
+            runner.drain = { pauseId: frame.pause_id, busy: frame.busy, quiet: frame.quiet, reportedAt: config.now() };
+            onRunsChanged?.();
+            break;
+          }
           case "run:event":
             await runAlive(runnerId, frame);
             break;
@@ -1499,6 +1544,28 @@ export function createOrchestrator({
     },
 
     acceptsWork: acceptsRuns,
+    drainOf: (runnerId) => readyRunners.get(runnerId)?.drain,
+    announceUpgradeInterrupt(runnerId, pauseId, minutes) {
+      return inOrder(async () => {
+        const runner = await pausedForUpgrade(runnerId, pauseId);
+        if (typeof runner === "string") return { kind: runner };
+        return announceInterrupt(db, runner, new Date(config.now().getTime() + minutes * 60_000), (workroomId) => onConversationUpdated?.(workroomId));
+      });
+    },
+    interruptForUpgrade(runnerId, pauseId) {
+      return inOrder(async () => {
+        const runner = await pausedForUpgrade(runnerId, pauseId);
+        if (typeof runner === "string") return { kind: runner };
+        const ended: EndedRun[] = [];
+        const outcome = await interruptForUpgrade(db, runner, config.now(), { wakeDepthLimit: config.wakeDepthLimit, ended: (run) => ended.push(run), told: (id) => onConversationUpdated?.(id) });
+        for (const run of ended) {
+          runActivity.clear(run.id);
+          send(run.runnerId, { type: "run:stop", run_id: run.id, reason: "ended" });
+        }
+        if (ended.length > 0) onRunsChanged?.();
+        return outcome;
+      });
+    },
     accountSwitched(runnerId, runtime) {
       return inOrder(async () => {
         if (await db.transaction((tx) => clearLimit(tx, credentialKeyOf(runnerId, runtime)))) onRunsChanged?.();

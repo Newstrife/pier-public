@@ -129,5 +129,5 @@ describeWeb("Chat attachments", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 });

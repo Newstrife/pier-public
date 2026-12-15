@@ -106,7 +106,7 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
       await signIn(page);
       await page.goto(`${server.url}/#/d/${docRef}`);
       const article = page.getByRole("article", { name: `Text of ${docRef}` });
-      await expect.poll(async () => (await article.textContent()) ?? "").toContain("Initial paragraph");
+      await article.filter({ hasText: "Initial paragraph" }).waitFor();
 
       // Clean editor: Cancel exits immediately without confirmation or saving a draft.
       await page.getByRole("button", { name: /^Edit$/ }).click();

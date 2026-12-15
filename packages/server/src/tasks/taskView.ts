@@ -25,7 +25,7 @@ import {
 
 import { isRootOfConversation, messageVisibleTo, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversations, messages, runs, taskDecisions, taskDependencies, tasks, taskWorkspaces } from "../db/schema.ts";
+import { actors, conversations, messages, readStates, runs, taskDecisions, taskDependencies, tasks, taskWorkspaces } from "../db/schema.ts";
 import { TaskNotFoundError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { annotateMergedPrs, mergedPrsOf, type RuntimeRelease } from "../release.ts";
@@ -33,7 +33,7 @@ import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import { watchedPrsByRoom } from "./prWatch.ts";
 import { waitingActionDto } from "./waitingAction.ts";
-import { waitingOptionsOf, waitingQuestionsOf } from "./waitingOptions.ts";
+import { waitingOptionsOf, waitingQuestionsOf, waitingUrgentOf } from "./waitingOptions.ts";
 
 /** What the server keeps in memory about Runs and its own release build, shown on a Task beside what is stored. */
 export interface TaskLiveState {
@@ -55,6 +55,7 @@ const waitingBy = alias(actors, "waiting_by");
 const runAgent = alias(actors, "run_agent");
 const dependency = alias(tasks, "dependency");
 const waitingEvent = alias(messages, "waiting_event");
+const waitingForRead = alias(readStates, "waiting_for_read");
 
 /** A condition on `tasks` that picks the Task a reference names: `T-42` or its id. */
 export function namedBy(reference: string): SQL | undefined {
@@ -85,6 +86,9 @@ export async function findTasks(
       waitingSince: waitingEvent.createdAt,
       waitingBy: waitingBy.handle,
       waitingEventMetadata: waitingEvent.metadata,
+      // Whom it waits on put the question off (inbox/later.ts): anything they are asked anew brings it back.
+      waitingLaterUntil: sql<Date | null>`CASE WHEN ${tasks.status} = 'waiting' AND ${tasks.waitingOn} IN ('answer', 'approval')
+        AND ${waitingForRead.laterUntil} > now() THEN ${waitingForRead.laterUntil} END`.mapWith(waitingForRead.laterUntil),
       assignee: assignee.handle,
       createdBy: creator.handle,
       homeId: conversations.parentConversationId,
@@ -106,6 +110,10 @@ export async function findTasks(
     .leftJoin(waitingFor, eq(waitingFor.id, tasks.waitingForId))
     .leftJoin(waitingEvent, eq(waitingEvent.id, tasks.waitingEventId))
     .leftJoin(waitingBy, eq(waitingBy.id, waitingEvent.senderId))
+    .leftJoin(waitingForRead, and(
+      eq(waitingForRead.actorId, tasks.waitingForId), eq(waitingForRead.targetKind, "conv"),
+      eq(waitingForRead.targetId, tasks.workroomConversationId),
+    ))
     .where(and(where, visibleTo(actorId)))
     .orderBy(desc(tasks.taskNumber))
     .limit(limit);
@@ -138,9 +146,11 @@ export async function findTasks(
       waiting_event_id: row.waitingEventId,
       waiting_since: row.waitingSince?.toISOString() ?? null,
       waiting_by: row.waitingBy ?? null,
+      waiting_later_until: row.waitingLaterUntil?.toISOString() ?? null,
       waiting_options: waitingOptionsOf(row.waitingEventMetadata),
       waiting_questions: waitingQuestionsOf(row.waitingEventMetadata),
       waiting_action: row.status === "waiting" ? waitingActionDto(row.waitingEventMetadata) : null,
+      waiting_urgent: row.status === "waiting" ? waitingUrgentOf(row.waitingEventMetadata) : null,
       decisions: decisions.get(row.id) ?? [],
       assignee: row.assignee,
       created_by: row.createdBy,

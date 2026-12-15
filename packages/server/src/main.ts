@@ -6,10 +6,11 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { attachmentStoreFromEnv, StorageConfigError } from "./attachments/store.ts";
+import { githubWebhookSecretFromEnv } from "./github/webhook.ts";
 import { createMcpConnections, mcpConnectionsFromEnv } from "./mcp/connections.ts";
 import { setPassword } from "./auth/passwords.ts";
 import { addToChannel, createAgent, createChannel, createRunner, moveAgent, serverCommand } from "./admin.ts";
-import { AlreadyBootstrappedError, bootstrapWorkspace } from "./bootstrap.ts";
+import { AlreadyBootstrappedError, bootstrapOwner, bootstrapWorkspace } from "./bootstrap.ts";
 import { connectDatabase, type DbTx } from "./db/client.ts";
 import { migrateDatabase } from "./db/migrations.ts";
 import { InvalidRequestError } from "./errors.ts";
@@ -32,6 +33,12 @@ const USAGE = `Usage: pier-server <command>
                PIER_MCP_SENTRY_ORG, PIER_MCP_SENTRY_PROJECT and PIER_MCP_SENTRY_TOKEN, all three or none: the Sentry project
                agents may read through the server once the owner approves it, and the API token the server calls Sentry with.
                The token stays on the server; give it only the scopes that read that one project.
+               PIER_GITHUB_WEBHOOK_SECRET: the webhook secret of a GitHub App whose webhook URL is <this server>/api/github/webhook.
+               A signed delivery about a pull request makes the server ask the daemons how the Tasks' pull requests stand
+               within seconds instead of at the next 2-minute round. Without it the server takes no deliveries.
+               PIER_ASYNC_MESSAGE_COMMIT=1: sending, reading and marking read do not wait for the database to flush each commit
+               to disk, for a database whose disk stalls. A database crash can then lose messages the server already accepted:
+               docs/self-hosting.md, "A database whose disk stalls", before you set it.
                PIER_SLOW_OPERATION_MS (default 200): log HTTP requests and background ticks taking longer than this many milliseconds;
                a request_counts line each minute counts all of them, and the slow ones, per route.
                PIER_RUN_LEASE_SECONDS (default 600): a Run whose daemon reports nothing for this long is ended.
@@ -47,6 +54,8 @@ const USAGE = `Usage: pier-server <command>
                --owner <handle>  (default "owner")
                --agent <handle>  (default "agent")
                --runtime <name>  (default "claude")
+               --no-agent        only the owner and #general, with no runner: add computers, and agents
+                                 on them, in the web page (Manage)
   password <handle>
                Set a person's password for the web page; it signs them out everywhere.
                Asks for it twice at a terminal, otherwise reads it from standard input.
@@ -122,8 +131,10 @@ async function runServer(): Promise<void> {
     process.exit(1);
   }
   let mcp;
+  let githubWebhookSecret;
   try {
     mcp = createMcpConnections(mcpConnectionsFromEnv(process.env));
+    githubWebhookSecret = githubWebhookSecretFromEnv(process.env);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
@@ -143,6 +154,7 @@ async function runServer(): Promise<void> {
     memoryRoot: join(dataDir, "memory"),
     attachmentStore,
     mcp,
+    githubWebhookSecret,
     runnerPackage: process.env.PIER_RUNNER_PACKAGE_DIR ? await loadRunnerPackage(process.env.PIER_RUNNER_PACKAGE_DIR) : undefined,
   });
   console.log(`Pier server listening on ${server.url}`);
@@ -170,17 +182,42 @@ async function runBootstrap(args: string[]): Promise<void> {
     args,
     options: {
       owner: { type: "string", default: "owner" },
-      agent: { type: "string", default: "agent" },
-      runtime: { type: "string", default: "claude" },
+      agent: { type: "string" },
+      runtime: { type: "string" },
+      "no-agent": { type: "boolean", default: false },
     },
   });
+  const noAgent = values["no-agent"];
+  if (noAgent && (values.agent !== undefined || values.runtime !== undefined)) {
+    console.error("--no-agent sets up no agent: leave out --agent and --runtime, or --no-agent.");
+    process.exitCode = 2;
+    return;
+  }
 
   const url = databaseUrl();
   await migrateDatabase(url);
   const database = connectDatabase(url, { maxConnections: 1 });
   try {
+    if (noAgent) {
+      const result = await database.db.transaction((tx) => bootstrapOwner(tx, values.owner));
+      console.log(`Pier is set up.
+
+  Owner    @${result.owner.handle}
+  Channel  #${result.channel.name}
+
+This token is shown once and is not stored. Only the pier command in your own shell needs it;
+the web page signs in with a password.
+
+  Owner API token   ${result.owner.token}
+
+Next: set a password (password ${result.owner.handle}), sign in to the web page, add this computer
+under Manage, Add a computer, and then an agent on it.`);
+      return;
+    }
+    const agentHandle = values.agent ?? "agent";
+    const agentRuntime = values.runtime ?? "claude";
     const result = await database.db.transaction((tx) =>
-      bootstrapWorkspace(tx, { ownerHandle: values.owner, agentHandle: values.agent, agentRuntime: values.runtime }),
+      bootstrapWorkspace(tx, { ownerHandle: values.owner, agentHandle, agentRuntime }),
     );
     console.log(`Pier is set up.
 
@@ -367,30 +404,46 @@ async function runChannel(args: string[]): Promise<void> {
 }
 
 const [command = "serve", ...args] = process.argv.slice(2);
-switch (command) {
-  case "serve":
-    await runServer();
-    break;
-  case "migrate":
-    await migrateDatabase(databaseUrl());
-    console.log("Migrations applied.");
-    break;
-  case "bootstrap":
-    await runBootstrap(args);
-    break;
-  case "password":
-    await runPassword(args);
-    break;
-  case "agent":
-    await runAgent(args);
-    break;
-  case "runner":
-    await runRunner(args);
-    break;
-  case "channel":
-    await runChannel(args);
-    break;
-  default:
-    console.error(USAGE);
-    process.exitCode = 2;
+if (args.includes("--help") || args.includes("-h") || command === "--help" || command === "-h" || command === "help") {
+  // Before anything reads DATABASE_URL or the database.
+  console.log(USAGE);
+  process.exit(0);
+}
+try {
+  await runCommand(command, args);
+} catch (error) {
+  // An option mistyped: say which, and how the commands go, rather than a stack.
+  if (!(error instanceof Error && "code" in error && typeof error.code === "string" && error.code.startsWith("ERR_PARSE_ARGS_"))) throw error;
+  console.error(`${error.message}\n\n${USAGE}`);
+  process.exitCode = 2;
+}
+
+async function runCommand(name: string, rest: string[]): Promise<void> {
+  switch (name) {
+    case "serve":
+      await runServer();
+      break;
+    case "migrate":
+      await migrateDatabase(databaseUrl());
+      console.log("Migrations applied.");
+      break;
+    case "bootstrap":
+      await runBootstrap(rest);
+      break;
+    case "password":
+      await runPassword(rest);
+      break;
+    case "agent":
+      await runAgent(rest);
+      break;
+    case "runner":
+      await runRunner(rest);
+      break;
+    case "channel":
+      await runChannel(rest);
+      break;
+    default:
+      console.error(USAGE);
+      process.exitCode = 2;
+  }
 }

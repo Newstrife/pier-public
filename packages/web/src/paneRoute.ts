@@ -9,12 +9,12 @@ type Destination = Extract<Place, { kind: "doc" | "conversation" }>;
 
 export type ManagePane = { readonly kind: "computer" | "limits" | "agent"; readonly id: string };
 
-export type TodayPanel = "week" | "usage" | "requests" | "review" | "computers" | "done" | "merged" | "moving" | `hour-${number}`;
+export type TodayPanel = "week" | "usage" | "requests" | "computers" | "done" | "merged" | "moving" | `hour-${number}`;
 
 export const todayPaneHash = (base: string, panel: TodayPanel) => withField(base, "pane", panel);
 
 function todayPanel(value: string | null): TodayPanel | undefined {
-  if (value && /^(?:week|usage|requests|review|computers|done|merged|moving|hour-(?:[0-9]|1[0-9]|2[0-4]))$/.test(value)) {
+  if (value && /^(?:week|usage|requests|computers|done|merged|moving|hour-(?:[0-9]|1[0-9]|2[0-4]))$/.test(value)) {
     return value as TodayPanel;
   }
   return undefined;

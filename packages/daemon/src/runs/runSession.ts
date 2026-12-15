@@ -25,6 +25,7 @@
 import type { RunDeliverFrame, RunLogEntry } from "@pier/shared/protocol";
 
 import type { SessionGuides, GuideState } from "../guide/sessionGuides.ts";
+import { BUSY } from "../service/drainStatus.ts";
 import type { AgentMemory, NoteOutcome } from "../memory/agentMemory.ts";
 import type { ReleaseBlock, RunReleases } from "../release/sessionReleases.ts";
 import type { LoginGate } from "../runtime/loginGate.ts";
@@ -321,7 +322,7 @@ export class RunSession {
     if (this.#closed) return undefined;
     const open = this.#open;
     const live = open !== null && !open.exited;
-    if (live && open.session.state() !== "idle") return "a turn is running";
+    if (live && open.session.state() !== "idle") return BUSY.turn;
     return this.#busyBetweenTurns(live ? open : null);
   }
 
@@ -332,9 +333,9 @@ export class RunSession {
 
   /** What keeps a session that runs no turn from being quiet. */
   #busyBetweenTurns(live: OpenSession | null): string | undefined {
-    if (this.#workPending > 0 || this.#handingOver) return "input is on its way to the runtime";
-    if (this.#held.length > 0 || this.#givenAfterTurn.length > 0) return "input waits for its next turn";
-    if (live !== null && live.session.unfinishedTasks() > 0) return "the runtime still runs tasks of its own";
+    if (this.#workPending > 0 || this.#handingOver) return BUSY.inputOnItsWay;
+    if (this.#held.length > 0 || this.#givenAfterTurn.length > 0) return BUSY.inputWaits;
+    if (live !== null && live.session.unfinishedTasks() > 0) return BUSY.background;
     return undefined;
   }
 

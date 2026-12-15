@@ -708,6 +708,21 @@ describe("what the server announces", () => {
     expect([queries.getQueryState(key)?.isInvalidated, queries.getQueryState(day)?.isInvalidated]).toEqual([true, true]);
   });
 
+  it("refreshes what waits on the person when news comes to a Task they put off (T-687)", async () => {
+    const { api } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const key = ["tasks", "waiting on me"];
+    queries.setQueryData(["tasks", "open"], { tasks: [] });
+    queries.setQueryData(key, { tasks: [
+      { workroom_conversation_id: "awaited", waiting_later_until: null },
+      { workroom_conversation_id: "put-off", waiting_later_until: "2026-12-15T00:00:00.000Z" },
+    ] });
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "awaited" });
+    expect(queries.getQueryState(key)?.isInvalidated).toBe(false);
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "put-off" });
+    expect(queries.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   it("refreshes a Doc's progress on an event in one of its Tasks' workrooms, closed ones too", async () => {
     const { api } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
@@ -717,6 +732,18 @@ describe("what the server announces", () => {
     queries.setQueryData(mine, { tasks: [{ workroom_conversation_id: "done-room" }] });
     queries.setQueryData(other, { tasks: [{ workroom_conversation_id: "another" }] });
     await applyChange(api, queries, { type: "conv:updated", conversation_id: "done-room" });
+    expect([queries.getQueryState(mine)?.isInvalidated, queries.getQueryState(other)?.isInvalidated]).toEqual([true, false]);
+  });
+
+  it("refreshes a Doc's pier-view block on an event in one of its Tasks' workrooms, as a PR watch starts or ends", async () => {
+    const { api } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const mine = ["tasks", "view", "group=home&limit=200"];
+    const other = ["tasks", "view", "status=done&limit=200"];
+    queries.setQueryData(["tasks", "open"], { tasks: [] });
+    queries.setQueryData(mine, { tasks: [{ workroom_conversation_id: "room" }] });
+    queries.setQueryData(other, { tasks: [{ workroom_conversation_id: "another" }] });
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "room" });
     expect([queries.getQueryState(mine)?.isInvalidated, queries.getQueryState(other)?.isInvalidated]).toEqual([true, false]);
   });
 
@@ -774,6 +801,19 @@ describe("what the server announces", () => {
     const staleAfterChannels = invalidated(queries, "inbox", "channels", "docs", "tasks");
     await applyChange(api, queries, { type: "channels:updated" });
     expect([asked, staleAfterChannels()]).toEqual([[], ["inbox", "channels"]]);
+  });
+
+  it("an actor change: refreshes who is here, Manage and an open agent's details, without touching timelines", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const keys = [["actors"], ["me"], ["manage", "members"], ["manage", "agents"], ["runs", "agent", "scout"], ["tasks"]];
+    for (const key of keys) queries.setQueryData(key, "fresh");
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "actors:updated" });
+
+    expect(keys.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true, true, false]);
+    expect(asked).toEqual([]);
   });
 
   it("a (re)connection: everything is fetched again, and open timelines keep what they hold and catch up", async () => {

@@ -1,0 +1,6 @@
+# Used by compose.https.yaml, which sets PIER_DOMAIN from the checkout's .env.
+{$PIER_DOMAIN} {
+	# The whole site: the web page, the API, the WebSockets of the page and the daemons, and git's
+	# requests for the agents' memory. Caddy keeps the Host header and sets X-Forwarded-Proto.
+	reverse_proxy pier:3000
+}

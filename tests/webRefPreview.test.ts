@@ -114,8 +114,8 @@ describeWeb("Reference cards and section links (T-556)", () => {
       const tag = page.locator(`main [data-pier-ref="${visible}"]`).first();
       await tag.tap();
       const card = page.locator(`[data-ref-preview="${visible}"]`);
-      await card.waitFor();
-      expect(await card.innerText()).toContain("Polish the toolbar");
+      // The card says Loading… until the reference's title has come.
+      await card.getByText("Polish the toolbar").waitFor();
       expect(page.url()).not.toContain(`/t/${visible}`);
       await card.getByRole("link", { name: "Open" }).tap();
       // In a channel a Task opens beside it, as a tap on the tag did before the card.

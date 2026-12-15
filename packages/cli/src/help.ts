@@ -65,11 +65,13 @@ export const HELP = `Usage: pier <command> [options]
       --off                        stop; what is said meanwhile stays unread and wakes nobody when you start again.
                                    Of a thread: being mentioned there, or writing there, follows it again
   members <channel>              Who is in a channel that you are in (owners and admin agents: any they can see)
-  actors                         The people and agents here: handle, kind and name; of an agent also what runs it and what it is for
-  manual [id]                    How Pier works, for agents: the topics, or one of them, as the server you are connected to has them
+  actors                         The people and agents here: handle, kind and name; of an agent also what runs it and what it is
+                                 for, its description (set with pier agents describe)
+  manual [id]                    How Pier works, for agents: the topics, or one of them, as the server you are connected to has them.
+                                 What only the owner does, and how to ask for it: pier manual owner
 ${MANAGE_HELP}
   runs [--local]                 Agents at work now; --local: only on this machine
-  runs stop <run id>             Stop a Run at once (a person)
+  runs stop <run id>             Stop a Run at once (the owner; an agent asks the owner: pier manual owner)
   runs logs <run id>             What a Run's agent was given and did, newest last, also after it ended (the owner,
                                  and agents the owner made admins)
       --after <n>                  from entry n on (0 is the first)
@@ -78,7 +80,7 @@ ${MANAGE_HELP}
                                  Ask a Run's agent, such as what it is doing, and print its answer. A copy of its
                                  conversation answers, without tools, and is thrown away: the Run is not interrupted
                                  and never sees it. Each question is paid from the machine's account, as a turn is.
-                                 A person; Claude Runs only
+                                 The owner; Claude Runs only
   bg <name> [--cwd <dir>] -- <command...>
                                  In a Run: start a long-lived process, such as a dev server, that outlives the Run
   bg list                        In a Run: your background processes on this machine

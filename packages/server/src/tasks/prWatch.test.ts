@@ -30,8 +30,6 @@ const pr = (overrides: Partial<PrStatusDto> = {}): PrStatusDto => ({
 });
 const passed = { signature: "pass", total: 3, failed: [] };
 const failed = { signature: "fail-0123456789abcdef", total: 3, failed: ["check (failure)"] };
-/** What every pass adds: it counts only the checks GitHub had listed (D-74 A1). */
-const NOT_LISTED = "Checks not created by then are not counted: before merging, make sure the required ones are among them.";
 
 let database: Database;
 let api: ApiClient;
@@ -125,16 +123,16 @@ describe("what becomes of a Task's pull request", () => {
     expect(await said(task)).toEqual([
       {
         key: "watching",
-        content: `watches rubycatco/pier#210 (https://github.com/rubycatco/pier/pull/210) for ${task.ref}: when its checks finish, Codex reviews it, or it is merged or closed, it is said here and whoever has the Task is woken. No pier wake is needed for these.`,
+        content: `watches rubycatco/pier#210 for ${task.ref} (https://github.com/rubycatco/pier/pull/210): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.`,
         wakes: [],
         depth: 3,
         byServer: true,
         sender: workspace.agentId,
       },
-      { key: `checks:${HEAD}:pass`, content: `sees the checks on rubycatco/pier#210 pass at 6f5f4fc: all 3 checks GitHub listed at the time. ${NOT_LISTED}`, wakes: ["assignee"], depth: 3, byServer: true, sender: workspace.agentId },
+      { key: `checks:${HEAD}:pass`, content: `rubycatco/pier#210: checks pass at 6f5f4fc (3/3).`, wakes: ["assignee"], depth: 3, byServer: true, sender: workspace.agentId },
       {
         key: `review:code:${HEAD}:completed`,
-        content: "sees Codex's code review of rubycatco/pier#210 at 6f5f4fc: it found nothing.",
+        content: "rubycatco/pier#210: Codex code review at 6f5f4fc found nothing.",
         wakes: ["assignee"],
         depth: 3,
         byServer: true,
@@ -146,7 +144,7 @@ describe("what becomes of a Task's pull request", () => {
       wakeDepthLimit: 4,
       firstOfRun: false,
     });
-    expect(delivery?.text).toMatch(/Pier server \(event\) .*\n.*sees the checks on rubycatco\/pier#210 pass at 6f5f4fc: all 3 checks GitHub listed at the time\./);
+    expect(delivery?.text).toMatch(/Pier server \(event\) .*\n.*rubycatco\/pier#210: checks pass at 6f5f4fc \(3\/3\)\./);
     expect(delivery?.text).toContain("Woken by: your Task. Hops since a person's message: 3 of 4");
   });
 
@@ -161,10 +159,10 @@ describe("what becomes of a Task's pull request", () => {
     await record(task, [pr({ head: NEXT, checks: passed, reviews: [{ kind: "security", status: "failed", findings: null }] })]);
     expect((await said(task)).map((each) => [each.key, each.content])).toEqual([
       ["watching", expect.any(String)],
-      [`checks:${HEAD}:${failed.signature}`, "sees the checks on rubycatco/pier#210 fail at 6f5f4fc: check (failure)."],
-      [`checks:${HEAD}:pass`, `sees the checks on rubycatco/pier#210 pass at 6f5f4fc: all 3 checks GitHub listed at the time. ${NOT_LISTED}`],
-      [`checks:${NEXT}:pass`, `sees the checks on rubycatco/pier#210 pass at 9e4db60: all 3 checks GitHub listed at the time. ${NOT_LISTED}`],
-      [`review:security:${NEXT}:failed`, "sees Codex's security review of rubycatco/pier#210 at 9e4db60: it ended as failed."],
+      [`checks:${HEAD}:${failed.signature}`, "rubycatco/pier#210: checks fail at 6f5f4fc. Failed: check."],
+      [`checks:${HEAD}:pass`, `rubycatco/pier#210: checks pass at 6f5f4fc (3/3).`],
+      [`checks:${NEXT}:pass`, `rubycatco/pier#210: checks pass at 9e4db60 (3/3).`],
+      [`review:security:${NEXT}:failed`, "rubycatco/pier#210: Codex security review at 9e4db60 ended as failed."],
     ]);
   });
 
@@ -175,8 +173,8 @@ describe("what becomes of a Task's pull request", () => {
       pr({ repo: "alice/oar", url: "https://github.com/alice/oar/pull/210", state: "closed" }),
     ]);
     expect((await said(task)).map((each) => [each.key, each.content])).toEqual([
-      [`closed:${HEAD}`, "sees alice/oar#210 closed without being merged, at 6f5f4fc."],
-      [`merged:${MERGE}`, `sees rubycatco/pier#210 merged as 86f61be. If that was all of ${task.ref}'s work, close it: pier task done ${task.ref} "…"`],
+      [`closed:${HEAD}`, "alice/oar#210 closed without merging, at 6f5f4fc."],
+      [`merged:${MERGE}`, `rubycatco/pier#210 merged as 86f61be. If that was all of ${task.ref}'s work: pier task done ${task.ref} "…"`],
     ]);
   });
 
@@ -220,7 +218,7 @@ describe("what becomes of a Task's pull request", () => {
       [expect.stringMatching(new RegExp(`^closed:${HEAD}:`)), ["assignee", "now"]],
     ]);
     expect(marks[3]?.content).toBe(
-      `sees rubycatco/pier#210 open again and watches it (https://github.com/rubycatco/pier/pull/210) for ${task.ref}: when its checks finish, Codex reviews it, or it is merged or closed, it is said here and whoever has the Task is woken. No pier wake is needed for these.`,
+      `sees rubycatco/pier#210 open again and watches it for ${task.ref} (https://github.com/rubycatco/pier/pull/210): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.`,
     );
   });
 
@@ -464,7 +462,7 @@ describe("checks that pass, fail when run again, and pass again on one head (D-7
     expect(await checksSaid(task)).toEqual(["pass", "fail A", "fail B", "pass again"]);
     const recovery = (await said(task)).at(-1)!;
     expect(recovery).toMatchObject({
-      content: `sees the checks on rubycatco/pier#210 pass again at 6f5f4fc, after failing: all 4 checks GitHub listed at the time. ${NOT_LISTED}`,
+      content: `rubycatco/pier#210: checks pass again at 6f5f4fc (4/4), after failing.`,
       wakes: ["assignee"],
     });
     expect(await needsIn(task)).toHaveLength(1);
@@ -475,7 +473,7 @@ describe("checks that pass, fail when run again, and pass again on one head (D-7
     for (const checks of [failed, passed, failed, failed, passed, passed, failedOther, failedOther, passed]) await record(task, [pr({ checks })]);
     expect(await checksSaid(task)).toEqual(["fail A", "pass", "fail A again", "pass again", "fail B", "pass again"]);
     expect((await said(task)).find((each) => each.key.startsWith(`checks:${HEAD}:${failed.signature}:`))?.content).toBe(
-      "sees the checks on rubycatco/pier#210 fail again at 6f5f4fc, after passing: check (failure).",
+      "rubycatco/pier#210: checks fail again at 6f5f4fc, after passing. Failed: check.",
     );
   });
 
@@ -512,7 +510,7 @@ describe("checks that pass, fail when run again, and pass again on one head (D-7
     await record(task, [pr({ head: NEXT, checks: passed })]);
     await record(task, [pr({ checks: passed })], early);
     expect(await checksSaid(task)).toEqual(["pass", "fail A", "9e4db60 pass"]);
-    expect((await said(task)).at(-1)?.content).toBe(`sees the checks on rubycatco/pier#210 pass at 9e4db60: all 3 checks GitHub listed at the time. ${NOT_LISTED}`);
+    expect((await said(task)).at(-1)?.content).toBe(`rubycatco/pier#210: checks pass at 9e4db60 (3/3).`);
   });
 
   it("wait with a Task that waits for a person, come at once while it waits for something outside Pier, and are only said at the limit of hops", async () => {
@@ -674,8 +672,8 @@ describe("the words", () => {
   it("say what a review found, and what to do once merged", () => {
     const watched = { asked_at: "2026-12-10T15:01:00.000Z", marks: [{ pr: "rubycatco/pier#210", key: "watching", head: HEAD, asked_at: "2026-12-10T15:00:00.000Z" }] };
     const review = (findings: boolean | null) => resultsOf(pr({ reviews: [{ kind: "code", status: "completed", findings }] }), "T-1", watched).map((each) => each.content);
-    expect(review(true)).toEqual(["sees Codex's code review of rubycatco/pier#210 at 6f5f4fc: it found something; read it with gh pr view 210 --comments."]);
-    expect(review(null)).toEqual(["sees Codex's code review of rubycatco/pier#210 at 6f5f4fc: it is done."]);
+    expect(review(true)).toEqual(["rubycatco/pier#210: Codex code review at 6f5f4fc found something, read it with gh pr view 210 --comments."]);
+    expect(review(null)).toEqual(["rubycatco/pier#210: Codex code review at 6f5f4fc is done."]);
     // Merged: its checks and reviews are no news any more.
     expect(resultsOf(pr({ state: "merged", checks: passed }), "T-1", { asked_at: watched.asked_at, marks: [] }).map((each) => each.key)).toEqual([`merged:${HEAD}`]);
   });
@@ -685,11 +683,19 @@ describe("the words", () => {
     const mark = (key: string) => ({ pr: "rubycatco/pier#210", key, head: HEAD, asked_at: "2026-12-10T15:01:00.000Z" });
     const one = { signature: "pass", total: 1, failed: [] };
     expect(resultsOf(pr({ checks: one }), "T-1", { asked_at: at, marks: [mark("watching")] }).map((each) => each.content)).toEqual([
-      `sees the checks on rubycatco/pier#210 pass at 6f5f4fc: the 1 check GitHub listed at the time. ${NOT_LISTED}`,
+      `rubycatco/pier#210: checks pass at 6f5f4fc (1/1).`,
     ]);
     const after = resultsOf(pr({ checks: one }), "T-1", { asked_at: at, marks: [mark(`checks:${HEAD}:pass`), mark(`checks:${HEAD}:${failed.signature}`)] });
     expect(after.map((each) => [each.key, each.content])).toEqual([
-      [`checks:${HEAD}:pass:${at}`, `sees the checks on rubycatco/pier#210 pass again at 6f5f4fc, after failing: the 1 check GitHub listed at the time. ${NOT_LISTED}`],
+      [`checks:${HEAD}:pass:${at}`, `rubycatco/pier#210: checks pass again at 6f5f4fc (1/1), after failing.`],
+    ]);
+  });
+
+  it("name the checks that failed, with how they ended unless they plainly failed", () => {
+    const named = { signature: "fail-0123456789abcdef", total: 4, failed: ["check (failure)", "e2e (node_24) (timed_out)", "1 check reported by other apps"] };
+    const watched = { asked_at: "2026-12-10T15:01:00.000Z", marks: [{ pr: "rubycatco/pier#210", key: "watching", head: HEAD, asked_at: "2026-12-10T15:00:00.000Z" }] };
+    expect(resultsOf(pr({ checks: named }), "T-1", watched).map((each) => each.content)).toEqual([
+      "rubycatco/pier#210: checks fail at 6f5f4fc. Failed: check, e2e (node_24) (timed out), 1 check reported by other apps.",
     ]);
   });
 });

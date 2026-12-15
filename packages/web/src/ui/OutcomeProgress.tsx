@@ -85,7 +85,7 @@ export function OutcomeProgress({ docRef }: { readonly docRef: string }) {
             onClick={switchViewOnClick(hashForDocLinks(docRef))}
             className={`text-xs ${MUTED} underline underline-offset-2 hover:text-ink-800 dark:hover:text-ink-100`}
           >
-            Links
+            Map
           </a>
         </span>
       </div>

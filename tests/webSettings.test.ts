@@ -1,9 +1,85 @@
 import { expect } from "vitest";
 
-import type { RunnersResponse } from "../packages/shared/src/protocol/index.ts";
+import type { RunnersResponse, WakeDto } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Owner settings", () => {
+  it("applies the device theme to open tabs without losing a draft and remembers it on reload", async ({
+    web: { browser, server, signIn, workspace },
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme: "light" });
+    try {
+      const requests: string[] = [];
+      context.on("request", (request) => requests.push(request.url()));
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/settings`);
+      const group = page.getByRole("radiogroup", { name: "Theme" });
+      const original = group.getByRole("radio", { name: "Letterpress" });
+      const pixel = group.getByRole("radio", { name: "Pixel Pier" });
+      expect(await original.isChecked()).toBe(true);
+      const browserTint = () => page.locator('meta[name="theme-color"]').first().getAttribute("content");
+      const defaultTint = await browserTint();
+
+      const channel = await context.newPage();
+      await channel.goto(`${server.url}/#/c/${workspace.channelName}`);
+      const composer = channel.locator("[data-composer-box] textarea");
+      await composer.fill("A draft stays here.");
+      expect(requests.some((url) => /assets\/(harbor-|pier-titles-|inter-variable-)/.test(url))).toBe(false);
+
+      await original.press("ArrowRight");
+      expect(await pixel.isChecked()).toBe(true);
+      await channel.locator(".pixel-wordmark").waitFor();
+      expect(await composer.inputValue()).toBe("A draft stays here.");
+      await page.reload();
+      expect(await pixel.isChecked()).toBe(true);
+      expect(await browserTint()).not.toBe(defaultTint);
+      const background = () => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sidebar')");
+      const day = await background();
+      expect(day).toBeTruthy();
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect.poll(background).not.toBe(day);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      await expect.poll(() => group.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await original.click();
+      await expect.poll(() => channel.locator("html").getAttribute("data-theme")).toBe("letterpress");
+      expect(await composer.inputValue()).toBe("A draft stays here.");
+      expect(await browserTint()).toBe(defaultTint);
+      expect(await page.evaluate("localStorage.getItem('pier.theme')")).toBeNull();
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
+  it("loads the Pixel Pier font after reconnecting from the offline draft screen", async ({
+    web: { browser, server, signIn, workspace },
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/settings`);
+      await page.getByRole("radio", { name: "Pixel Pier" }).click();
+      await page.evaluate("navigator.serviceWorker.ready.then(() => true)");
+      await page.close();
+
+      await context.setOffline(true);
+      const draft = await context.newPage();
+      await draft.goto(`${server.url}/#/c/${workspace.channelName}`, { waitUntil: "domcontentloaded" });
+      await draft.getByRole("button", { name: "Offline", exact: true }).waitFor();
+      const fontStatus = () => draft.evaluate(
+        "document.fonts.ready.then(() => [...document.fonts].find(font => font.family === 'Inter')?.status)",
+      );
+      expect(await fontStatus()).toBe("unloaded");
+      await context.setOffline(false);
+      await draft.evaluate('window.dispatchEvent(new Event("online"))');
+      await expect.poll(fontStatus, { timeout: 15_000 }).toBe("loaded");
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
   it("changes the time zone and chime together and saves, disables and resets a computer's idle timer", async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
@@ -96,6 +172,65 @@ describeWeb("Owner settings", () => {
         await page.goBack();
         await links.waitFor();
       }
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+  it("lists repeating wakes by agent with the rule in local time, when next, where, and a confirmed Call off", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const channel = `#${workspace.channelName}`;
+    const { task } = await api<{ task: { ref: string } }>("POST", "/api/tasks", { title: "Publish the daily snapshot", home: channel });
+    const now = Date.now();
+    // 00:20 UTC tomorrow: 08:20 in Shanghai.
+    const tomorrow = new Date(now + 86_400_000);
+    const daily = new Date(Date.UTC(tomorrow.getUTCFullYear(), tomorrow.getUTCMonth(), tomorrow.getUTCDate(), 0, 20)).toISOString();
+    const wake = (number: number, agent: string, conversation: WakeDto["conversation"], due_at: string, every: string | null, reason: string): WakeDto => ({
+      number,
+      agent_handle: agent,
+      conversation,
+      due_at,
+      reason,
+      created_at: new Date(now - 60_000).toISOString(),
+      every,
+    });
+    const wakes = [
+      wake(31, "zed", { id: "c-ch", kind: "channel", name: workspace.channelName, target: channel }, new Date(now + 42 * 60_000 + 30_000).toISOString(), "6h", "Check CI on main."),
+      wake(32, "amy", { id: "c-task", kind: "task", name: null, target: task.ref }, daily, "day@00:20", "Post the daily snapshot."),
+      wake(33, "amy", { id: "c-ch", kind: "channel", name: workspace.channelName, target: channel }, new Date(now + 5 * 60_000).toISOString(), null, "Once only."),
+    ];
+    const cancelled: string[] = [];
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId: "Asia/Shanghai", serviceWorkers: "block" });
+    try {
+      await context.route("**/api/wakes", (route) => route.fulfill({ json: { wakes } }));
+      await context.route("**/api/wakes/*/cancel", (route) => {
+        cancelled.push(new URL(route.request().url()).pathname);
+        return route.fulfill({ json: { wake: wakes[0] } });
+      });
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/manage?section=repeating-wakes`);
+      const section = page.locator("#manage-repeating-wakes");
+      await section.locator("[data-wake-agent]").first().waitFor();
+      expect(await section.locator("[data-wake-agent]").evaluateAll((groups) => groups.map((group) => group.getAttribute("data-wake-agent")))).toEqual(["amy", "zed"]);
+      expect(await section.locator("li[data-wake]").count()).toBe(2);
+      expect(await section.textContent()).toContain("Times are in Asia/Shanghai");
+
+      const daily32 = section.locator('li[data-wake="32"]');
+      expect(await daily32.textContent()).toContain("Every day at 08:20");
+      await expect.poll(() => daily32.locator('[data-wake-place="task"]').textContent()).toBe(`${task.ref}Publish the daily snapshot`);
+      const ci = section.locator('li[data-wake="31"]');
+      expect(await ci.textContent()).toContain("Every 6 hours");
+      expect(await ci.locator("time").textContent()).toMatch(/^in 4[12] min$/);
+
+      await ci.getByRole("button", { name: /^Call off wake 31 of @zed/ }).click();
+      expect(cancelled).toEqual([]);
+      expect(await ci.textContent()).toContain(`@zed stops coming back to ${channel}.`);
+      await ci.getByRole("button", { name: "Keep it" }).click();
+      expect(cancelled).toEqual([]);
+      await ci.getByRole("button", { name: /^Call off wake 31/ }).click();
+      await ci.getByRole("button", { name: "Call it off" }).click();
+      await expect.poll(() => cancelled).toEqual(["/api/wakes/31/cancel"]);
     } finally {
       await context.close();
     }

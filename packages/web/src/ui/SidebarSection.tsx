@@ -38,7 +38,7 @@ export function SidebarSection({
           onClick={() => onToggle(id)}
           className={`${SECTION_HEADING} w-full rounded-md text-left transition-colors outline-none select-none hover:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 md:focus-visible:ring-inset md:gap-1.75 md:px-2.25 md:text-ink-700 md:dark:text-ink-200 md:pointer-coarse:min-h-11 dark:hover:bg-ink-800/60`}
         >
-          <span className="min-w-0 truncate md:font-serif md:text-sm md:font-[630] md:tracking-tight">{SIDEBAR_SECTION_TITLES[id]}</span>
+          <span className="min-w-0 truncate md:text-sm md:font-bold">{SIDEBAR_SECTION_TITLES[id]}</span>
           {count !== undefined && count > 0 && <SectionCount count={count} />}
           {collapsed && summary?.working !== undefined && <Working label={summary.working} />}
           {collapsed && <UnreadBadge unread={summary?.unread} className="md:ml-auto" sidebar />}

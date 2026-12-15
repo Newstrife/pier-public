@@ -1,6 +1,7 @@
 import type { ActivityRowView } from "../activityFeed.ts";
 import { isPlainLeftClick } from "../routes.ts";
 import { Avatar, ChannelIcon, formatTime, Icon, UnreadBadge, Working } from "./bits.tsx";
+import { LaterMenuSlot } from "./LazyLater.tsx";
 
 interface MentionRowProps {
   readonly row: ActivityRowView;
@@ -26,6 +27,7 @@ export function ActivityMentionRow({ row, senderOf, onRegisterRow, onOpenTask }:
       data-request-target={target}
       className={`group relative transition-colors ${row.selected ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-800/60"}`}
     >
+      <div className="flex items-start">
       <a
         href={row.href}
         ref={(element) => onRegisterRow(target, element)}
@@ -41,7 +43,7 @@ export function ActivityMentionRow({ row, senderOf, onRegisterRow, onOpenTask }:
           event.preventDefault();
           onOpenTask(row.href, event.currentTarget);
         }}
-        className="flex min-h-14 items-start gap-2.5 px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-signal-500 focus-visible:ring-inset @[34rem]:gap-3 @[34rem]:px-4"
+        className="flex min-h-14 min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-signal-500 focus-visible:ring-inset @[34rem]:gap-3 @[34rem]:px-4"
       >
         <span aria-hidden className="mt-0.5 flex size-7 shrink-0 items-center justify-center">
           {needing?.senderHandle !== undefined
@@ -71,6 +73,8 @@ export function ActivityMentionRow({ row, senderOf, onRegisterRow, onOpenTask }:
           <UnreadBadge unread={row.unread} />
         </span>
       </a>
+      {row.laterTarget && <LaterMenuSlot target={row.laterTarget} name={target} className="mt-2.5 mr-2 @[34rem]:mr-3" />}
+      </div>
     </li>
   );
 }

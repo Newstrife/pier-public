@@ -15,7 +15,7 @@
 
 import { createHash } from "node:crypto";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, inArray } from "drizzle-orm";
 
 import type {
   ConversationKind,
@@ -27,8 +27,9 @@ import type {
 
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { conversations, messages } from "../db/schema.ts";
+import { conversations } from "../db/schema.ts";
 import { inspectPublicMarkdown, type RenderedTextBlock } from "./publicMarkdown.ts";
+import { clearSharedPrivateCorpora, loadPrivateCorpus, sharedPrivateCorpus } from "./publicPreflightCorpus.ts";
 
 export interface PreflightBudget {
   /** Maximum active private/DM conversations queried per scan. */
@@ -440,6 +441,7 @@ const inFlightPreflight = new Map<string, Promise<PublicationPreflightDto>>();
 export function clearPublicationPreflightCache(): void {
   preflightCache.clear();
   inFlightPreflight.clear();
+  clearSharedPrivateCorpora();
 }
 
 function getCachedPreflight(key: string): PublicationPreflightDto | undefined {
@@ -595,30 +597,11 @@ async function scanPrivateConversationExcerpts(
   renderedBlocks: readonly RenderedTextBlock[],
   budget: PreflightBudget,
   collector: FindingCollector,
+  corpusKey: string | undefined,
 ): Promise<void> {
-  const activeConversations = visiblePrivateConversations
-    .filter((conversation) => conversation.lastSeq > 0)
-    .toSorted((a, b) => b.lastSeq - a.lastSeq || a.id.localeCompare(b.id));
-  if (activeConversations.length === 0) return;
-
-  let budgetExceeded = activeConversations.length > budget.maxConversations;
-  const targetConversationIds = activeConversations.slice(0, budget.maxConversations).map((conversation) => conversation.id);
-
-  // Single bounded DB query: never issues per-batch unindexed `OR strpos(...)` full scans.
-  const rows = await db
-    .select({
-      excerpt: sql<string>`left(${messages.content}, ${budget.maxMessageChars})`,
-      fullLength: sql<number>`char_length(${messages.content})::int`,
-    })
-    .from(messages)
-    .where(and(eq(messages.kind, "chat"), inArray(messages.conversationId, targetConversationIds)))
-    .orderBy(desc(messages.createdAt), desc(messages.id))
-    .limit(budget.maxMessages + 1);
-
-  if (rows.length > budget.maxMessages) {
-    budgetExceeded = true;
-  }
-  const boundedRows = rows.slice(0, budget.maxMessages);
+  const corpus = corpusKey === undefined ? await loadPrivateCorpus(db, visiblePrivateConversations, budget) : await sharedPrivateCorpus(corpusKey, () => loadPrivateCorpus(db, visiblePrivateConversations, budget));
+  if (corpus === undefined) return;
+  let budgetExceeded = corpus.budgetExceeded;
 
   const renderedCombined = renderedBlocks.map((block) => block.text).join("\n");
   const combined = `${input.title}\n${input.byline ?? ""}\n${input.content}\n${renderedCombined}`;
@@ -681,29 +664,10 @@ async function scanPrivateConversationExcerpts(
   const visitedOutputs = automatonNodes !== undefined ? new Uint8Array(automatonNodes.length) : undefined;
   const matchedCandidates = new Set<DraftCandidate>();
   const matchedFullMessages = new Set<string>();
-  let scannedChars = 0;
 
-  for (const row of boundedRows) {
-    if (row.fullLength > budget.maxMessageChars) {
-      budgetExceeded = true;
-    }
-    const remaining = budget.maxCorpusChars - scannedChars;
-    if (remaining <= 0) {
-      budgetExceeded = true;
-      break;
-    }
-    let slice = row.excerpt;
-    let truncatedByCorpus = false;
-    if (slice.length > remaining) {
-      slice = slice.slice(0, remaining);
-      truncatedByCorpus = true;
-      budgetExceeded = true;
-    }
-    scannedChars += slice.length;
-    const msgLower = slice.toLowerCase();
-
+  for (const { msgLower, whole } of corpus.messages) {
     // Direction 1: an entire non-truncated private/DM chat message (>= 16 chars) appears in the draft.
-    if (!truncatedByCorpus && row.fullLength <= budget.maxMessageChars) {
+    if (whole) {
       const trimmedLower = msgLower.trim();
       if (
         trimmedLower.length >= MIN_PRIVATE_MESSAGE_MATCH_LEN &&
@@ -921,6 +885,7 @@ export async function runPublicationPreflight(db: DbPool, input: PreflightInput)
       inspected.renderedBlocks,
       budget,
       collector,
+      shouldCoalesce ? createHash("sha256").update(JSON.stringify({ actorId: input.actorId, budget, watermark })).digest("hex") : undefined,
     );
 
     const findings = collector.list();

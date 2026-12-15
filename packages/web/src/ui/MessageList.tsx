@@ -98,6 +98,7 @@ import {
 import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
 import { ActivitySummary, ReleaseRow, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
+import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
 import { ReplyBar, type ThreadSummary } from "./ReplyBar.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
@@ -105,6 +106,7 @@ import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { reviewedOnTaskPage } from "../tasks/publishReview.ts";
+import { AllContextButton } from "./decisionContextOpen.tsx";
 
 function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): boolean {
   if (!(target instanceof Element)) return false;
@@ -564,7 +566,7 @@ function ProjectionRow({
               <Markdown text={shownPrompt} tldr deferMedia />
             </div>
           )}
-          {(answerable || mayDecide || activePrompt.hasMore) && (
+          {(answerable || mayDecide || activePrompt.hasMore || shownPrompt !== null) && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               {options.length > 0 && (
                 <>
@@ -608,14 +610,23 @@ function ProjectionRow({
                   >
                     Decline…
                   </button>
+                  <button
+                    type="button"
+                    className={`${QUIET_BUTTON} px-2.5 py-1 text-xs`}
+                    title="Discuss it first: nothing is approved, and the agent can ask again"
+                    onClick={() => openReply("discuss")}
+                  >
+                    Discuss…
+                  </button>
                 </>
               )}
+              <AllContextButton taskRef={liveTask.ref} className="ml-auto" />
               {activePrompt.hasMore && (
                 <button
                   type="button"
                   aria-expanded={expanded}
                   onClick={toggle}
-                  className={`${QUIET_BUTTON} ml-auto px-1`}
+                  className={`${QUIET_BUTTON} px-1`}
                 >
                   {expanded ? "Show less" : "Show full request"}
                 </button>
@@ -714,6 +725,7 @@ function ActivityRow({
 function ActivityGroupRows({
   entries,
   summary,
+  prs,
   latestAt,
   debugMessageId,
   onDebug,
@@ -725,6 +737,7 @@ function ActivityGroupRows({
 }: {
   readonly entries: readonly ActivityEntry[];
   readonly summary: string;
+  readonly prs: readonly PrState[] | undefined;
   readonly latestAt: string;
   /** The message a link asks to be shown: when it is one of these, they are unfolded for it once, so it can be. */
   readonly locate: LocateMessageRequest | undefined;
@@ -752,6 +765,7 @@ function ActivityGroupRows({
         <ActivitySummary
           entries={entries}
           summary={summary}
+          prs={prs}
           latestAt={latestAt}
           expanded={expanded}
           hasDebug={hasDebug}
@@ -1799,6 +1813,7 @@ export function MessageList({
                     onUserBodyResize={onUserBodyResize}
                     entries={item.entries}
                     summary={item.summary}
+                    prs={item.prs}
                     latestAt={item.latestAt}
                     debugMessageId={debugMessageId}
                     onDebug={onDebug}

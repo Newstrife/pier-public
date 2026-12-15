@@ -34,6 +34,7 @@ import {
   FRESH_SESSION_FEATURE,
   MCP_ENTRY_FEATURE,
   RUNTIME_ACCOUNTS_FEATURE,
+  DRAIN_REPORT_FEATURE,
   RUN_CONTEXT_FEATURE,
   RUN_MCP_FEATURE,
   TASK_PRS_FEATURE,
@@ -45,9 +46,8 @@ import {
 
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
 import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
-import { LoginGate } from "./runtime/loginGate.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
-import { createRuntimeAccounts, type Exec } from "./runtime/runtimeAccounts.ts";
+import { createRuntimeAccounts, signInChecks, type Exec } from "./runtime/runtimeAccounts.ts";
 import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } from "./runtimeModels.ts";
 import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 import { pierVersions } from "./release/pierVersions.ts";
@@ -57,7 +57,7 @@ import { contextOfRuns } from "./runs/contextParts.ts";
 import { createMcpReader } from "./runs/mcpCalls.ts";
 import { readTranscript } from "./runs/transcripts.ts";
 import { readMachine, type MachineReading } from "./machine/machineReading.ts";
-import { DRAIN_STATUS_EVERY_MS, removeDrainStatus, writeDrainStatus } from "./service/drainStatus.ts";
+import { DRAIN_STATUS_EVERY_MS, drainReport, removeDrainStatus, writeDrainStatus, type DrainReported } from "./service/drainStatus.ts";
 import { watchPullRequests } from "./workspaces/prWatch.ts";
 import { readPullRequests } from "./workspaces/taskPrs.ts";
 
@@ -74,7 +74,7 @@ export interface DaemonOptions {
   readonly buildSha?: string | undefined;
   /** How a runtime is loaded. Tests and the smoke check pass a scripted one. */
   readonly loadDriver?: (kind: RuntimeKind) => Promise<RuntimeDriver>;
-  /** How magpie and `claude auth status` are run to list and switch Claude accounts. Tests pass a scripted one. */
+  /** How magpie and `claude auth status` are run to list and switch a runtime's accounts. Tests pass a scripted one. */
   readonly accountsExec?: Exec;
   /** How an agent's memory is kept. Default: under git, exchanged with the server. */
   readonly openMemory?: RunSupervisorOptions["openMemory"];
@@ -176,6 +176,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   };
   /** Frames for one Run are handled in the order they came; Runs do not wait for each other. */
   const workByRun = new Map<string, Promise<void>>();
+  /** Runs whose `run:start` is not yet handled: named in `runner:ready` all the same, or the server ends them as lost. */
+  const starting = new Set<string>();
   /** For each Run, the number of the last delivery of messages that reached this daemon. */
   const receivedThrough = new Map<string, number>();
   /** What the daemon has in hand outside any Run's frames: a paused runner is quiet only once these are done. */
@@ -197,7 +199,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
    * (`released`), so that the server has their last turns and ends them as stopped before the daemon is stopped:
    * their sessions are resumed by whichever version takes the next message. An owner's pause leaves them be.
    */
-  let drain: { readonly pause: RunnerPauseDto; readonly timer: NodeJS.Timeout; released: "no" | "releasing" | "yes" } | undefined;
+  // `reported`: the last `runner:drain` sent on this connection (service/drainStatus.ts).
+  let drain: { readonly pause: RunnerPauseDto; readonly timer: NodeJS.Timeout; released: "no" | "releasing" | "yes"; reported?: DrainReported | undefined } | undefined;
   let statusWrites: Promise<void> = Promise.resolve();
   const ownStartMark = startMarkOf(process.pid);
 
@@ -218,12 +221,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     runnerToken: options.runnerToken,
     daemon: { version: options.version, sha: options.buildSha },
   });
-  // Claude's sign-in, which a switch to another of the owner's accounts changes (runtimeAccounts.ts).
-  const claudeLogin = new LoginGate();
-  const accounts = createRuntimeAccounts({ gate: claudeLogin, ...(options.accountsExec === undefined ? {} : { exec: options.accountsExec }) });
+  // Each switchable runtime's sign-in, which a switch to another of the owner's accounts changes (runtimeAccounts.ts).
+  const resetsSpent = (runtime: string): Promise<void> => resetsByRuntime.get(runtime) ?? Promise.resolve();
+  const accounts = createRuntimeAccounts({ checks: signInChecks(usageNow), settled: resetsSpent, ...(options.accountsExec === undefined ? {} : { exec: options.accountsExec }) });
   const supervisor = await startRunSupervisor({
     background,
-    loginOf: (kind) => (kind === "claude" ? claudeLogin : undefined),
+    loginOf: accounts.gateOf,
     debug: { log: debugLog, version: options.version },
     versions,
     serverUrl: options.serverUrl,
@@ -245,7 +248,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     runnerToken: options.runnerToken,
     ready: () => {
       const activities = supervisor.activity();
-      const runIds = activities.map((run) => run.runId);
+      const runIds = [...new Set([...activities.map((run) => run.runId), ...starting])];
       const now = Date.now();
       const runActivities: Record<string, RunActivityReport> = {};
       for (const run of activities) {
@@ -272,7 +275,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
         background: background.list(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -599,26 +602,25 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     );
   }
 
-  /**
-   * Reads one runtime's account usage, and answers every request that came while it was being read with the same
-   * read: each starts a process of the runtime's, and the page may ask more than once.
-   */
+  /** One read of a runtime's account usage, by a process of the runtime's started now: also how a switch is checked. */
+  async function usageNow(kind: RuntimeKind, timeoutMs: number = RUNTIME_USAGE_TIMING.readTimeoutMs): Promise<RuntimeUsageDto> {
+    try {
+      const driver = await (options.loadDriver ?? loadRuntimeDriver)(kind);
+      if (driver.accountUsage === undefined) return { status: "unsupported", reason: "It cannot report its usage." };
+      // The adapter bounds the read itself; this is for one that hangs regardless.
+      const late = sleep(timeoutMs + 5_000, { status: "unavailable", reason: "It did not report its usage in time." } as const, { ref: false });
+      return await Promise.race([driver.accountUsage({ timeoutMs }), late]);
+    } catch (error) {
+      return { status: "unavailable", reason: (error instanceof Error ? error.message : String(error)).slice(0, 500) };
+    }
+  }
+
+  /** Answers every request that came while a runtime's usage was being read with the same read: the page may ask more than once. */
   const usageReads = new Map<RuntimeKind, Promise<RuntimeUsageDto>>();
   function readUsage(kind: RuntimeKind): Promise<RuntimeUsageDto> {
     let read = usageReads.get(kind);
     if (read === undefined) {
-      const started: Promise<RuntimeUsageDto> = (async (): Promise<RuntimeUsageDto> => {
-        try {
-          const driver = await (options.loadDriver ?? loadRuntimeDriver)(kind);
-          if (driver.accountUsage === undefined) return { status: "unsupported", reason: "It cannot report its usage." };
-          const timeoutMs = RUNTIME_USAGE_TIMING.readTimeoutMs;
-          // The adapter bounds the read itself; this is for one that hangs regardless.
-          const late = sleep(timeoutMs + 5_000, { status: "unavailable", reason: "It did not report its usage in time." } as const, { ref: false });
-          return await Promise.race([driver.accountUsage({ timeoutMs }), late]);
-        } catch (error) {
-          return { status: "unavailable", reason: (error instanceof Error ? error.message : String(error)).slice(0, 500) };
-        }
-      })().finally(() => {
+      const started: Promise<RuntimeUsageDto> = usageNow(kind).finally(() => {
         if (usageReads.get(kind) === started) usageReads.delete(kind);
       });
       read = started;
@@ -641,13 +643,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
    * until the server has it, as a turn's end is: a reset may have been spent, and the server must learn so.
    */
   function spendReset(frame: RuntimeLimitResetFrame): void {
-    const answer = (outcome: "unsupported" | "unknown", reason: string): void =>
+    const answer = (outcome: "unsupported" | "unknown" | "not_attempted", reason: string): void =>
       link.send(
         { type: "runtime:limit_reset_result", request_id: frame.request_id, runtime: frame.runtime, outcome, reason: reason.slice(0, 500) },
         { keep: true, repeatAs: `limit_reset ${frame.request_id}` },
       );
     const work = async (): Promise<void> => {
       if (!isRuntimeKind(frame.runtime)) return answer("unsupported", `This daemon runs ${RUNTIME_LIST}, not "${frame.runtime}".`);
+      // Which account it would be spent on is not known until the switch is over (runtimeAccounts.ts).
+      if (accounts.switching(frame.runtime)) return answer("not_attempted", "This computer is switching to another account now. Nothing was spent; try again once it has.");
       const driver = await (options.loadDriver ?? loadRuntimeDriver)(frame.runtime);
       if (driver.redeemLimitReset === undefined) return answer("unsupported", "Pier does not spend this runtime's limit resets.");
       const result = await driver.redeemLimitReset({
@@ -696,6 +700,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const { busy, quiet } = standing();
         // Connected: what the server sent before the connection dropped is handled first, as it comes again.
         if (quiet && pause.by === "upgrade" && drain.released === "no" && link.connected) release(drain);
+        const drainFrame = link.connected ? drainReport(drain, busy, quiet, Date.now()) : undefined;
+        if (drainFrame !== undefined) link.send(drainFrame);
         await writeDrainStatus(options.pierHome, {
           pause_id: pause.id,
           pid: process.pid,
@@ -750,6 +756,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // A deployment always drops the connection: what the server runs is asked again on each one.
         versions.refresh();
         // Says on each connection whether the runner is paused: a pause lifted while the daemon was away is over.
+        // A new connection is told how the daemon drains again.
+        if (drain !== undefined) drain.reported = undefined;
         if (frame.pause === undefined) resumed();
         else paused(frame.pause);
         runtimeModels.welcomed();
@@ -770,7 +778,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         break;
       case "run:start":
         debugLog.noteRun(frame.run_id, { handle: frame.agent_handle, runtime: frame.runtime });
-        inRunOrder(frame.run_id, () => start(frame), "start_failed");
+        starting.add(frame.run_id);
+        inRunOrder(frame.run_id, () => start(frame).finally(() => starting.delete(frame.run_id)), "start_failed");
         break;
       case "run:deliver":
         if (frame.delivery_seq !== undefined) {
@@ -816,7 +825,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         counted("accounts", () =>
           accounts.answer(frame, (result) => {
             // A read under way may be of the account it was on: the next request reads anew.
-            if (result.outcome === "switched" || result.outcome === "unknown") usageReads.delete("claude");
+            if ((result.outcome === "switched" || result.outcome === "unknown") && isRuntimeKind(frame.runtime)) usageReads.delete(frame.runtime);
             link.send(result, { keep: true, repeatAs: `account_result ${frame.request_id}` });
           }),
         ).catch((error: unknown) => {

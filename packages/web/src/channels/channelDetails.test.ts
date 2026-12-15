@@ -215,6 +215,7 @@ describe("agent live status and member partitioning", () => {
         watching: true,
         runtime: "claude",
         description: "Moderates #dev",
+        avatar_seed: "pier:pick",
         usage_limit: futureLimit,
         wake_paused_until: null,
       },
@@ -236,6 +237,7 @@ describe("agent live status and member partitioning", () => {
           display_name: "max",
           runtime: "antigravity",
           description: "Web UI specialist",
+          avatar_seed: "pier:calico",
         },
       ],
     ]);
@@ -261,6 +263,7 @@ describe("agent live status and member partitioning", () => {
       watching: true,
       runtime: "claude",
       description: "Moderates #dev",
+      avatarSeed: "pier:pick",
       status: { working: null, usageLimit: futureLimit, pausedUntil: null },
     });
     expect(grouped.standbyAgents).toHaveLength(1);
@@ -269,6 +272,7 @@ describe("agent live status and member partitioning", () => {
       watching: false,
       runtime: "antigravity",
       description: "Web UI specialist",
+      avatarSeed: "pier:calico",
       status: { working: { label: "Working on T-60", target: "T-60" }, usageLimit: null, pausedUntil: null },
     });
     expect(grouped.people).toEqual([{ handle: "marlow", displayName: "Ann Tam", avatarSeed: null }]);

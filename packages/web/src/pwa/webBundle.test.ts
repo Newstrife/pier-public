@@ -111,6 +111,8 @@ describe("vendor chunk classification", () => {
   });
 
   it("identifies cross-route shared app UI modules without capturing entry-only or page-only modules", () => {
+    expect(isSharedAppUiModule("/repo/packages/web/src/mobileSidebar.ts")).toBe(true);
+    expect(isSharedAppUiModule("/repo/packages/web/src/sync/queryRefresh.ts")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/SidePane.tsx")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/LazySlot.tsx")).toBe(true);
     expect(isSharedAppUiModule("C:\\repo\\packages\\shared\\src\\protocol\\tldr.ts")).toBe(true);

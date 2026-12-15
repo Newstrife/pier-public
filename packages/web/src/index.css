@@ -154,6 +154,10 @@
 .request-prose .markdown b {
   @apply text-[15px] font-semibold text-ink-950 dark:text-ink-50;
 }
+/* An urgent request's headline reads larger (T-699). */
+.request-prose-urgent .markdown b {
+  @apply text-[17px] leading-6;
+}
 .request-prose .markdown > * + * {
   margin-top: 0.375rem;
 }
@@ -457,6 +461,47 @@
 }
 .diagram figcaption {
   @apply mt-1 font-mono text-xs break-words whitespace-pre-wrap text-ink-500 dark:text-ink-400;
+}
+
+/*
+ * An HTML block in a Doc (messages/htmlBlock.ts): nothing in its frame can say how tall it is, so the frame has a
+ * height of its own, scrolls inside, and on a desk can be dragged taller.
+ */
+.html-block {
+  @apply max-w-full min-w-0;
+}
+.html-block-frame {
+  @apply max-w-full overflow-hidden rounded-lg bg-white ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:ring-ink-800;
+  height: min(28rem, 60vh);
+  min-height: 6rem;
+  max-height: 90vh;
+  resize: vertical;
+}
+/* The Preview/Source labels are drawn, not written: quoting a passage of the source counts the block's text from its start. */
+.html-block-mode::before {
+  content: attr(data-label);
+}
+.html-block-frame iframe {
+  @apply block h-full w-full border-0;
+}
+
+/* A Doc's pier-view block (T-705, a trial): its Board cards keep the Board's look inside the Doc's prose. */
+.task-view {
+  @apply max-w-full min-w-0;
+}
+.markdown ul.task-view-list {
+  @apply list-none pl-0;
+}
+.doc-prose .markdown .task-view-list > li + li {
+  margin-top: 0;
+}
+.doc-prose .markdown .task-view h3.task-view-title {
+  @apply mt-0 text-sm leading-[34px];
+}
+.markdown .task-view a[data-task-card] {
+  font-weight: inherit;
+  color: inherit;
+  text-decoration: none;
 }
 
 /* A Doc is read, not chatted: set it like a page of a logbook. */

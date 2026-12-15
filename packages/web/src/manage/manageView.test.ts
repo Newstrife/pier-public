@@ -22,6 +22,7 @@ import {
   DEFAULT_AGENT_LIST_FILTER,
   DEFAULT_CHANNEL_LIST_FILTER,
   describeComputerStatus,
+  drainWaitingFor,
   filterManagedAgents,
   filterManagedChannels,
   formatManageUsageSummary,
@@ -298,6 +299,7 @@ describe("manageView helpers", () => {
     expect(buildComputersSectionSummary({ runners, runs, queued })).toEqual({
       alertNotes: ["1 paused", "1 offline"],
       activityNotes: ["2 at work", "1 waiting"],
+      waitingNote: "1 waiting",
     });
     expect(
       buildComputersSectionSummary({
@@ -308,10 +310,12 @@ describe("manageView helpers", () => {
     ).toEqual({
       alertNotes: ["1 draining"],
       activityNotes: [],
+      waitingNote: null,
     });
     expect(buildComputersSectionSummary({ runners: [], runs: [], queued: [] })).toEqual({
       alertNotes: [],
       activityNotes: [],
+      waitingNote: null,
     });
 
     const miniGroups = buildComputerRuntimeSlots({
@@ -744,5 +748,40 @@ describe("a filter on one computer across its rename (T-162)", () => {
     }
     const options = filterManagedAgents(before, on, newRunners).computerOptions;
     expect(options.find((option) => option.value === computerFilterValue("a"))?.label).toBe("mini (1)");
+  });
+});
+
+describe("what a paused computer waits for (T-737)", () => {
+  const runs = [
+    makeRun({ id: "run-726", agent_handle: "ada", status: "idle", conversation: { id: "c-726", kind: "task", name: null, target: "T-726" } }),
+    makeRun({ id: "run-730", agent_handle: "keel" }),
+    makeRun({ id: "run-dm", agent_handle: "keel", conversation: null }),
+  ];
+
+  it("names each Run its daemon says keeps it busy, idle ones with tasks of their own too, and what kind of business", () => {
+    const runner = {
+      drain: {
+        busy: [
+          { run_id: "run-726", why: "background" as const },
+          { run_id: "run-730", why: "turn" as const },
+          { run_id: "run-dm", why: "input" as const },
+          { run_id: "run-gone-1234567", why: "other" as const },
+        ],
+        quiet: false,
+        reported_at: "2026-12-14T16:00:00.000Z",
+      },
+    };
+    expect(drainWaitingFor(runner, runs)).toBe(
+      "Waiting for @ada in T-726 (tasks of its own), @keel in T-136 (a turn), @keel in a conversation you cannot see (input on its way), Run run-gone (finishing up).",
+    );
+  });
+
+  it("says nothing when its daemon has not said, and that it is at rest only when it is", () => {
+    expect(drainWaitingFor({}, runs)).toBeNull();
+    expect(drainWaitingFor({ drain: { busy: [], quiet: true, reported_at: "2026-12-14T16:00:00.000Z" } }, undefined)).toBe("Waiting for nothing: its daemon is at rest.");
+    // A request to its runtime, say, keeps it from rest with no Run busy.
+    expect(drainWaitingFor({ drain: { busy: [], quiet: false, reported_at: "2026-12-14T16:00:00.000Z" } }, undefined)).toBe(
+      "Waiting for its daemon to finish what it has in hand outside any Run.",
+    );
   });
 });

@@ -22,6 +22,7 @@ import {
 import { activeRunForTask, queuedWakeForTask, type ShownTaskQueuedWake } from "../runs/activity.ts";
 import { sortWakesSoonestFirst } from "../runs/wakesSummary.ts";
 import { isArchived } from "../agents/archived.ts";
+import { soonestBackFirst } from "../later.ts";
 
 /** The Board's groups of live work, in display order. A group is never written back to the Task. */
 export const LIVE_GROUPS = [
@@ -65,6 +66,8 @@ export interface TaskCard {
   readonly heldUpBy: readonly string[];
   /** True when the Task waits specifically for the signed-in person's answer or approval. */
   readonly waitsOnMe: boolean;
+  /** Until when that person put its question off ("Later", T-687); only while it waits on them. */
+  readonly later?: string | undefined;
 }
 
 export interface CardLiveOptions {
@@ -82,6 +85,11 @@ export interface BoardColumn {
   readonly id: BoardColumnId;
   readonly title: string;
   readonly cards: readonly TaskCard[];
+  /**
+   * Waiting on you only: the questions the person put off (T-687), the soonest back first. Folded under the column,
+   * out of its count, its cards and keyboard stepping, and never stuck.
+   */
+  readonly later?: readonly TaskCard[] | undefined;
 }
 
 export interface BoardSources {
@@ -326,6 +334,7 @@ export function cardFor(
     unattended,
     heldUpBy,
     waitsOnMe: waitsOnMe(task, me),
+    ...(waitsOnMe(task, me) && task.waiting_later_until != null ? { later: task.waiting_later_until } : {}),
   };
 }
 
@@ -369,8 +378,19 @@ export function arrangeBoard({
     byColumn.get(columnOf(card))?.push(card);
   }
   byColumn.set("closed", lastChangedFirst.filter((task) => !seen.has(task.id)).map(toCard));
-  return BOARD_COLUMNS.map(({ id, title }) => ({ id, title, cards: byColumn.get(id) ?? [] }));
+  // What its agent asked as urgent goes first in Waiting on you, the rest keeping their order (T-699); what the
+  // person put off (T-687) leaves the column for its Later fold.
+  const requests = urgentFirst(byColumn.get("requests") ?? []);
+  const later = soonestBackFirst(requests.filter((card) => card.later !== undefined), (card) => card.later);
+  byColumn.set("requests", requests.filter((card) => card.later === undefined));
+  return BOARD_COLUMNS.map(({ id, title }) => ({ id, title, cards: byColumn.get(id) ?? [], ...(id === "requests" ? { later } : {}) }));
 }
+
+/** True for a card whose Task waits on a request its agent asked as urgent (T-699). */
+export const isUrgent = (card: Pick<TaskCard, "task">): boolean => card.task.status === "waiting" && (card.task.waiting_urgent ?? null) !== null;
+
+/** Urgent cards first; within each part, the order they came in. */
+export const urgentFirst = (cards: readonly TaskCard[]): TaskCard[] => [...cards.filter(isUrgent), ...cards.filter((card) => !isUrgent(card))];
 
 /** Keep hidden cards out of keyboard navigation. A focused view still has a home when it is empty. */
 export function visibleBoardColumns(
@@ -380,8 +400,8 @@ export function visibleBoardColumns(
 ): readonly BoardColumn[] {
   if (focus === "not_in_build") return columns.filter(({ id }) => id === "closed");
   if (focus === "waiting_on_me") return columns.filter(({ id }) => id === "requests");
-  return columns.filter(({ id, cards }) =>
-    (id !== "backlog" || showBacklog) && (cards.length > 0 || id === "closed" || id === "todo"),
+  return columns.filter(({ id, cards, later }) =>
+    (id !== "backlog" || showBacklog) && (cards.length > 0 || (later?.length ?? 0) > 0 || id === "closed" || id === "todo"),
   );
 }
 

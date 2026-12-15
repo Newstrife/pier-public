@@ -478,7 +478,7 @@ export async function pickRunner(tx: DbTx, name: string | undefined): Promise<{ 
     return named;
   }
   const [only, ...more] = all;
-  if (only === undefined) throw new InvalidRequestError("There is no runner yet. Run bootstrap first.");
+  if (only === undefined) throw new InvalidRequestError("There is no computer yet. Add one in the web page under Manage, Add a computer, or with pier-server runner create.");
   if (more.length > 0) throw new InvalidRequestError(`There is more than one runner; name one with --runner: ${all.map((r) => r.name).join(", ")}.`);
   return only;
 }
@@ -710,6 +710,7 @@ export async function listManagedAgents(db: DbPool, caller: Actor): Promise<Mana
       runnerId: actors.defaultRunnerId,
       runnerName: runners.name,
       archivedAt: actors.archivedAt,
+      portrait: actors.avatarSeed,
     })
     .from(actors)
     .leftJoin(runners, eq(runners.id, actors.defaultRunnerId))
@@ -732,6 +733,7 @@ export async function listManagedAgents(db: DbPool, caller: Actor): Promise<Mana
       role: isAdminAgent(row) ? "admin" : "member",
       channels: memberships.filter((m) => m.actorId === row.id && m.name !== null).map((m) => m.name ?? ""),
       archived_at: row.archivedAt?.toISOString() ?? null,
+      ...(row.portrait === null ? {} : { avatar_seed: row.portrait }),
     })),
   };
 }
@@ -741,6 +743,8 @@ export interface RunnerLiveness {
   isOnline(runnerId: string): boolean;
   defaultIdleStopMinutes?(runnerId: string): number | undefined;
   acceptsWork(runnerId: string): boolean;
+  /** While it is paused, which Runs its daemon last said keep it from coming to rest (`runner:drain`). */
+  drainOf?(runnerId: string): { readonly pauseId: string; readonly busy: NonNullable<RunnerDto["drain"]>["busy"]; readonly quiet: boolean; readonly reportedAt: Date } | undefined;
   /** How many limit resets its daemon is spending now (runs/runtimeUsage.ts). */
   resetsInFlight(runnerId: string): number;
   readonly defaultTaskSlots?: number | undefined;
@@ -763,6 +767,13 @@ const runnerColumns = {
 const selectRunners = (db: DbPool) => db.select(runnerColumns).from(runners);
 type RunnerRow = Awaited<ReturnType<typeof selectRunners>>[number];
 
+/** What the paused runner's daemon said of its drain, for the pause it is under now. */
+function drainDto(row: RunnerRow, liveness: RunnerLiveness): Pick<RunnerDto, "drain"> {
+  const drain = liveness.drainOf?.(row.id);
+  if (drain === undefined || drain.pauseId !== pauseOf(row)?.id) return {};
+  return { drain: { busy: drain.busy, quiet: drain.quiet, reported_at: drain.reportedAt.toISOString() } };
+}
+
 function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLiveness): RunnerDto {
   return {
     id: row.id,
@@ -777,6 +788,7 @@ function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLi
     speaks: row.connectedAt === null ? null : speaksWith(protocolsOf(row.protocols)),
     pause: pauseOf(row) ?? null,
     accepts_work: liveness.acceptsWork(row.id),
+    ...drainDto(row, liveness),
     task_slots: taskSlotsOfConfig(row.config, liveness.defaultTaskSlots ?? DEFAULT_TASK_SLOTS),
     idle_stop_minutes: idleStopOfConfig(row.config),
     default_idle_stop_minutes: liveness.defaultIdleStopMinutes?.(row.id),

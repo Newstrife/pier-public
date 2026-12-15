@@ -129,6 +129,14 @@ describe("needsAttention", () => {
     { id: "unattended", title: "Unattended", cards: [card(task(6, "in_progress"))] },
   ];
 
+  it("lists what you put off apart, never as stuck, however long it has waited (T-687)", () => {
+    const putOff = { ...card(task(7, "waiting", { waiting_on: "approval", waiting_for: "tao", waiting_since: ago(3 * STUCK_WAIT_MS) }), true), later: ago(-60_000) };
+    const withLater = columns.map((column) => column.id === "requests" ? { ...column, later: [putOff] } : column);
+    const attention = needsAttention(withLater, now, "all");
+    expect([attention?.waitingOnYou.map((each) => each.task.ref), attention?.later.map((each) => each.task.ref)]).toEqual([["T-1"], ["T-7"]]);
+    expect(attention?.stuck.map((each) => each.card.task.ref)).not.toContain("T-7");
+  });
+
   it("lists what waits on you, and as stuck the unattended and what waited on another or outside Pier a day or more", () => {
     const attention = needsAttention(columns, now, "all");
     expect(attention?.waitingOnYou.map((each) => each.task.ref)).toEqual(["T-1"]);

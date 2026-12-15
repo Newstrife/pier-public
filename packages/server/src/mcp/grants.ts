@@ -257,7 +257,7 @@ export async function revokeAgentGrants(tx: DbTx, agentId: string, byId: string,
 
 /** The owner ends one grant: an agent's for a connection, in the Task named or the one that holds everywhere. */
 export async function revokeMcpGrant(tx: DbTx, actor: Actor, body: RevokeMcpGrantBody, mcp: McpConnections, now = new Date()): Promise<RevokeMcpGrantResponse> {
-  requireOwner(actor, "Only the owner revokes a grant.");
+  requireOwner(actor, "Only the owner revokes a grant. A grant held in a Task ends when the Task is closed; to end one sooner, ask the owner: pier manual owner says how.");
   const agent = await actorByHandle(tx, body.agent);
   if (agent.kind !== "agent") throw new AgentNotFoundError(`@${agent.handle}`);
   let taskId: string | null = null;

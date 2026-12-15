@@ -5,7 +5,7 @@
  * `main.ts` calls it, and `pnpm --filter @pier/daemon start` is `run`.
  */
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -47,6 +47,13 @@ export const DAEMON_HELP = `Usage: pier daemon <command>
       --from <file>     install this package file (npm pack) instead of the server's
       --wait <minutes>  how long the daemon may take to finish (default 15). Past it, nothing changes, and
                         what is still running is listed
+      --interrupt-after <minutes>
+                        once paused, have the server announce in each busy Task that its Run is stopped
+                        after this long (1 to 10), then stop those Runs: what their turns were given is
+                        handed to them again, and an agent whose runtime ran tasks of its own is woken to
+                        start them again. Nothing is stopped while work outside Tasks keeps the computer
+                        busy. Once asked, the server may have stopped them even if this command is called
+                        off or does not hear its answer
   version             What this version is: the version, its commit, and the protocol versions it speaks
       --json            as JSON
   uninstall           Stop the service and remove it. The versions kept stay
@@ -375,7 +382,7 @@ async function upgradeCommand(context: Context): Promise<number> {
   const { args, env, pierHome, build, platform, print, printError } = context;
   const { values, positionals } = parseArgs({
     args: [...args],
-    options: { from: { type: "string" }, wait: { type: "string" } },
+    options: { from: { type: "string" }, wait: { type: "string" }, "interrupt-after": { type: "string" } },
     allowPositionals: true,
   });
   // Checked now, before anything changes; used only where the service is written for the first time.
@@ -385,6 +392,10 @@ async function upgradeCommand(context: Context): Promise<number> {
   const waitMinutes = values.wait === undefined ? undefined : Number(values.wait);
   if (waitMinutes !== undefined && !(Number.isFinite(waitMinutes) && waitMinutes > 0 && waitMinutes <= MAX_WAIT_MINUTES)) {
     throw new Refusal(`--wait takes a number of minutes up to ${MAX_WAIT_MINUTES}, not "${values.wait}".`, EXIT.usage);
+  }
+  const interruptAfter = values["interrupt-after"] === undefined ? undefined : Number(values["interrupt-after"]);
+  if (interruptAfter !== undefined && !(Number.isFinite(interruptAfter) && interruptAfter >= 1 && interruptAfter <= 10)) {
+    throw new Refusal(`--interrupt-after takes a number of minutes from 1 to 10, not "${values["interrupt-after"]}".`, EXIT.usage);
   }
   const from = values.from === undefined ? undefined : resolve(values.from);
   if (from !== undefined && !existsSync(from)) throw new Refusal(`${from} does not exist.`, EXIT.usage);
@@ -433,7 +444,11 @@ async function upgradeCommand(context: Context): Promise<number> {
             await writeServiceFile(service, pierHome, environment);
           },
         }),
-        { ...UPGRADE_LIMITS, ...(waitMinutes === undefined ? {} : { waitMs: Math.round(waitMinutes * 60_000) }) },
+        {
+          ...UPGRADE_LIMITS,
+          ...(waitMinutes === undefined ? {} : { waitMs: Math.round(waitMinutes * 60_000) }),
+          ...(interruptAfter === undefined ? {} : { interruptAfterMs: Math.round(interruptAfter * 60_000) }),
+        },
       ),
     );
     switch (outcome.kind) {
@@ -606,9 +621,24 @@ async function doctor({ args, env, pierHome, build, service: serviceOf, print }:
   }
   const found = RUNTIME_COMMANDS.filter((name) => onPath(name, path));
   add(found.length > 0, found.length > 0 ? `Runtimes on ${pathOf}: ${found.join(", ")}` : `No runtime on ${pathOf}: none of ${RUNTIME_COMMANDS.join(", ")}`);
+  // A Mac without its command line tools has only a stand-in git, which asks to install them and fails (T-712).
+  const git = await gitVersion(path);
+  add(
+    git === undefined ? "warn" : true,
+    git === undefined
+      ? `git does not run on ${pathOf}: agents' memory and Task worktrees need it. On macOS: xcode-select --install`
+      : `${git} on ${pathOf}`,
+  );
 
   for (const { ok, text } of findings) print(`${ok === true ? "ok  " : ok === "warn" ? "warn" : "FAIL"}  ${text}`);
   return findings.some((finding) => finding.ok === false) ? EXIT.failed : EXIT.done;
+}
+
+/** What `git --version` says with this PATH, or undefined when it does not run. */
+function gitVersion(path: string): Promise<string | undefined> {
+  return new Promise((done) => {
+    execFile("git", ["--version"], { env: { PATH: path }, timeout: 10_000 }, (error, stdout) => done(error === null ? stdout.trim() : undefined));
+  });
 }
 
 function onPath(command: string, path: string): boolean {

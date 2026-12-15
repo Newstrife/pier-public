@@ -27,6 +27,7 @@ import {
 import { PREFLIGHT_RULE_LABEL } from "../tasks/publishReview.ts";
 import { ALERT, CHIP, DANGER_BUTTON, FIELD, formatTime, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, PAGE_NOTICE } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
+import { PublicDocRefs, PublicLinkedFrom } from "./PublicDocRefs.tsx";
 import { messageOf, useDocPublication, useSession } from "./session.ts";
 
 const RULE_LABEL = PREFLIGHT_RULE_LABEL;
@@ -417,7 +418,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
                 {state.published.source_version}) until you save and publish an update.
               </p>
             )}
-            {liveUrl !== null ? (
+            {liveUrl !== null && (
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   aria-label="Public preview URL"
@@ -461,8 +462,6 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
                   </button>
                 )}
               </div>
-            ) : (
-              <p className="text-xs text-ink-500">Public link URL is visible only to a human workspace owner.</p>
             )}
             {confirmingRevoke && state.can_publish && (
               <div className="flex flex-wrap items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
@@ -736,6 +735,8 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
                   </ul>
                 )}
 
+                <PublicDocRefs refs={draft.doc_refs} />
+
                 {(draft.preflight.degraded_links.length > 0 || draft.preflight.degraded_images.length > 0) && (
                   <details className="rounded-md border border-ink-200 px-2.5 py-1.5 text-xs text-ink-600 dark:border-ink-800 dark:text-ink-300">
                     <summary className="font-medium">
@@ -821,6 +822,8 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
                 </label>
 
                 {!publishGate.ok && <p className="text-xs text-ink-500">{publishGate.reason}</p>}
+
+                <PublicLinkedFrom pages={state.linked_from} />
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button type="button" className={PRIMARY_BUTTON} disabled={!publishGate.ok || busy !== undefined} onClick={onPublish}>

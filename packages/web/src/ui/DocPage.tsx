@@ -60,6 +60,7 @@ import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { selectedQuote } from "../docs/docSelection.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { originList } from "../docs/visits.ts";
+import { richBlockFor } from "../messages/richBlocks.tsx";
 import { Markdown, type DocReadingOptions } from "../messages/Markdown.tsx";
 import { detailHash, paneRoute } from "../paneRoute.ts";
 import { InsidePane, usePaneCovered } from "./PaneContext.ts";
@@ -640,6 +641,7 @@ export function DocPage({
       highlightedHeadingSlug: highlight?.headingSlug,
       onCopySectionLink,
       onSelectComment: onSelectCommentBadge,
+      richBlock: richBlockFor,
     }),
     [
       copiedSlug,
@@ -730,7 +732,7 @@ export function DocPage({
   const actions: MenuAction[] = [
     ...(phone && canPin ? [{ label: pinned ? "Unpin" : "Pin", onSelect: handleTogglePin }] : []),
     ...(phone ? [{ label: "Discussion", onSelect: () => navigateHash(hashForTarget(info.ref)) }] : []),
-    ...(phone && !inside ? [{ label: showLinks ? "Text" : "Links", onSelect: () => switchViewInPlace(showLinks ? hashForDoc(info.ref) : hashForDocLinks(info.ref)) }] : []),
+    ...(phone && !inside ? [{ label: showLinks ? "Text" : "Map", onSelect: () => switchViewInPlace(showLinks ? hashForDoc(info.ref) : hashForDocLinks(info.ref)) }] : []),
     ...(editing === undefined
       ? [
           ...(!previewOpen ? [{ label: "Move", handsOffFocus: true, onSelect: () => setMoving(true) }] : []),
@@ -827,7 +829,7 @@ export function DocPage({
               title={showLinks ? `Back to the text of ${info.ref}` : `The Tasks of ${info.ref} and what leads from them`}
               className={QUIET_BUTTON}
             >
-              {showLinks ? "Text" : "Links"}
+              {showLinks ? "Text" : "Map"}
             </a>
           )}
           {!phone && <a href={hashForTarget(info.ref)} className={QUIET_BUTTON}>Discussion</a>}

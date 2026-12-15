@@ -110,7 +110,7 @@ function ArchivedAgentRow({ agent }: { readonly agent: ManagedAgentDto }) {
   const runsOn = [agent.runtime === null ? undefined : runtimeName(agent.runtime), agent.runner_name ?? undefined].filter((part) => part !== undefined);
   return (
     <li className="flex flex-wrap items-center gap-2.5 px-3 py-2 sm:px-3.5">
-      <Avatar handle={agent.handle} agent size="small" />
+      <Avatar handle={agent.handle} agent size="small" seed={agent.avatar_seed} />
       <div className="min-w-0 flex-1 text-sm">
         <span className="font-medium text-ink-600 dark:text-ink-300">@{agent.handle}</span>
         <span className="ml-2 text-xs text-ink-500 dark:text-ink-400">

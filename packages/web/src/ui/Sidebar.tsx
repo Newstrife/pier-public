@@ -52,6 +52,8 @@ import { saveBlobAs } from "./ImagePreview.tsx";
 import type { SortableItemProps } from "./useSortableList.ts";
 import { MENU_ITEM, POP, reportFailure, SURFACE } from "./kit.tsx";
 import { SidebarSection } from "./SidebarSection.tsx";
+import { DmFoldRow } from "./SidebarDmFold.tsx";
+import { dmFoldLabel, foldDirectMessages } from "../dmFold.ts";
 import { ThreadMark } from "./ThreadMark.tsx";
 import { NavItem, rowIcon, rowTone } from "./SidebarNavItem.tsx";
 import { MobileConversationList } from "./MobileConversationList.tsx";
@@ -483,6 +485,17 @@ export function Sidebar({
       working: channelWorking.get(channel.id),
     })),
   );
+  const [dmsUnfolded, setDmsUnfolded] = useState(false);
+  const dmFold = foldDirectMessages(
+    unpinnedOthers,
+    (actor) =>
+      `@${actor.handle}` === openStream ||
+      unreadOf(dmInboxByTarget.get(`@${actor.handle}`)) !== undefined ||
+      threadMarks.has(`@${actor.handle}`),
+    dmsUnfolded,
+  );
+  const dmFoldText = dmFoldLabel(dmFold, dmsUnfolded, unpinnedOthers.length);
+  const shownDmIds = new Set(dmFold.shown.map((actor) => actor.id));
   const dmsSummary = summarizeCollapsedSection(
     unpinnedOthers.map((actor) => ({
       current: false,
@@ -603,7 +616,7 @@ export function Sidebar({
             <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
           </ul>
         </div>
-        <div className="mr-2.25 min-h-24 flex-1 scroll-pt-8 overflow-y-auto pl-2.25 pb-4 pointer-coarse:scroll-pt-12 [@media(max-height:24rem)]:flex-none [@media(max-height:24rem)]:overflow-visible">
+        <div className="sidebar-sections mr-2.25 min-h-24 flex-1 scroll-pt-8 overflow-y-auto pl-2.25 pb-4 pointer-coarse:scroll-pt-12 [@media(max-height:24rem)]:flex-none [@media(max-height:24rem)]:overflow-visible">
           {pinnedEntries.length > 0 && (
             <SidebarSection
               id="pinned"
@@ -688,8 +701,14 @@ export function Sidebar({
               summary={dmsSummary}
               onToggle={toggleSection}
             >
-              <SortableRows section="dms" rows={sections.rows.dms} enabled={sections.ready.dms} grab="row" reorder={sections.reorder}>
-                {({ itemProps }) => unpinnedOthers.map((actor) => (
+              <SortableRows
+                section="dms"
+                rows={dmsUnfolded ? sections.rows.dms : sections.rows.dms.filter((row) => shownDmIds.has(row.key))}
+                enabled={sections.ready.dms && dmsUnfolded}
+                grab="row"
+                reorder={sections.reorder}
+              >
+                {({ itemProps }) => dmFold.shown.map((actor) => (
                   <DirectMessageSidebarItem
                     key={actor.id}
                     actor={actor}
@@ -704,8 +723,12 @@ export function Sidebar({
                   />
                 ))}
               </SortableRows>
+              {dmFoldText !== undefined && (
+                <DmFoldRow label={dmFoldText} unfolded={dmsUnfolded} onToggle={() => setDmsUnfolded((on) => !on)} />
+              )}
             </SidebarSection>
           )}
+          <div aria-hidden="true" className="sidebar-harbor hidden" />
         </div>
       </div>
       <div className="shrink-0 border-t border-ink-200 p-1.5 dark:border-ink-800">

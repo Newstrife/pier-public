@@ -79,7 +79,7 @@ const no = (reason: string, allowed = true): SideQuestionAvailability => ({ avai
 
 /** Why `actor` may not ask a side question, or undefined when it may. */
 function whyNotAllowed(actor: Actor): string | undefined {
-  return isOwner(actor) ? undefined : "Only a person can ask a side question.";
+  return isOwner(actor) ? undefined : "Only the owner can ask a side question. An agent asks the Run's agent in a message, or, as an admin, reads its transcript with pier runs logs.";
 }
 
 export function sideQuestionAvailability(actor: Actor, run: SideQuestionRun): SideQuestionAvailability {

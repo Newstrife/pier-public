@@ -25,8 +25,10 @@
  *   nonce is replaced once used, and on revoke, so a late retry neither publishes twice nor revives a revoked link.
  * - Revocation takes effect at once: `share_token` is cleared and the old address answers 404 from then on. It
  *   runs no preflight, so a preflight error cannot block it.
- * - The address of an active link is returned only to human owners. Others who can see the Doc see whether it is
- *   public and the public text, never the address, so the token stays out of agents' transcripts.
+ * - The address of an active link is returned to everyone who can see the Doc, agents included (T-685), so an agent
+ *   can put the links it asked for where they are needed without the owner copying them. The link exists to be read by
+ *   strangers, and if it leaks the owner revokes it with one click; revoking ends the address, though it cannot take
+ *   the token back out of transcripts it already reached. Unpublished and revoked Docs have no address to return.
  * - Preflight (`publicPreflight.ts`) runs once each on saving the draft, on viewing it, and on approving. The
  *   owner's confirmation of the warnings is bound to `warnings_sha256`, a hash of their set; when it changes they
  *   must be confirmed again. A verbatim private-conversation excerpt is checked against what the saver can see,
@@ -37,9 +39,13 @@
  *   breaking freshness, naming the publication and the Doc version it was taken from; never the token, the
  *   address or the public text.
  * - Public GET/HEAD requests at `/p/:token` and `/p/:token.txt` look up only
- *   `doc_public_links` joined to `doc_publications` by SHA-256 token hash, perform
- *   zero writes, never touch workspace tables, and never wake agents or create receipts. They are mounted before
+ *   `doc_public_links` joined to `doc_publications` by SHA-256 token hash, and then, only when the body has Doc
+ *   references (`D-n`), map those numbers to Doc ids (`docs.doc_number`, nothing else of the Doc) to read each one's
+ *   active link token and the title of the publication it points at (`publicDocRefs.ts`, T-702). They perform
+ *   zero writes, read no other workspace table, and never wake agents or create receipts. They are mounted before
  *   the `/api/*` sign-in. `.txt`, or a request preferring `text/plain`, gets the plain-text rendering.
+ * - The previews in the app (`preview_html`, `doc_refs`) resolve Doc references the same way, among the Docs the
+ *   reader can see, so a reader of the draft learns nothing of a Doc it cannot see.
  * - Any other path or method under `/p` gets the same 404 and never falls through to the web app; an unexpected
  *   error gets a static 500.
  * - Every `/p/*` response (200 and 404, GET and HEAD, HTML and `.txt`) sends
@@ -54,6 +60,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 
 import {
+  docNumberOf,
   publicPreviewPath,
   type DocPublicationDraftDto,
   type DocPublicationDto,
@@ -61,11 +68,12 @@ import {
   type DocPublicationSummaryDto,
   type DocPublicLinkDto,
   type MessageDto,
+  type PublicDocRefDto,
   type PublishDocBody,
   type SaveDocPublicationDraftBody,
 } from "@pier/shared/protocol";
 
-import { isOwner, isOwnerWebSession, requireOwner, requireOwnerWebSession } from "../auth/permissions.ts";
+import { isOwnerWebSession, requireOwner, requireOwnerWebSession } from "../auth/permissions.ts";
 import { hashToken, type Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, docPublicationDrafts, docPublications, docPublicLinks } from "../db/schema.ts";
@@ -75,7 +83,8 @@ import {
 } from "../errors.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { toMessageDto } from "../messages/queries.ts";
-import { lockDoc } from "./docLock.ts";
+import { changedDoc, lockDoc, type ChangedDoc } from "./docLock.ts";
+import { livePagesLinkingTo, loadPublicDocLinks, publicDocRefDtos, publicDocRefsOf } from "./publicDocRefs.ts";
 import { applyAuthorPrivateExcerptBlock, canonicalPublicationSha256, normalizeByline, publishReviewedDraft } from "./publishDraft.ts";
 import { getDoc } from "./docView.ts";
 import {
@@ -158,6 +167,23 @@ export { canonicalPublicationSha256 } from "./publishDraft.ts";
 
 export const isPublicPreviewPath = (path: string): boolean => path === "/p" || path.startsWith("/p/");
 
+/**
+ * The visitor page of a draft or publication as `actor` previews it now, and what each Doc reference in it becomes:
+ * resolved as for a visitor, but among the Docs `actor` can see (`publicDocRefs.ts`).
+ */
+async function previewWithDocRefs(
+  db: DbPool,
+  actor: Actor,
+  artifact: { readonly title: string; readonly content: string; readonly byline: string | null },
+): Promise<{ readonly preview_html: string; readonly doc_refs: PublicDocRefDto[] }> {
+  const refs = publicDocRefsOf(artifact.content);
+  const links = await loadPublicDocLinks(db, refs, actor.id);
+  return {
+    preview_html: renderPublicPreviewDocument({ title: artifact.title, content: artifact.content, byline: artifact.byline }, links),
+    doc_refs: publicDocRefDtos(refs, links),
+  };
+}
+
 /** Reads the Doc's draft, preflight, exact visitor HTML preview, and active public link state. */
 export async function getDocPublicationState(
   db: DbPool,
@@ -166,7 +192,6 @@ export async function getDocPublicationState(
   options: PublicPreviewOptions = {},
 ): Promise<DocPublicationStateResponse> {
   const doc = await getDoc(db, actor.id, reference);
-  const owner = isOwner(actor);
   const canPublish = isOwnerWebSession(actor);
 
   const [draftRow] = await db
@@ -213,11 +238,7 @@ export async function getDocPublicationState(
       updated_by: draftRow.updatedBy,
       updated_at: draftRow.updatedAt.toISOString(),
       preflight,
-      preview_html: renderPublicPreviewDocument({
-        title: draftRow.title,
-        content: draftRow.content,
-        byline: draftRow.byline,
-      }),
+      ...(await previewWithDocRefs(db, actor, draftRow)),
     };
   }
 
@@ -257,17 +278,13 @@ export async function getDocPublicationState(
       content_sha256: activeLink.contentSha256,
       approved_by: activeLink.approvedBy,
       approved_at: activeLink.approvedAt.toISOString(),
-      preview_html: renderPublicPreviewDocument({
-        title: activeLink.title,
-        content: activeLink.content,
-        byline: activeLink.byline,
-      }),
+      ...(await previewWithDocRefs(db, actor, activeLink)),
     };
     publicLink = {
       created_at: activeLink.createdAt.toISOString(),
       updated_at: activeLink.updatedAt.toISOString(),
-      // Only human owners receive the live URL path so agents do not capture live public tokens in transcripts.
-      path: owner && activeLink.shareToken !== null ? publicPreviewPath(activeLink.shareToken) : null,
+      // Everyone who can see the Doc gets the live address (see "Security boundaries" above).
+      path: activeLink.shareToken !== null ? publicPreviewPath(activeLink.shareToken) : null,
     };
   }
 
@@ -306,6 +323,7 @@ export async function getDocPublicationState(
     published,
     public_link: publicLink,
     latest_publication: latestPublication,
+    linked_from: await livePagesLinkingTo(db, { id: doc.id, number: docNumberOf(doc.ref)! }, actor.id),
   };
 }
 
@@ -413,6 +431,7 @@ export async function saveDocPublicationDraft(
 
 export interface DiscardDocPublicationDraftResult {
   readonly docId: string;
+  readonly doc: ChangedDoc;
 }
 
 /**
@@ -442,10 +461,11 @@ export async function discardDocPublicationDraft(
       updatedAt: sql`now()`,
     })
     .where(and(eq(docPublicationDrafts.docId, doc.id), isNull(docPublicationDrafts.discardedAt)));
-  return { docId: doc.id };
+  return { docId: doc.id, doc: changedDoc(doc) };
 }
 
 export interface PublishDocResult {
+  readonly doc: ChangedDoc;
   readonly state: DocPublicationStateResponse;
   readonly createdNewLink: boolean;
   readonly event: MessageDto;
@@ -478,11 +498,12 @@ export async function publishDocPreview(
     options,
   );
   const state = await getDocPublicationState(tx, actor, doc.id, { ...options, coalescePreflight: false });
-  return { state, createdNewLink: published.createdNewLink, event: published.event };
+  return { doc: changedDoc(doc), state, createdNewLink: published.createdNewLink, event: published.event };
 }
 
 export interface RevokeDocPublicLinkResult {
   readonly docId: string;
+  readonly doc: ChangedDoc;
   readonly revoked: boolean;
   readonly event: MessageDto | undefined;
 }
@@ -533,12 +554,12 @@ export async function revokeDocPublicLink(
     event = toMessageDto({ ...written, senderHandle: actor.handle });
   }
 
-  return { docId: doc.id, revoked, event };
+  return { docId: doc.id, doc: changedDoc(doc), revoked, event };
 }
 
 /**
  * Reads the currently approved public artifact for a visitor's token.
- * Touches ONLY `doc_public_links` and `doc_publications`, performs zero writes,
+ * Touches ONLY `doc_public_links` and `doc_publications` (its Doc references are read apart, `publicDocRefs.ts`), performs zero writes,
  * and returns only `{ title, content, byline }`.
  */
 export async function loadActivePublicPreview(
@@ -670,9 +691,11 @@ export function servePublicPreviews<E extends object>(app: Hono<E>, { db }: { re
           ? respondPublicText(c.req.method, 404, notFoundText)
           : respondPublicHtml(c.req.method, 404, notFoundHtml);
       }
+      // Doc references link to the referenced Docs' live public pages as of this request (`publicDocRefs.ts`).
+      const links = await loadPublicDocLinks(db, publicDocRefsOf(artifact.content));
       return wantsText
-        ? respondPublicText(c.req.method, 200, renderPublicPreviewText(artifact))
-        : respondPublicHtml(c.req.method, 200, renderPublicPreviewDocument(artifact));
+        ? respondPublicText(c.req.method, 200, renderPublicPreviewText(artifact, links))
+        : respondPublicHtml(c.req.method, 200, renderPublicPreviewDocument(artifact, links));
     } catch (error) {
       // The request's one log line keeps only allowlisted fields of the error (slowOperations.ts).
       noteFailure(error);

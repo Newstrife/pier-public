@@ -69,3 +69,18 @@ export function effortChoices(runner: RunnerDto | undefined, runtime: string, mo
 export function effortAfterModelChange(runner: RunnerDto | undefined, runtime: string, model: string | null, effort: string | null): string | null {
   return effortChoices(runner, runtime, model, null).options.some((option) => option.value === effort) ? effort : null;
 }
+
+/**
+ * An agent's model by the name its edit form gives it (`Fable 5.2`, `Default (Fable 5.2)`), so the list and the form
+ * agree; the id when the computer does not list it.
+ */
+export function modelLabel(runner: RunnerDto | undefined, runtime: string, model: string | null): string {
+  const found = offered(runner, runtime);
+  if (model === null) {
+    const usual = "note" in found ? undefined : found.models.find((entry) => entry.default === true);
+    const named = defaultNamed(usual?.display_name ?? usual?.id);
+    return named === DEFAULT ? "Default model" : named;
+  }
+  if ("note" in found) return model;
+  return found.models.find((entry) => entry.id === model)?.display_name ?? model;
+}

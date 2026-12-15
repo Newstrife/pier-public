@@ -3,9 +3,12 @@
 # outside Docker, on this machine, because it starts the agents with your logins.
 #
 #   docker compose up -d --build --wait
-#   docker compose run --rm pier bootstrap --owner <your-handle> --agent <agent-handle>   # once; prints the tokens
-#   docker compose run --rm pier password <your-handle>                                  # to sign in to the web page
+#   docker compose run --rm pier bootstrap --owner <your-handle> --no-agent   # once
+#   docker compose run --rm pier password <your-handle>                       # to sign in to the web page
 #
+# Then add this computer, and agents on it, under Manage in the web page.
+#
+# For an HTTPS address of its own, on a host you can reach from a phone, add compose.https.yaml.
 # For development, deploy/docker-compose.yml starts Postgres alone.
 name: pier
 
@@ -38,7 +41,13 @@ services:
         condition: service_healthy
 
   pier:
-    build: .
+    # The server, and the runner package Manage offers under Add a computer, built from the commit checked out
+    # here: the build reads that commit from .git, and refuses when the files differ from it.
+    build:
+      context: .
+      target: self-hosted
+      additional_contexts:
+        git: .git
     image: pier:local
     environment:
       DATABASE_URL: postgres://pier:${PIER_DB_PASSWORD:-pier}@postgres:5432/pier

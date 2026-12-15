@@ -316,12 +316,24 @@ export const readStates = pgTable(
     sidebarPosition: integer("sidebar_position"),
     /** Until when `pier read` showed what refers to a Task, Doc or thread; `-infinity` before (refs/withRead.ts only). */
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(sql`'-infinity'`),
+    /**
+     * People only, `target_kind = 'conv'`: until when what waits on them here is put off ("Later", inbox/later.ts). Set
+     * with `later_seq`, the `conv_seq` of the newest thing that needed them when they chose it; anything newer that
+     * needs them clears both, and so does their coming due (docs/DESIGN.md §4.7 item 8).
+     */
+    laterUntil: timestamp("later_until", { withTimezone: true }),
+    laterSeq: bigint("later_seq", { mode: "number" }),
   },
   (table) => [
     primaryKey({ columns: [table.actorId, table.targetKind, table.targetId] }),
     check("read_states_target_kind_check", isOneOf(table.targetKind, READ_TARGET_KINDS)),
     check("read_states_pinned_target_check", sql`${table.pinnedAt} IS NULL OR ${table.targetKind} = 'conv'`),
     check("read_states_sidebar_position_target_check", sql`${table.sidebarPosition} IS NULL OR ${table.targetKind} = 'conv'`),
+    check(
+      "read_states_later_check",
+      sql`(${table.laterUntil} IS NULL) = (${table.laterSeq} IS NULL) AND (${table.laterUntil} IS NULL OR ${table.targetKind} = 'conv')`,
+    ),
+    index("idx_read_states_later_due").on(table.laterUntil).where(sql`${table.laterUntil} IS NOT NULL`),
   ],
 );
 

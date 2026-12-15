@@ -13,8 +13,9 @@ import type { MessageDto, ReceiptDto, SendMessageResponse, TasksResponse } from 
 
 import { ApiError, type Api } from "../api/client.ts";
 import { threadOf } from "../routes.ts";
+import { docQueriesStaleAfter } from "../sync/docQueries.ts";
 import type { ChangeEvent } from "../sync/eventSocket.ts";
-import { queryRefresherOf, type QueryRefresher } from "../sync/queryRefresh.ts";
+import { queryRefresherOf, refreshActorQueries, type QueryRefresher } from "../sync/queryRefresh.ts";
 import { parseJoinEvent } from "./activity.ts";
 
 import {
@@ -460,25 +461,20 @@ export async function applyChange(
   if (event.type === "task:updated") {
     return refresher.refresh({ queryKey: ["tasks"] }, { queryKey: ["inbox"] }, { queryKey: ["mcp-grants"] });
   }
-  // Every Doc the page holds, listed or open, with its comments, plus Doc rows on an open Activity stream.
+  // The Docs the page holds, listed or open, with their comments and publication, plus Doc rows on an open Activity
+  // stream. When the event names the Doc, only its own and the lists (T-700). Not the public text a request to
+  // publish Docs shows (`publish-review`): that runs preflight, so it is read once a request.
   if (event.type === "doc:updated") {
     return refresher.refresh(
-      { queryKey: ["docs"] },
+      docQueriesStaleAfter(event.doc_ref),
+      // What a request to publish Docs holds, and whether each one's draft is still the one asked about (T-735).
+      { queryKey: ["tasks", "waiting-action"] },
       { queryKey: ["inbox", "activity"] },
       // A Doc's text now may refer to more, or fewer, things than before (T-212).
       { queryKey: ["refs"] },
     );
   }
-  // Actor profile updates (such as a person's chosen avatar seed) refresh actor lists, /api/me, and channel rosters.
-  if (event.type === "actors:updated") {
-    return refresher.refresh(
-      { queryKey: ["actors"] },
-      { queryKey: ["me"] },
-      { queryKey: ["manage", "members"] },
-      // An agent archived or unarchived elsewhere (T-239) moves between Manage → Agents' lists.
-      { queryKey: ["manage", "agents"] },
-    );
-  }
+  if (event.type === "actors:updated") return refreshActorQueries(refresher);
   if (event.type === "channels:updated") {
     return Promise.all([
       refresher.refresh({ queryKey: ["channels"] }, { queryKey: ["inbox"] }, { queryKey: ["threads"] }),
@@ -538,14 +534,19 @@ export async function applyChange(
     // (T-422) counts what was said in the workrooms of open Tasks.
     const open = queries.getQueryData<TasksResponse>(["tasks", "open"]);
     const workroom = open?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id);
-    // A Doc's progress (T-593) lists its Tasks' pull requests too, closed Tasks included.
-    const outcomes = queries
-      .getQueriesData<TasksResponse>({ queryKey: ["tasks", "outcome"] })
+    // A Doc's progress (T-593) and its pier-view blocks (T-705) show their Tasks' pull requests too, closed Tasks included.
+    const outcomes = [["tasks", "outcome"], ["tasks", "view"]]
+      .flatMap((queryKey) => queries.getQueriesData<TasksResponse>({ queryKey }))
       .filter(([, data]) => data?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id))
       .map(([queryKey]) => ({ queryKey }));
+    // News that needs the person ends their Later on a Task (T-687), which may be older than the open list holds.
+    const putOff = queries
+      .getQueryData<TasksResponse>(["tasks", "waiting on me"])
+      ?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id && task.waiting_later_until != null);
     await Promise.all([
       refresher.refresh(
         ...(workroom ? [{ queryKey: ["tasks", "open"] }, { queryKey: ["tasks", "day"] }] : []),
+        ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
         ...outcomes,
         { queryKey: ["inbox"] },
         // A new message may refer to a Task, a Doc or a message whose "Referenced in" or References is open (T-212).

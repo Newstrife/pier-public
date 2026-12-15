@@ -50,21 +50,28 @@ it("is said once when two servers of the same build start at the same time", asy
   const holder = new pg.Client({ connectionString: database.url });
   await holder.connect();
   let both: string[][];
+  let starting: Promise<string[]>[] = [];
   try {
     await holder.query("BEGIN");
     await holder.query("LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE");
-    const starting = [first, second].map((db) => announceRelease(db, release));
+    starting = [first, second].map((db) => announceRelease(db, release));
+    // Count the waiters in pg_locks alone: inside this transaction pg_stat_activity stays as it was when first read,
+    // so a connection opened after that never shows in it and the wait would not end.
+    const deadline = Date.now() + 10_000;
     for (let waiting = 0; waiting < 2; ) {
+      if (Date.now() > deadline) throw new Error(`Only ${waiting} of the 2 connections came to wait for the tasks table.`);
       await new Promise((resolve) => setTimeout(resolve, 10));
       const { rows } = await holder.query(
-        "SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'relation' AND NOT l.granted AND a.datname = current_database()",
+        "SELECT count(DISTINCT pid)::int AS n FROM pg_locks WHERE locktype = 'relation' AND NOT granted AND relation = 'tasks'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
       );
       waiting = (rows[0] as { n: number }).n;
     }
     await holder.query("COMMIT");
     both = await Promise.all(starting);
   } finally {
+    // Ending the connection gives the lock back, so neither announcement is left waiting when the database is dropped.
     await holder.end();
+    await Promise.allSettled(starting);
   }
 
   expect(both.flat().toSorted()).toEqual([...workrooms, workspace.channelId].toSorted());

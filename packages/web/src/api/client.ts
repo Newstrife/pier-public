@@ -51,6 +51,8 @@ import {
   type SavedListResponse,
   type SavedRef,
   type UnsaveResponse,
+  type SetLaterBody,
+  type LaterResponse,
   type UpdateAgentBody,
   type UpdateRunnerBody,
   type BackgroundProcessesResponse,
@@ -104,8 +106,6 @@ import {
   type SendMessageResponse,
   type LinksResponse,
   type TaskFlowResponse,
-  type AgentReviewResponse,
-  type ReviewPeriod,
   type CollabResponse,
   type TaskDayResponse,
   type DayRecordsResponse,
@@ -310,6 +310,10 @@ export interface Api {
   saveMessage(messageId: string): Promise<SavedRef>;
   /** Removes a save by its own id, even once its message is gone or out of sight. */
   unsaveMessage(savedId: string): Promise<UnsaveResponse>;
+  /** Puts off what waits on the caller in a conversation, as they saw it (T-687, `later.ts`). */
+  setLater(conversationId: string, body: SetLaterBody): Promise<LaterResponse>;
+  /** Brings what the caller put off back to "Waiting on you" now; nothing rings. */
+  bringBack(conversationId: string): Promise<LaterResponse>;
   /** The receipts of the conversation's messages from `fromSeq` to `toSeq`. */
   receipts(target: string, fromSeq: number, toSeq: number): Promise<ReceiptsResponse>;
   /** Tasks the caller may see, newest first: those not closed, or those done and canceled. */
@@ -324,6 +328,8 @@ export interface Api {
   tasksOfOutcome(doc: string): Promise<TasksResponse>;
   /** Visible `done` Tasks with at least one merged pull request not listed in this server build, however old. */
   tasksUndeployed(): Promise<TasksResponse>;
+  /** The Tasks a Doc's `pier-view` block selects: `query` is the block's (`parseTaskView`), one page of them. */
+  taskView(query: string): Promise<TasksResponse>;
   task(ref: string): Promise<TaskResponse>;
   /** How the Task went: who had its next move, from when to when (T-250). */
   taskFlow(ref: string): Promise<TaskFlowResponse>;
@@ -335,7 +341,6 @@ export interface Api {
   taskDay(span: { readonly since: string; readonly until: string }): Promise<TaskDayResponse>;
   /** The Docs a day changed and the owners' decisions in it (T-558). */
   dayRecords(span: { readonly since: string; readonly until: string }): Promise<DayRecordsResponse>;
-  agentReview(period: ReviewPeriod): Promise<AgentReviewResponse>;
   collab(since: string): Promise<CollabResponse>;
   /** Each time `from` reached `to`, over the span `collab` answered for. */
   collabItems(span: { readonly since: string; readonly until: string; readonly from: string; readonly to: string }): Promise<CollabItemsResponse>;
@@ -630,6 +635,8 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     savedIds: () => call("GET", "/api/saved/ids"),
     saveMessage: (messageId) => call("POST", "/api/saved", { message_id: messageId }),
     unsaveMessage: (savedId) => call("DELETE", `/api/saved/${encodeURIComponent(savedId)}`),
+    setLater: (conversationId, body) => call("PUT", `/api/inbox/later/${encodeURIComponent(conversationId)}`, body),
+    bringBack: (conversationId) => call("DELETE", `/api/inbox/later/${encodeURIComponent(conversationId)}`),
     receipts: (target, fromSeq, toSeq) =>
       call("GET", `${conversationPath(target, "receipts")}?${new URLSearchParams({ from_seq: String(fromSeq), to_seq: String(toSeq) }).toString()}`),
     tasks(which, limit) {
@@ -647,13 +654,13 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     tasksWaitingOnMe: () => taskPages(new URLSearchParams({ waiting_for: "me", limit: "200" })),
     tasksOfOutcome: (doc) => taskPages(new URLSearchParams({ status: "all", label: `${OUTCOME_LABEL}=${doc.toUpperCase()}`, limit: "200" })),
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
+    taskView: (query) => call("GET", `/api/tasks?${query}`),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
     taskFlow: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/flow`),
     links: (center) => call("GET", `${LINKS_PATH}?${new URLSearchParams({ center }).toString()}`),
     taskTrends: (day, tz) => call("GET", `/api/tasks/day/trends?${new URLSearchParams({ day, tz })}`),
     taskDay: (span) => call("GET", `/api/tasks/day?${new URLSearchParams(span).toString()}`),
     dayRecords: (span) => call("GET", `/api/day?${new URLSearchParams(span).toString()}`),
-    agentReview: (period) => call("GET", `/api/agent-review?period=${period}`),
     collab: (since) => call("GET", `/api/collab?${new URLSearchParams({ since }).toString()}`),
     collabItems: (span) => call("GET", `/api/collab/items?${new URLSearchParams(span).toString()}`),
     createTask: (body) => call("POST", "/api/tasks", body),

@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import type { TaskDayEntryDto, TaskDto } from "@pier/shared/protocol";
+import type { ActorDto, TaskDayEntryDto, TaskDto } from "@pier/shared/protocol";
 
 import { hashForTaskView, hashForToday } from "../routes.ts";
 import { arrangeBoard, waitsOnMe, type HomeFilterValue } from "../tasks/board.ts";
 import { waitAge } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { arrangeRecords, mergeProjects, recordProjects } from "../tasks/todayRecords.ts";
+import { LaterBackSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { arrangeDay, dayProjects, needsAttention, ROWS_PER_PROJECT, stuckLabel, type DayGroup } from "../tasks/today.ts";
 import { calendarDayKey, daySpan, formatDateKeyDay, formatDateKeyShort, formatFullDateTime, formatHourMinute, shiftDateKey, shortZoneLabel } from "../time.ts";
 import { ALERT, Avatar, BackLink, CHIP, HEADER, Icon, ICON_BUTTON, QUIET_BUTTON, REF, TONE, FILTER_SELECT } from "./bits.tsx";
@@ -57,7 +58,8 @@ export function Today({ day }: { readonly day?: string | undefined }) {
     return home === "all" || listed.some((each) => each.value === home) ? listed : [...listed, { value: home, label: home === "none" ? "No Home" : home }];
   }, [entries, records.data, home]);
 
-  const { sources, open, waiting, agents, actors, runs } = useLiveWork();
+  const { sources, open, waiting, actors, runs } = useLiveWork();
+  const roster = useMemo(() => new Map(actors.data?.actors.map((actor) => [actor.handle, actor])), [actors.data]);
   const attention = useMemo(
     () => (!isToday || open.data === undefined ? undefined : needsAttention(arrangeBoard({ ...sources, closed: [] }), now, home)),
     [isToday, open.data, sources, now, home],
@@ -177,7 +179,7 @@ export function Today({ day }: { readonly day?: string | undefined }) {
                 {view.done.length === 0 && <Empty text={isToday ? "Nothing done yet today." : "Nothing was done this day."} />}
                 {view.done.map((group) => (
                   <Group key={`${key} ${group.key}`} group={group} note={doneNote(group)}>
-                    {(entry) => <Row agents={agents} key={entry.task.id} task={entry.task} time={formatHourMinute(entry.at, timeZone)} chips={<PrChip entry={entry} />} />}
+                    {(entry) => <Row roster={roster} key={entry.task.id} task={entry.task} time={formatHourMinute(entry.at, timeZone)} chips={<PrChip entry={entry} />} />}
                   </Group>
                 ))}
                 {view.canceled.length > 0 && (
@@ -187,7 +189,7 @@ export function Today({ day }: { readonly day?: string | undefined }) {
                     note={`${view.canceled.length} · not counted as done`}
                     limit={0}
                   >
-                    {(entry) => <Row agents={agents} key={entry.task.id} task={entry.task} time={formatHourMinute(entry.at, timeZone)} chips={null} />}
+                    {(entry) => <Row roster={roster} key={entry.task.id} task={entry.task} time={formatHourMinute(entry.at, timeZone)} chips={null} />}
                   </Group>
                 )}
               </section>
@@ -204,7 +206,7 @@ export function Today({ day }: { readonly day?: string | undefined }) {
                   <Group key={`${key} ${group.key}`} group={group} note={`${group.entries.length}`}>
                     {(entry) => (
                       <Row
-                        agents={agents}
+                        roster={roster}
                         key={entry.task.id}
                         task={entry.task}
                         time={formatHourMinute(entry.at, timeZone)}
@@ -252,22 +254,40 @@ function Attention({ items, day, now }: {
   items: ReturnType<typeof needsAttention>; day: ReportDay | undefined; now: number;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const task = (row: TaskDto, label: string, urgent: boolean) => (
-    <a key={row.id} className="td-request" href={hashForTaskView(row.ref, "conversation")} data-pane-link="today">
-      <span className="td-line">
-        <b className={urgent ? "td-urgent" : ""}>{label}</b>
-        <span className={REF}>{row.ref}</span>
-        <small>{urgent && (row.waiting_on === "approval" ? "Approval · " : "Answer · ")}{waitAge(row, now)}</small>
-        <Next />
-      </span>
-      <span className="line-clamp-2" title={row.title}>{row.waiting_note?.split("\n")[0] || row.title}</span>
-    </a>
-  );
+  const task = (row: TaskDto, label: string, urgent: boolean) => {
+    // Asked as urgent by its agent (T-699): it comes first, tinted, with why.
+    const why = urgent && row.status === "waiting" ? (row.waiting_urgent ?? null) : null;
+    return (
+      <a key={row.id} className={why === null ? "td-request" : "td-request td-request-urgent"} href={hashForTaskView(row.ref, "conversation")} data-pane-link="today">
+        <span className="td-line">
+          <b className={urgent ? "td-urgent" : ""}>{why === null ? label : "Urgent"}</b>
+          <span className={REF}>{row.ref}</span>
+          <small>{urgent && (row.waiting_on === "approval" ? "Approval · " : "Answer · ")}{waitAge(row, now)}</small>
+          <Next />
+        </span>
+        <span className="line-clamp-2" title={row.title}>{row.waiting_note?.split("\n")[0] || row.title}</span>
+        {why !== null && <span className="td-why line-clamp-2">{why}</span>}
+      </a>
+    );
+  };
   return (
     <section aria-label="Waiting on you and stuck Tasks" className="td-panel td-attention">
       {!items ? <p className="td-empty">Waiting for the Board…</p> : <>
         {!items.waitingOnYou.length && <p className="td-empty">Nothing waits on you.</p>}
         {items.waitingOnYou.slice(0, expanded ? undefined : 1).map(({ task: row }) => task(row, "Waiting on you", true))}
+        <LaterFoldSlot count={items.later.length} className="px-1 py-1">
+          <ul aria-label="Later">
+            {items.later.map(({ task: row, later }) => (
+              <li key={row.id} className="flex items-center gap-2 py-1">
+                <a className="flex min-w-0 flex-1 items-baseline gap-1.5" href={hashForTaskView(row.ref, "conversation")} data-pane-link="today" title={row.title}>
+                  <span className={REF}>{row.ref}</span>
+                  <span className="min-w-0 truncate text-[13px]">{row.waiting_note?.split("\n")[0] || row.title}</span>
+                </a>
+                {later !== undefined && <LaterBackSlot conversationId={row.workroom_conversation_id} name={row.ref} until={later} now={now} />}
+              </li>
+            ))}
+          </ul>
+        </LaterFoldSlot>
         {!items.stuck.length && <p className="td-empty">No stuck Tasks.</p>}
         {items.stuck.slice(0, expanded ? undefined : 1).map(({ card, reason }) => task(card.task, stuckLabel(reason), false))}
         {(items.waitingOnYou.length > 1 || items.stuck.length > 1) && (
@@ -318,11 +338,11 @@ function Group({
   );
 }
 
-function Who({ handle, agent }: { readonly handle: string | null; readonly agent: boolean }) {
+function Who({ handle, actor }: { readonly handle: string | null; readonly actor: ActorDto | undefined }) {
   if (handle === null) return <span className={NOTE}>nobody</span>;
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-xs text-ink-600 dark:text-ink-300">
-      <Avatar handle={handle} agent={agent} size="icon" />
+      <Avatar handle={handle} agent={actor?.kind !== "human"} seed={actor?.avatar_seed} size="icon" />
       <span className="truncate">{handle}</span>
     </span>
   );
@@ -331,17 +351,16 @@ function Who({ handle, agent }: { readonly handle: string | null; readonly agent
 /** A Task's line: when, which, its title, what to say of it, and who has it. On a phone, the rest under the title. */
 function Row({
   task,
-  agents,
+  roster,
   time,
   chips,
 }: {
   readonly task: TaskDto;
-  /** Who of those named is an agent; unknown while loading, when all are drawn as agents. */
-  readonly agents: ReadonlySet<string> | undefined;
+  readonly roster: ReadonlyMap<string, ActorDto>;
   readonly time: string;
   readonly chips: ReactNode;
 }) {
-  const who = <Who handle={task.assignee} agent={task.assignee === null || agents === undefined || agents.has(task.assignee)} />;
+  const who = <Who handle={task.assignee} actor={task.assignee === null ? undefined : roster.get(task.assignee)} />;
   return (
     <li>
       <a

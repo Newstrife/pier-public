@@ -43,6 +43,8 @@ describeWeb("archiving an agent from Manage → Agents (T-239)", () => {
     try {
       await signIn(page);
       const dms = page.locator('nav[aria-label="Conversations"]');
+      // Read direct messages wait behind the fold row (T-693).
+      await dms.locator("button[data-dm-fold]").click();
       await expect.poll(() => dms.getByText(magpie.handle).count()).toBeGreaterThan(0);
 
       await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });

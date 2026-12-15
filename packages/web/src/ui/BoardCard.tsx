@@ -1,8 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { formatWakeWait, outcomeOf, type MeResponse, type RunDto } from "@pier/shared/protocol";
+import { formatWakeWait, outcomeOf, type MeResponse, type RunDto, type TaskView } from "@pier/shared/protocol";
 
 import { Markdown } from "../messages/Markdown.tsx";
+import { LaterMenuSlot } from "./LazyLater.tsx";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
 import { describeTaskActivity, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { channelBareName } from "../sidebar.ts";
@@ -40,6 +41,9 @@ const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-30
 const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-sky-800 dark:text-sky-300";
 
 /** A Board row keeps actions and links above its stretched Task link. */
+/** An urgent request's hairline ring, with its tint (T-699): no bar down an edge (packages/web/AGENTS.md「Look」). */
+const URGENT_EDGE = "ring-1 ring-signal-300 ring-inset dark:ring-signal-800";
+
 export function Card({
   card,
   compact = false,
@@ -52,6 +56,7 @@ export function Card({
   onRegisterCard,
   onSelectCard,
   onOpenReply,
+  inView,
 }: {
   readonly card: TaskCard;
   /** Backlog and Closed use shorter rows on wide screens. */
@@ -66,9 +71,14 @@ export function Card({
   onSelectCard(ref: string): void;
   /** Opens the Task, with the reply box for `choice` open; none opens it as it is. */
   onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
+  /**
+   * The card is in a Doc's `pier-view` block (T-705): it offers no answer or decision, which are given on the Task,
+   * and shows the assignee, the pull requests and the labels the view names.
+   */
+  readonly inView?: TaskView["show"] | undefined;
 }) {
   const { task, inbox, queued, scheduledWakes, unattended, heldUpBy, waitsOnMe } = card;
-  const merged = mergedPrsChip(task.merged_prs, task.status);
+  const merged = inView?.pr === false ? null : mergedPrsChip(task.merged_prs, task.status);
   const closed = task.status === "done" || task.status === "canceled";
   const liveActivity = card.working ? describeTaskActivity(task, runs, now) : null;
   const scheduledWake = useMemo(
@@ -85,8 +95,8 @@ export function Card({
   );
   const isWaiting = task.status === "waiting";
   const asking = asksAnAgent(task);
-  const answerable = mayAnswer(task, me.handle);
-  const mayDecide = mayDecideApproval(task);
+  const answerable = inView === undefined && mayAnswer(task, me.handle);
+  const mayDecide = inView === undefined && mayDecideApproval(task);
   const options = isWaiting ? offeredOptions(task, { answerable, mayDecide }) : [];
   // Several questions asked at once are answered on the Task's own card (T-473).
   const asked = isWaiting ? questionsAsked(task) : 0;
@@ -101,7 +111,7 @@ export function Card({
   );
   const heading = isWaiting ? (asking ? waitLabel(task, false) : waitingHeading(task)) : "";
   const age = waitAge(task, now);
-  const prs = prLabel(task.watched_prs, now);
+  const prs = inView?.pr === false ? null : prLabel(task.watched_prs, now);
   const shownPrompt = expanded ? prompt.full : prompt.headline;
   // A request the server carries out on approval is always shown whole where it can be approved (DESIGN.md §4.5).
   const clamp = !expanded && !whole;
@@ -121,11 +131,16 @@ export function Card({
   const showWaitingBox = isWaiting && (shownPrompt !== null || answerable || mayDecide);
 
   const reason = wakePreview(task.ref, scheduledWake?.reason ?? null);
+  // Asked as urgent by its agent (T-699): first in Waiting on you, larger, tinted, with why.
+  const urgent = isWaiting ? (task.waiting_urgent ?? null) : null;
+  const urgentMine = urgent !== null && waitsOnMe;
   const rowTone = selected
     ? "bg-signal-50 ring-1 ring-signal-500 ring-inset dark:bg-signal-950/70 dark:ring-signal-300"
-    : waitsOnMe
-      ? "hover:bg-signal-50 dark:hover:bg-signal-950/60"
-      : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
+    : urgentMine
+      ? "bg-signal-50/70 hover:bg-signal-50 dark:bg-signal-950/30 dark:hover:bg-signal-950/60"
+      : waitsOnMe
+        ? "hover:bg-signal-50 dark:hover:bg-signal-950/60"
+        : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
 
   const nonBusyTitle =
     queued !== undefined && queued.reason !== "busy"
@@ -147,7 +162,8 @@ export function Card({
       <div
         title={cardTitle}
         data-task-unattended={unattended ? "true" : undefined}
-        className={`relative px-3.5 py-3 transition-colors ${compact ? "lg:py-2.5" : ""} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
+        data-urgent={urgent === null ? undefined : true}
+        className={`relative px-3.5 py-3 transition-colors ${urgentMine && !selected ? URGENT_EDGE : ""} ${compact ? "lg:py-2.5" : ""} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
       >
         {isWaiting && (
           <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-signal-700 dark:text-signal-300" : "text-ink-600 dark:text-ink-300"}`}>
@@ -155,8 +171,14 @@ export function Card({
             {age && <span className="shrink-0 tabular-nums"><span className="sr-only">Waiting for </span>{age}</span>}
           </p>
         )}
+        {urgent !== null && (
+          <p className="mb-1.5 flex items-start gap-1.5 text-[13px] leading-[18px] font-semibold text-signal-800 dark:text-signal-200">
+            <span className="shrink-0 rounded bg-signal-700 px-1.5 text-[11px] leading-[18px] text-white dark:bg-signal-300 dark:text-ink-950">Urgent</span>
+            <span className="min-w-0 break-words">{urgent}</span>
+          </p>
+        )}
         <p
-          className={`flex items-start gap-2 font-semibold leading-[1.42] text-[15px] break-words tracking-[-0.006em] ${waitsOnMe ? "" : "sm:text-[14px]"} ${compact ? "lg:font-[650]" : ""} ${
+          className={`flex items-start gap-2 font-semibold leading-[1.42] break-words tracking-[-0.006em] ${urgentMine ? "text-[17px]" : "text-[15px]"} ${waitsOnMe ? "" : "sm:text-[14px]"} ${compact ? "lg:font-[650]" : ""} ${
             task.status === "canceled" ? "text-ink-500 line-through decoration-ink-300 dark:decoration-ink-600" : closed ? "text-ink-600 dark:text-ink-300" : ""
           }`}
         >
@@ -235,7 +257,22 @@ export function Card({
                     >
                       Decline…
                     </button>
+                    <button
+                      type="button"
+                      className={`${QUIET_BUTTON} px-2.5 py-1 text-xs`}
+                      title="Discuss it first: nothing is approved, and the agent can ask again"
+                      onClick={() => onOpenReply(task.ref, "discuss", request)}
+                    >
+                      Discuss…
+                    </button>
                   </>
+                )}
+                {waitsOnMe && (
+                  <LaterMenuSlot
+                    target={{ conversationId: task.workroom_conversation_id, waitingEventId: task.waiting_event_id, seq: inbox?.needs_me_message?.seq }}
+                    name={task.ref}
+                    className="ml-auto"
+                  />
                 )}
                 {canExpand && (
                   <button
@@ -313,7 +350,14 @@ export function Card({
               {outcomeOf(task.labels)}
             </span>
           )}
-          {task.assignee === null ? (
+          {inView?.labels.map((name) =>
+            !Object.hasOwn(task.labels, name) ? null : (
+              <span key={name} className="min-w-0 shrink truncate font-mono text-[11px]" title={`${name}=${task.labels[name]}`}>
+                {name}={task.labels[name]}
+              </span>
+            ),
+          )}
+          {inView?.assignee === false ? null : task.assignee === null ? (
             <span className="truncate">Nobody's</span>
           ) : (
             <span className="min-w-0 truncate" title={`@${task.assignee}${agents.has(task.assignee) ? " (agent)" : ""}`}>

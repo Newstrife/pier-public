@@ -336,8 +336,8 @@ class DimensionAccumulator {
   }
 }
 
-/** The review and Today count the lifetime of every Run that started in the window, including idle time. */
-export function runElapsedMs(start: Date, end: Date | null, until: Date): number {
+/** Today counts the lifetime of every Run that started in the window, including idle time. */
+function runElapsedMs(start: Date, end: Date | null, until: Date): number {
   return Math.max(0, Math.min((end ?? until).getTime(), until.getTime()) - start.getTime());
 }
 

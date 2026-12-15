@@ -5,7 +5,8 @@
 # page is built. The daemon is not in it: it runs on the machine whose agents
 # it starts, with that machine's logins. compose.yaml runs this with Postgres.
 #
-#   docker build -t pier .
+#   docker build -t pier .                                         # offers no runner package
+#   docker build --build-context git=.git --target self-hosted .   # offers one built from this commit, as compose.yaml does
 
 FROM node:24-slim AS base
 # pnpm, at the version package.json names.
@@ -52,6 +53,47 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=20s \
 # The commands of pier-server: serve (the default), migrate, bootstrap, password <handle>.
 ENTRYPOINT ["node", "packages/server/src/main.ts"]
 CMD ["serve"]
+
+# The runner package for the self-hosted target below, built from the commit this checkout is at. compose.yaml
+# passes the checkout's .git, read-only, as the build context named git (.dockerignore keeps it out of the main
+# one); only that commit's files are fetched from it, not its history or configuration.
+FROM base AS runner-build
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+RUN --mount=type=bind,from=git,target=/checkout.git <<'EOF'
+set -eu
+git config --global --add safe.directory '*'
+git init --quiet .
+git fetch --quiet --depth 1 file:///checkout.git HEAD
+git checkout --quiet FETCH_HEAD
+EOF
+# The server is built from the files here and the package from the commit: they have to be the same, or the
+# server would describe a package other than the one it offers. What goes into either is compared.
+RUN --mount=type=bind,target=/context <<'EOF'
+set -eu
+paths="package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json patches packages/shared packages/server packages/cli packages/daemon packages/runner"
+differ=$(
+  git ls-files -- $paths | grep -Ev '(^|/)(dist|node_modules)/|\.test\.ts$' | while read -r file; do
+    cmp -s "$file" "/context/$file" || printf '  %s\n' "$file"
+  done
+  # .dockerignore leaves node_modules, dist and tests out of /context.
+  cd /context && find $paths -type f 2>/dev/null |
+    grep -E '\.(ts|tsx|mts|js|mjs|json|sql|patch)$' | while read -r file; do
+      [ -e "/build/$file" ] || printf '  %s (not in the commit)\n' "$file"
+    done
+)
+if [ -n "$differ" ]; then
+  printf 'The runner package is built from the commit checked out, %s, and the server from the files here.\nThese differ from that commit:\n%s\nCommit them, or set them aside, and build again.\n' "$(git rev-parse --short HEAD)" "$differ" >&2
+  exit 1
+fi
+EOF
+RUN --mount=type=cache,target=/root/.cache pnpm install --frozen-lockfile --filter @rubycatco/pier...
+RUN pnpm --filter @pier/cli build && pnpm --filter @rubycatco/pier build && node packages/runner/scripts/stage.ts
+
+# What compose.yaml builds: the server, offering under Add a computer a runner package built from the same commit.
+FROM server AS self-hosted
+COPY --from=runner-build /build/build/runner-package/manifest.json /build/build/runner-package/pier.tgz /pier/runner-package/
+ENV PIER_RUNNER_PACKAGE_DIR=/pier/runner-package
 
 # Only an explicitly selected build carries a CI-verified runner release.
 FROM server AS with-runner

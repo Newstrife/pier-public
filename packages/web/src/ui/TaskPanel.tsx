@@ -127,13 +127,14 @@ export function useTaskActions(taskRef: string): TaskActionController {
     setBusy(true);
     try {
       const changed =
-        body === "answer"
-          ? // The answer is to the question shown: asked again since, the server refuses it.
+        body === "answer" || body === "discuss"
+          ? // The answer is to the question shown: asked again since, the server refuses it. Discussing a request for
+            // approval needs it named: without one the server refuses it.
             await api.answerTask(task.ref, {
               answer: note.trim(),
               ...(task.waiting_event_id === null ? {} : { waiting_event_id: task.waiting_event_id }),
             })
-          : typeof body === "string"
+          : body === "approve" || body === "decline"
             ? // So is the decision: on a request asked anew since, it decides nothing.
               await api.decideTask(task.ref, body, {
                 ...(note.trim() === "" ? {} : { note: note.trim() }),

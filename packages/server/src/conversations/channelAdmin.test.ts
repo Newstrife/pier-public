@@ -143,7 +143,7 @@ describe("making an agent an admin", () => {
       role: "member",
     });
     const refused = await viaRun(fresh("revoked"));
-    expect([refused.status, refused.error?.message]).toEqual([403, "Only an owner, or an agent an owner made an admin, may do that."]);
+    expect([refused.status, refused.error?.message]).toEqual([403, "Only an owner, or an agent an owner made an admin, may do that. Ask an admin agent (pier actors marks them) or the owner: pier manual owner says how."]);
   });
 });
 
@@ -426,7 +426,7 @@ describe("one admin agent, from what it may do to what it may not (D-40 C)", () 
     const published = await api.call(workspace.owner.token, "POST", `/api/docs/${doc.body.doc.ref}/publication/publish`, { body: {} });
     expect([published.status, published.error?.message]).toEqual([
       403,
-      "Only a signed-in human workspace owner in the web page may publish or update a public preview.",
+      "Only a signed-in human workspace owner in the web page may publish or update a public preview. An agent asks for it: pier doc publish D-n --task T-n.",
     ]);
 
     // An agent reads its own memory; the daemon of its machine and the owner reach it too; another machine's does not.
@@ -467,10 +467,10 @@ describe("the scope of workspace roles", () => {
     const human = await database.db.transaction((tx) => createActor(tx, "human"));
     const humanAdmin = await database.db.transaction((tx) => createActor(tx, "human", { role: "admin" }));
     for (const caller of [human, humanAdmin, peer]) {
-      expect((await as(caller).create({})).error?.message).toBe("Only an owner, or an agent an owner made an admin, may do that.");
-      expect((await api.call(caller.token, "PATCH", "/api/agents/missing", { body: {} })).error?.message).toBe("Only an owner may do that.");
+      expect((await as(caller).create({})).error?.message).toBe("Only an owner, or an agent an owner made an admin, may do that. Ask an admin agent (pier actors marks them) or the owner: pier manual owner says how.");
+      expect((await api.call(caller.token, "PATCH", "/api/agents/missing", { body: {} })).error?.message).toBe("Only the owner may do that. An agent asks the owner from a Task it has: pier manual owner says how.");
       expect((await api.call(caller.token, "POST", "/api/docs/D-99999/publication/publish", { body: {} })).error?.message)
-        .toBe("Only a signed-in human workspace owner in the web page may publish or update a public preview.");
+        .toBe("Only a signed-in human workspace owner in the web page may publish or update a public preview. An agent asks for it: pier doc publish D-n --task T-n.");
     }
   });
 });

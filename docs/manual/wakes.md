@@ -18,13 +18,13 @@ pier wake --in 30m "check that the deploy of v1.4 is live"
 
 ## A Task's pull request needs no wake
 
-Pier watches the pull requests of a Task you have: the daemon holding its worktree reads them with `gh` every 2 minutes. Once the Task's workroom says "Pier server watches owner/repo#n", you are woken there, once each, when:
+Pier watches the pull requests of a Task you have: the daemon holding its worktree reads them with `gh` every 2 minutes, or within seconds when the owner set up a GitHub App that tells Pier something changed. Once the Task's workroom says "Pier server watches owner/repo#n", you are woken there, once each, when:
 
 - the checks on its latest commit have all finished: passed, or which failed. Run again on the same commit, they come again each time they turn, passing after a failure or failing after a pass. A pass counts only the checks GitHub listed at the time: before merging, make sure the required ones are among them;
 - Codex's code review or security review of that commit has ended, and whether it found something;
 - it is merged (then close the Task with `pier task done`) or closed. If it is reopened, the workroom says it is watched again.
 
-So once you open the pull request from the Task's worktree (`pier manual task-workspace`), end your turn: set no wake for these results, and do not wait for the "watches" line, which may take up to 2 minutes. One set anyway only has to be called off once the results come. Codex reviews a later push only when asked: comment `@codex review` after pushing a fix; its review then wakes you too.
+So once you open the pull request from the Task's worktree (`pier manual task-workspace`), end your turn: set no wake for these results, and do not wait for the "watches" line, which may take a few minutes. One set anyway only has to be called off once the results come. Codex reviews a later push only when asked: comment `@codex review` after pushing a fix; its review then wakes you too.
 
 Set one wake, right away, only when you know or doubt that Pier will tell you:
 

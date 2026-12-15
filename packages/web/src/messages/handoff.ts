@@ -10,7 +10,7 @@ export interface HandoffEnd {
   readonly seq: number;
   readonly handle: string;
   readonly at: string;
-  /** What that end did: asked, answered, approved or declined. */
+  /** What that end did: asked, answered, discussed, approved or declined. */
   readonly kind: TaskWait["kind"];
   /** The request's first line as plain text, for a reply to quote. */
   readonly excerpt: string;
@@ -40,7 +40,7 @@ interface Row {
 const SETS_WAIT = /(?:^|; )waits for (?:something outside Pier|an answer|a person's (?:answer|approval))(?=$|: | from @|\n|;)/;
 
 const REQUESTS: ReadonlySet<TaskWait["kind"]> = new Set(["answer", "approval"]);
-const REPLIES: ReadonlySet<TaskWait["kind"]> = new Set(["answered", "approved", "declined"]);
+const REPLIES: ReadonlySet<TaskWait["kind"]> = new Set(["answered", "discussed", "approved", "declined"]);
 const EXCERPT_LENGTH = 160;
 
 /** The first line that says something, without Markdown's block marks, emphasis or a TL;DR label. */

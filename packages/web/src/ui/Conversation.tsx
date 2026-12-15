@@ -60,7 +60,7 @@ import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { KeepOpenButton, KeepOpenContext, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { toasts } from "./kit.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
-import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskFlowSlot, LazyTaskLinksSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
+import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskLinksSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { type LocateMessageRequest, MessageList, type ThreadControls } from "./MessageList.tsx";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
@@ -643,9 +643,8 @@ function Stream({
             </div>
           </header>}
           {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
-          {isTask && taskView === "flow" && <LazyTaskFlowSlot taskRef={target} />}
           {isTask && taskView === "links" && <LazyTaskLinksSlot center={target.toUpperCase()} />}
-          {/* Kept while the Flow or the Links are shown, hidden: back on the conversation, it is where it was. */}
+          {/* Kept while the Map is shown, hidden: back on the conversation, it is where it was. */}
           <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${isTask && taskView !== "conversation" ? "hidden" : ""}`}>
             {nobody ? (
               <p className={PAGE_NOTICE}>Nobody here is called {target}.</p>

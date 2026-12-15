@@ -131,6 +131,14 @@
 .td-col a:is(:hover, :focus-visible) .td-readout { display: block; }
 .td-request { padding: 10px var(--pad); flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .td-request + .td-request, .td-attention .td-empty + * { border-top: 1px solid var(--hair); }
+/* Asked as urgent by its agent (T-699): a tint, a hairline ring and why in its own line; no bar down an edge (packages/web/AGENTS.md). */
+.td-request-urgent { box-shadow: inset 0 0 0 1px var(--color-signal-300); background: color-mix(in oklab, var(--color-signal-50) 70%, transparent); }
+.td-request-urgent .line-clamp-2:not(.td-why) { font-size: 1.0625em; font-weight: 600; }
+.td-why { font-size: 13px; font-weight: 600; color: var(--color-signal-800); }
+@media (prefers-color-scheme: dark) {
+  .td-request-urgent { box-shadow: inset 0 0 0 1px var(--color-signal-800); background: color-mix(in oklab, var(--color-signal-950) 30%, transparent); }
+  .td-why { color: var(--color-signal-200); }
+}
 .td-attention .td-empty { flex: 1; display: flex; align-items: center; }
 .td-line b { font-size: 15px; }
 .td-line small { margin-left: auto; }

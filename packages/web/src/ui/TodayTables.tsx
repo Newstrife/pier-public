@@ -24,8 +24,8 @@ export function TodayAgents({ rows, actors, loaded, complete, limited }: {
     <section className="td-panel td-agents" aria-label="Agent results and usage">
       <div className="td-heading">
         <h2>Agents</h2>
-        <small><ReportLink panel="review">{rows.length || (complete ? "0" : "—")} · by est. cost</ReportLink></small>
-        <ReportLink panel="review" className="td-go">Agent review<Next /></ReportLink>
+        <small>{rows.length || (complete ? "0" : "—")} · by est. cost</small>
+        <ReportLink panel="usage" className="td-go">Token usage<Next /></ReportLink>
       </div>
       <div className="td-agent td-labels" aria-hidden="true">
         <span>Agent</span><span>Done</span><span>PRs</span><span>Asks</span><span>Tokens</span><span>Run time</span><span>Est. cost</span>

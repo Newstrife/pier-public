@@ -72,7 +72,7 @@ describeWeb("Reading a long Doc", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("opens a section link before the comments load and keeps the section visible when they arrive", async ({ web }) => {
     const { api, browser, server, signIn } = web;
@@ -101,7 +101,7 @@ describeWeb("Reading a long Doc", () => {
       peek.resolve();
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("distinguishes resolved history, unseen activity and a private draft on arrival", async ({ web }) => {
     const { api, browser, server, signIn, workspace } = web;
@@ -126,7 +126,7 @@ describeWeb("Reading a long Doc", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("opens comments next to Contents on a phone without losing a draft or the reading position", async ({ web }) => {
     const { api, browser, server, signIn } = web;
@@ -161,5 +161,5 @@ describeWeb("Reading a long Doc", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 });

@@ -143,7 +143,7 @@ describe("buildComputerRuntimeSlots", () => {
       overTaskLimit: true,
       totalFull: true,
       taskFull: true,
-      summary: "4 / 3 at work · 4 / 2 Task",
+      summary: "Tasks 4 / 2 · 4 / 3 in all",
     });
     expect(claude.atWork.map((entry) => entry.run.id)).toEqual(["r1", "r2", "r3", "r4"]);
     expect(claude.idle.map((entry) => entry.run.id)).toEqual(["r-idle"]);
@@ -166,7 +166,7 @@ describe("buildComputerRuntimeSlots", () => {
       taskLimit: 2,
       overTotalLimit: false,
       overTaskLimit: false,
-      summary: "1 / 3 at work · 0 / 2 Task",
+      summary: "Tasks 0 / 2 · 1 conversation",
     });
     expect(codex.limit?.failure).toBe("rate_limited");
   });
@@ -175,9 +175,16 @@ describe("buildComputerRuntimeSlots", () => {
     const runner = makeRunner({ task_slots: 0 });
     const groups = buildComputerRuntimeSlots({ runner, agents, runs: [], nowMs: NOW });
     expect(groups.map((g) => g.counts?.summary)).toEqual([
-      "0 / 1 at work · 0 / 0 Task",
-      "0 / 1 at work · 0 / 0 Task",
+      "Tasks 0 / 0",
+      "Tasks 0 / 0",
     ]);
+    const busy = buildComputerRuntimeSlots({
+      runner,
+      agents,
+      runs: [makeRun({ id: "r-one", agent_handle: "max", for_task: false })],
+      nowMs: NOW,
+    });
+    expect(busy[0]?.counts?.summary).toBe("Tasks 0 / 0 · 1 conversation · full");
   });
 });
 

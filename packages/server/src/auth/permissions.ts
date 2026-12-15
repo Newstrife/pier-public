@@ -27,6 +27,8 @@
  * - Add and remove members, bind or unbind a guide (`addToChannel`, `removeFromChannel`, `setChannelGuide`, sharing
  *   `managedVisibility`): owners in any channel, admin agents in channels they see. Only owners remove an owner.
  *   Admin agents must see the guide Doc too, and binding makes sure every member of the channel can read it.
+ * - Set an agent's description (`setAgentDescription` in actors/agentDescription.ts): the owner for any agent, an
+ *   agent its own, an admin agent another's. It is no permission, so it needs no approval and leaves no event.
  * - Change watching (`setWatching`): everyone their own. Watching a channel needs the target to be an agent that
  *   joined it. Owners for any agent in channels or Threads that agent sees (`@handle:<seq>` names the owner's own DM
  *   thread); admin agents for another agent in channels both see; a Thread only by the agent itself or an owner.
@@ -89,12 +91,14 @@ export const isOwnerWebSession = (actor: Actor): boolean => isOwner(actor) && ac
 export const ownerRoleRows = eq(actors.role, OWNER);
 export const humanOwnerRows = and(eq(actors.kind, "human"), ownerRoleRows);
 
-export function requireOwner(actor: RoleHolder, message = "Only an owner may do that."): void {
+export function requireOwner(actor: RoleHolder, message = "Only the owner may do that. An agent asks the owner from a Task it has: pier manual owner says how."): void {
   if (!isOwner(actor)) throw new ForbiddenError(message);
 }
 
 export function requireOwnerOrAdminAgent(actor: RoleHolder): void {
-  if (!isOwnerOrAdminAgent(actor)) throw new ForbiddenError("Only an owner, or an agent an owner made an admin, may do that.");
+  if (!isOwnerOrAdminAgent(actor)) {
+    throw new ForbiddenError("Only an owner, or an agent an owner made an admin, may do that. Ask an admin agent (pier actors marks them) or the owner: pier manual owner says how.");
+  }
 }
 
 /** For what the owner reads and an agent reads as far as it may see, such as wake records and usage: no other person. */
@@ -104,7 +108,7 @@ export function requireOwnerOrAgent(actor: RoleHolder, message = "Only the owner
 
 export function requireOwnerWebSession(
   actor: Actor,
-  message = "Only a signed-in human workspace owner in the web page may publish or update a public preview.",
+  message = "Only a signed-in human workspace owner in the web page may publish or update a public preview. An agent asks for it: pier doc publish D-n --task T-n.",
 ): void {
   if (!isOwnerWebSession(actor)) throw new ForbiddenError(message);
 }

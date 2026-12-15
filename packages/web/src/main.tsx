@@ -12,9 +12,12 @@ import "@fontsource/dm-mono/500.css";
 
 import { App } from "./App.tsx";
 import "./index.css";
+import "./pixel/theme.css";
+import { installTheme } from "./theme.ts";
 import { installPreloadErrorRecovery, registerServiceWorker, stripNetworkShellParam } from "./pwa/serviceWorker.ts";
 import { installVisualViewportSync } from "./pwa/viewport.ts";
 
+installTheme();
 stripNetworkShellParam();
 installVisualViewportSync();
 installPreloadErrorRecovery();

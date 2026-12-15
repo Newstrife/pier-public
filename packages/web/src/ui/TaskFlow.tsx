@@ -12,14 +12,14 @@ import { readTurns, TURN_HISTORY_MS } from "../tasks/flowTurns.ts";
 import { formatMessageTime, formatTraceTime } from "../time.ts";
 import { Icon, LINK, PAGE_NOTICE } from "./bits.tsx";
 import { messageOf, useActors, useCompactViewport, useDisplayTimeZone, useNow, useRuns, useSession, useTask, useTaskFlow } from "./session.ts";
-import { TaskLink } from "./TaskLink.tsx";
 
 const MUTED = "text-ink-500 dark:text-ink-400";
 const ACCENT = "text-signal-700 dark:text-signal-300";
 const COLOR: Record<Lane, string> = {
-  you: "bg-signal-500 dark:bg-signal-400",
-  agent: "bg-[#198a8b] dark:bg-[#56c6c2]",
-  running: "bg-[#834db4] dark:bg-[#be95ef]",
+  // The Map's colours (T-679), as the usage timeline's: waits amber, an agent's work blue.
+  you: "bg-amber-500 dark:bg-amber-400",
+  agent: "bg-amber-300 dark:bg-amber-600",
+  running: "bg-sky-600 dark:bg-sky-400",
   gap: "bg-[repeating-linear-gradient(125deg,#dcd3dc_0_3px,#938292_3px_4px)] dark:bg-[repeating-linear-gradient(125deg,#5f515f_0_3px,#a996a8_3px_4px)]",
   outside: "bg-amber-600 dark:bg-amber-400",
   other: "bg-teal-700 dark:bg-teal-300",
@@ -194,8 +194,11 @@ function FlowDetails({ data, timeline, at, viewer }: { data: TaskFlowResponse; t
   );
 }
 
-/** Both the standalone Task and its sidebar use the same Flow, regardless of how much chat has loaded. */
-export function TaskFlow({ taskRef, inSidebar = false }: { readonly taskRef: string; readonly inSidebar?: boolean }) {
+/**
+ * What a Task's Flow reads, shared by the Map's banner (`TaskNow`) and the Flow below it: one fetch of the flow, the
+ * Task, the Runs and the recorded turns, whichever of the two asks first.
+ */
+export function useFlowModel(taskRef: string, inSidebar = false) {
   const compact = useCompactViewport();
   const { me, api } = useSession();
   const flow = useTaskFlow(taskRef);
@@ -218,18 +221,7 @@ export function TaskFlow({ taskRef, inSidebar = false }: { readonly taskRef: str
     staleTime: 0,
     refetchInterval: closed ? false : 60_000,
   });
-
-  if (data === undefined) {
-    return flow.error === null ? (
-      <p className={PAGE_NOTICE}>Loading…</p>
-    ) : (
-      <p role="alert" className="m-auto p-4 text-center text-sm text-red-700 dark:text-red-400">
-        {flow.error instanceof ApiError && flow.error.code === "TASK_NOT_FOUND"
-          ? `There is no Task ${taskRef}, or you cannot see it.`
-          : messageOf(flow.error)}
-      </p>
-    );
-  }
+  if (data === undefined) return { error: flow.error, data: undefined } as const;
 
   const now = Date.parse(data.now) + Math.max(0, clock - flow.dataUpdatedAt);
   const at: Clock = (ms, relativeTo = now, seconds = false) =>
@@ -241,7 +233,7 @@ export function TaskFlow({ taskRef, inSidebar = false }: { readonly taskRef: str
   const request = data.status === "waiting" && data.current.holder.kind === "actor" && data.current.holder.handle === me.handle;
   // On a phone or in the side pane the pinned request only shows questions for people and external waits.
   const note = data.status === "waiting" && (!task || ((compact || inSidebar) && task.waiting_for_kind === "agent")) ? data.current.waiting_note : null;
-  function caption() {
+  function caption(): string | null {
     const when = since === null ? null : at(Date.parse(since));
     if (closed) return when && `Closed at ${when}`;
     if (data?.status === "waiting") return when && `${task?.waiting_by ? `@${task.waiting_by} asked at` : "Since"} ${when}`;
@@ -250,39 +242,31 @@ export function TaskFlow({ taskRef, inSidebar = false }: { readonly taskRef: str
     if (timeline.lastTurn !== undefined) return `Last turn ended at ${at(timeline.lastTurn)}`;
     return when && `Since ${when}`;
   }
-  const heading = "text-lg leading-tight font-bold tracking-tight @2xl:text-[22px]";
+  return { error: null, data, task, actors, me, now, at, summary, timeline, request, note, caption: caption(), running: liveRun !== undefined } as const;
+}
+
+export type FlowModel = Exclude<ReturnType<typeof useFlowModel>, { readonly data: undefined }>;
+
+export function FlowError({ taskRef, error }: { readonly taskRef: string; readonly error: Error | null }) {
+  return error === null ? (
+    <p className={PAGE_NOTICE}>Loading…</p>
+  ) : (
+    <p role="alert" className="m-auto p-4 text-center text-sm text-red-700 dark:text-red-400">
+      {error instanceof ApiError && error.code === "TASK_NOT_FOUND" ? `There is no Task ${taskRef}, or you cannot see it.` : messageOf(error)}
+    </p>
+  );
+}
+
+/**
+ * The Flow of a Task (T-250) inside its Map (T-679): the time spent, the longest wait and gap, and every handoff.
+ * Where it is now is said by the Map's banner above it.
+ */
+export function TaskFlow({ taskRef, inSidebar = false }: { readonly taskRef: string; readonly inSidebar?: boolean }) {
+  const model = useFlowModel(taskRef, inSidebar);
+  if (model.data === undefined) return <FlowError taskRef={taskRef} error={model.error} />;
+  const { data, timeline, at, me } = model;
   return (
-    <section aria-label={`Flow of ${data.ref}`} className="@container min-h-0 min-w-0 flex-1 overflow-y-auto px-[max(1rem,50%_-_31rem)] pt-4 pb-8 text-sm break-words text-ink-900 tabular-nums dark:text-ink-50">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className={`flex flex-wrap items-center gap-x-1.5 @2xl:gap-x-2 ${heading} ${request ? ACCENT : ""}`}>
-            <span className="sr-only">Now: </span>
-            {data.status === "done" && <Icon name="check" className="size-4 rounded-full border-[1.5px] border-current text-emerald-700 @2xl:size-[18px] dark:text-emerald-400" />}
-            <span className="min-w-0">{summary.headline}</span>
-            {summary.detail && <span className="text-base font-medium @2xl:text-[19px]">{summary.detail}</span>}
-          </h2>
-          <p className={`mt-0.5 text-xs @2xl:text-[13px] ${MUTED}`}>
-            {caption()}
-          </p>
-        </div>
-        <div className="shrink-0 text-right">
-          <p className={heading}>{timeline.total === null ? "—" : flowDuration(timeline.total)}</p>
-          <p className={`mt-0.5 text-xs @2xl:text-[13px] ${MUTED}`}>Total time</p>
-        </div>
-      </div>
-      {note && <p className={`mt-1 line-clamp-2 text-[13px] ${MUTED}`}>{note}</p>}
-      {data.current.needs.length > 0 && (
-        <p className={`mt-1 text-xs ${MUTED}`}>
-          Needs first:{" "}
-          {data.current.needs.map((needed, index) => (
-            <span key={needed.ref}>
-              {index > 0 && ", "}
-              <TaskLink taskRef={needed.ref} className={LINK}>{needed.ref}</TaskLink>
-              {needed.title === null ? "" : ` ${needed.title}`}
-            </span>
-          ))}
-        </p>
-      )}
+    <section aria-label={`Flow of ${data.ref}`} className="@container min-w-0 text-sm break-words text-ink-900 tabular-nums dark:text-ink-50">
       {timeline.total === null
         ? <p className={`mt-3 ${MUTED}`}>The record does not show when this task closed.</p>
         : <TimeLanes timeline={timeline} at={at} />}

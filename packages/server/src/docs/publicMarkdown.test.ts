@@ -319,4 +319,11 @@ describe("publicMarkdown renderer", () => {
     });
     expect(listTxt.length).toBeLessThan(60_000);
   });
+
+  it("shows a pier-view block as the code it is: the public page names no Task (T-705)", () => {
+    const markdown = "# Views\n\n```pier-view\nfilter: status=open\ngroup: home\n```\n";
+    const body = renderPublicMarkdownBody(markdown);
+    expect(body).toMatch(/<pre[^>]*><code[^>]*>filter: status=open\ngroup: home\n?<\/code><\/pre>/);
+    expect(renderPublicMarkdownTextBody(markdown)).toContain("filter: status=open");
+  });
 });

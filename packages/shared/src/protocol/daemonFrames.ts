@@ -465,6 +465,19 @@ export const FRESH_SESSION_FEATURE = "fresh_session";
 /** A daemon that says this in `runner:ready` heeds `mcp` on `run:deliver` (T-602). */
 export const MCP_ENTRY_FEATURE = "mcp_entry";
 
+/** A daemon that says this in `runner:ready` sends `runner:drain` while it is paused (T-737). */
+export const DRAIN_REPORT_FEATURE = "drain_report";
+
+/**
+ * Why a Run keeps a paused daemon from coming to rest: a turn running, input on its way to the runtime or waiting for
+ * its next turn, tasks the runtime runs on its own between turns, or anything else (a side question, being stopped).
+ */
+export const DRAIN_BUSY_KINDS = ["turn", "input", "background", "other"] as const;
+export type DrainBusyKind = (typeof DRAIN_BUSY_KINDS)[number];
+
+/** How often a paused daemon sends `runner:drain` when nothing changed. */
+export const DRAIN_REPORT_EVERY_MS = 30_000;
+
 /** The background processes running on this machine, sent whenever that changes. */
 export interface BackgroundSnapshotFrame {
   readonly type: "bg:snapshot";
@@ -780,6 +793,19 @@ export interface RunnerDrainingFrame {
   readonly type: "runner:draining";
 }
 
+/**
+ * While its runner is paused, which of the daemon's Runs keep it from coming to rest, and why; sent when that changes
+ * and every `DRAIN_REPORT_EVERY_MS`, by a daemon with `DRAIN_REPORT_FEATURE`. Empty `busy`: it is at rest.
+ */
+export interface RunnerDrainFrame {
+  readonly type: "runner:drain";
+  /** The pause it drains for. */
+  readonly pause_id: string;
+  readonly busy: readonly { readonly run_id: string; readonly why: DrainBusyKind }[];
+  /** Whether the daemon is at rest: false also while it has work in hand outside any Run, as a request to its runtime. */
+  readonly quiet: boolean;
+}
+
 export type DaemonFrame =
   | RunnerReadyFrame
   | RunLogsFrame
@@ -798,6 +824,7 @@ export type DaemonFrame =
   | PingFrame
   | PongFrame
   | RunnerDrainingFrame
+  | RunnerDrainFrame
   | RunnerModelsFrame
   | RunnerMachineFrame
   | RuntimeUsageFrame

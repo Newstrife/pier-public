@@ -6,7 +6,6 @@ import type { Place } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 
 // Lazy-loaded top-level routes (everything outside the primary Conversation and mobile Activity entry paths).
-const LazyAgentReview = createLazyComponent(async () => (await import("./AgentReview.tsx")).AgentReview);
 const LazyBoard = createLazyComponent(async () => (await import("./Board.tsx")).Board);
 const LazyCollab = createLazyComponent(async () => (await import("./Collab.tsx")).Collab);
 const LazyDebug = createLazyComponent(async () => (await import("./Debug.tsx")).Debug);
@@ -63,8 +62,6 @@ export function LazyPlaceView({
         <LazySettings notifications={notifications} />
       ) : place.kind === "manage" ? (
         <LazyManage key={place.section} pairCode={place.pairCode} section={place.section} />
-      ) : place.kind === "agent_review" ? (
-        <LazyAgentReview key={place.period} period={place.period} />
       ) : place.kind === "manage_usage" ? (
         <LazyManageUsage filters={place.filters} />
       ) : (

@@ -23,6 +23,7 @@ import {
 import { parseReleaseAnnouncement, type ReleaseAnnouncement } from "./releaseAnnouncement.ts";
 import { parseProjection, type ParsedProjection } from "./taskCard.ts";
 import { pairHandoffs, type Handoff } from "./handoff.ts";
+import { describePrStates, parsePrEvent, prStates, type PrEvent, type PrState } from "./prEvents.ts";
 import { parseTaskWait, type TaskWait } from "./taskWait.ts";
 
 /** Messages of one sender this close together are shown under one name. */
@@ -66,6 +67,8 @@ export interface EventEntry {
   /** The request this reply answers, or the reply this request got, when both are loaded. */
   readonly handoff?: Handoff | undefined;
   readonly failure?: "retrying" | "stopped" | undefined;
+  /** What Pier server said of one of the Task's pull requests. */
+  readonly pr?: PrEvent | undefined;
 }
 
 export type ActivityEntry = ProjectionEntry | EventEntry;
@@ -89,6 +92,8 @@ export type TimelineItem =
       readonly id: string;
       readonly entries: readonly ActivityEntry[];
       readonly summary: string;
+      /** A run of pull request events: where each pull request stands after them. */
+      readonly prs?: readonly PrState[] | undefined;
       readonly latestAt: string;
       readonly startsNew: boolean;
       readonly dayDivider?: string | undefined;
@@ -362,7 +367,37 @@ export function describeActivityGroup(entries: readonly ActivityEntry[]): string
   }
 
   if (taskRefs.length > 0) return `${count} updates · ${formatRefs(taskRefs)}`;
-  return `${count} events`;
+  return describeEvents(entries);
+}
+
+const STATUS = "(?:backlog|todo|in progress|waiting|done|canceled)";
+const STATUS_CHANGE = new RegExp(`^(${STATUS} → ${STATUS})(?:;|$)`);
+
+/** What kind of event this is, said short, or undefined for one not known here. */
+function eventKind(content: string): string | undefined {
+  if (content.startsWith("will come back here ")) return "wake set";
+  if (content.startsWith("is back, as it ")) return "came back";
+  const status = STATUS_CHANGE.exec(content);
+  if (status) return status[1];
+  if (/^the worktree at .+ was removed;/.test(content)) return "worktree removed";
+  if (/^the worktree at .+ was left in place /.test(content)) return "worktree kept";
+  return undefined;
+}
+
+/** Folded events of other kinds: what kinds they are, in order, so the reader knows what is behind the fold. */
+function describeEvents(entries: readonly ActivityEntry[]): string {
+  const kinds = new Map<string, number>();
+  let others = 0;
+  for (const entry of entries) {
+    const kind = entry.kind === "event" ? eventKind(entry.message.content) : undefined;
+    if (kind === undefined) others += 1;
+    else kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  }
+  if (kinds.size === 0) return `${entries.length} events`;
+  const said = [...kinds].map(([kind, n]) => (n === 1 ? kind : `${kind} ×${n}`));
+  if (others > 0) said.push(`${others} more ${others === 1 ? "event" : "events"}`);
+  const line = said.join(" · ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 function projectionMatchesLiveWait(
@@ -438,11 +473,12 @@ export function buildTimelineItems(
   );
 
   const items: TimelineItem[] = [];
-  let pendingGroup: { entries: ActivityEntry[]; startsNew: boolean; dayDivider: string | undefined } | undefined;
+  // Pull request events fold among themselves only, so their row can say where the pull requests stand.
+  let pendingGroup: { entries: ActivityEntry[]; startsNew: boolean; dayDivider: string | undefined; prs: boolean } | undefined;
 
   const flushGroup = (): void => {
     if (pendingGroup === undefined) return;
-    const { entries, startsNew, dayDivider } = pendingGroup;
+    const { entries, startsNew, dayDivider, prs } = pendingGroup;
     pendingGroup = undefined;
     const first = entries[0];
     const last = entries.at(-1);
@@ -451,16 +487,24 @@ export function buildTimelineItems(
     if (entries.length === 1) {
       items.push({ kind: "activity", entry: first, startsNew, ...dayProp });
     } else {
+      const states = prs ? prStates(entries.flatMap((entry) => (entry.kind === "event" && entry.pr !== undefined ? [entry.pr] : []))) : undefined;
       items.push({
         kind: "activity_group",
         id: first.message.id,
         entries,
-        summary: describeActivityGroup(entries),
+        summary: states === undefined ? describeActivityGroup(entries) : `${describePrStates(states)} · ${entries.length} updates`,
+        ...(states === undefined ? {} : { prs: states }),
         latestAt: last.message.created_at,
         startsNew,
         ...dayProp,
       });
     }
+  };
+
+  const fold = (entry: ActivityEntry, prs: boolean, startsNew: boolean, dayDivider: string | undefined): void => {
+    if (pendingGroup !== undefined && pendingGroup.prs !== prs) flushGroup();
+    if (pendingGroup === undefined) pendingGroup = { entries: [entry], startsNew, dayDivider, prs };
+    else pendingGroup.entries.push(entry);
   };
 
   messages.forEach((message, index) => {
@@ -517,8 +561,7 @@ export function buildTimelineItems(
         items.push({ kind: "activity", entry, startsNew, ...dayProp });
         return;
       }
-      if (pendingGroup === undefined) pendingGroup = { entries: [entry], startsNew, dayDivider };
-      else pendingGroup.entries.push(entry);
+      fold(entry, false, startsNew, dayDivider);
       return;
     }
 
@@ -530,7 +573,12 @@ export function buildTimelineItems(
     const wait = message.by_server ? undefined : parseTaskWait(message.content, adjacent);
     const release = parseReleaseAnnouncement(message, options.tasksByRef);
     const handoff = wait === undefined ? undefined : handoffs.get(message.conv_seq);
-    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content), wait, handoff, release };
+    const pr = message.by_server === true ? parsePrEvent(message.content) : undefined;
+    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content), wait, handoff, release, pr };
+    if (pr !== undefined) {
+      fold(entry, true, startsNew, dayDivider);
+      return;
+    }
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
     // and so does what the server said went live: it is news, and opening the conversation reads it. Keep Task requests and
     // replies visible too, including answers from older servers that we can only show verbatim.
@@ -545,8 +593,7 @@ export function buildTimelineItems(
       items.push({ kind: "activity", entry, startsNew, ...dayProp });
       return;
     }
-    if (pendingGroup === undefined) pendingGroup = { entries: [entry], startsNew, dayDivider };
-    else pendingGroup.entries.push(entry);
+    fold(entry, false, startsNew, dayDivider);
   });
 
   flushGroup();

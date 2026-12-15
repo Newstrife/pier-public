@@ -38,6 +38,7 @@ import { InvalidRequestError, PrCheckFailedError, PrNotMergedError, TaskBlockedE
 import { appendMessage } from "../messages/appendMessage.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
+import { listedAnswers, listedAnswersRefusal } from "./listedAnswers.ts";
 import { dropRetriesOfTask, endRun, type EndedRun } from "../runs/runLifecycle.ts";
 import { WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { addDependencies, dependencyIdsOf, removeDependencies, tasksNoLongerHeldUp } from "./dependencies.ts";
@@ -55,6 +56,7 @@ import {
   sameWaitingQuestions,
   WAITING_OPTIONS_KEY,
   WAITING_QUESTIONS_KEY,
+  WAITING_URGENT_KEY,
 } from "./waitingOptions.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
 import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
@@ -96,6 +98,8 @@ export async function updateTask(
   options: {
     /** What the workroom's record of the change says first, such as an approval. */
     readonly lead?: string;
+    /** What that record keeps besides, shown to some readers only (docs/publishBlocks.ts). */
+    readonly record?: Readonly<Record<string, unknown>> | undefined;
     /**
      * The Task is being reopened, and this is what is asked of it now: said in the workroom after the record
      * of the change. Refused unless the Task is closed.
@@ -117,7 +121,7 @@ export async function updateTask(
     readonly publicPreview?: PublicPreviewOptions | undefined;
   } = {},
 ): Promise<TaskChange> {
-  const { lead, reopening, answering = false, prs, mcp = NO_MCP_CONNECTIONS, publicPreview } = options;
+  const { lead, record, reopening, answering = false, prs, mcp = NO_MCP_CONNECTIONS, publicPreview } = options;
   // The Task's row is locked until commit: two changes to one Task happen one after the other.
   // Not `FOR UPDATE`: that would also keep others from adding a dependency on this Task, whose
   // foreign key only needs the row to stay, and two Tasks made to depend on each other at the
@@ -271,6 +275,7 @@ export async function updateTask(
       body.waiting_note !== undefined ||
       body.waiting_options !== undefined ||
       body.waiting_questions !== undefined ||
+      body.waiting_urgent !== undefined ||
       body.waiting_action !== undefined)
   ) {
     throw new InvalidRequestError("What a Task waits for is said together with status waiting.");
@@ -349,8 +354,13 @@ export async function updateTask(
     }
   }
   // The options and questions belong to the request: kept while it is still asked, none unless given when it is said anew.
-  const earlier = task.status === "waiting" ? await currentWaitingOffer(tx, task.waitingEventId) : { options: [], questions: [] };
-  const keepsEarlier = body.waiting_on === undefined && body.waiting_note === undefined && body.waiting_options === undefined && body.waiting_questions === undefined;
+  const earlier = task.status === "waiting" ? await currentWaitingOffer(tx, task.waitingEventId) : { options: [], questions: [], urgent: null };
+  const keepsEarlier =
+    body.waiting_on === undefined &&
+    body.waiting_note === undefined &&
+    body.waiting_options === undefined &&
+    body.waiting_questions === undefined &&
+    body.waiting_urgent === undefined;
   const waitingOptions =
     status !== "waiting"
       ? []
@@ -358,6 +368,11 @@ export async function updateTask(
         ? [...action.options]
         : (body.waiting_options ?? (keepsEarlier ? earlier.options : []));
   const waitingQuestions = status !== "waiting" || action !== undefined ? [] : (body.waiting_questions ?? (keepsEarlier ? earlier.questions : []));
+  // Urgent only as a person's answer or approval, and only while the same request is still asked (T-699).
+  if (body.waiting_urgent !== undefined && (!waitsForSomeone || waitingForKind === "agent")) {
+    throw new InvalidRequestError("Only an answer or approval a person is asked for can be urgent: leave waiting_urgent out.");
+  }
+  const waitingUrgent = status !== "waiting" || !waitsForSomeone || waitingForKind === "agent" ? null : (body.waiting_urgent ?? (keepsEarlier ? earlier.urgent : null));
   // Kept while the same request is still asked; asked anew without one, approving it does nothing but record it.
   const earlierAction = task.status === "waiting" ? (await heldActionOfEvent(tx, task.waitingEventId))?.held : undefined;
   checkWaitingOptions(waitingOn, waitingOptions);
@@ -374,14 +389,24 @@ export async function updateTask(
       assigneeId !== task.assigneeId ||
       !sameWaitingOptions(waitingOptions, earlier.options) ||
       !sameWaitingQuestions(waitingQuestions, earlier.questions) ||
+      waitingUrgent !== earlier.urgent ||
       (action !== undefined && !sameHeldAction(action.held, earlierAction)));
+  // A person picks among answers with buttons: a question listing them in its text, with none, is refused (T-697).
+  // Not when it is only handed on while it waits: the question is the one asked before.
+  const handedOnOnly =
+    assigneeId !== task.assigneeId && status === task.status && waitingOn === task.waitingOn && waitingNote === task.waitingNote && waitingForId === task.waitingForId;
+  if (asksAnew && !handedOnOnly && waitingOn === "answer" && waitingForKind === "human" && action === undefined && waitingOptions.length === 0 && waitingQuestions.length === 0) {
+    const found = waitingNote === null ? undefined : listedAnswers(waitingNote);
+    if (found !== undefined) throw new InvalidRequestError(listedAnswersRefusal(ref, found));
+  }
   if (asksAnew) {
     waitingForHandle ??= waitingForId === null ? undefined : (await handleOf(tx, waitingForId));
     const from = waitingForHandle === undefined ? "" : ` from @${waitingForHandle}`;
     const what = waitingOn === "external" ? "something outside Pier" : waitsForAgent ? `an answer${from}` : `a person's ${waitingOn}${from}`;
     // The questions are said with it, for whoever reads the workroom later rather than the Task (T-473).
     const asked = waitingQuestions.length === 0 ? "" : `\n\nQuestions:\n${waitingQuestionLines(waitingQuestions).join("\n")}`;
-    changes.push(`waits for ${what}${waitingNote === null ? "" : `: ${waitingNote}`}${asked}`);
+    const urgent = waitingUrgent === null ? "" : `\n\nUrgent: ${waitingUrgent}`;
+    changes.push(`waits for ${what}${waitingNote === null ? "" : `: ${waitingNote}`}${asked}${urgent}`);
   }
 
   // --- Its conclusion ---
@@ -474,10 +499,12 @@ export async function updateTask(
     // The Task's own Run knows what it did. Anyone else's change is for whoever has the Task to hear of,
     // unless it is only bookkeeping.
     metadata: {
+      ...record,
       ...(fromItsOwnRun || changes.every((change) => change === LABELS_CHANGED) ? {} : WAKES_ASSIGNEE),
       // What was offered with the question, with the event that asks it.
       ...(asksAnew && waitingOptions.length > 0 ? { [WAITING_OPTIONS_KEY]: waitingOptions } : {}),
       ...(asksAnew && waitingQuestions.length > 0 ? { [WAITING_QUESTIONS_KEY]: waitingQuestions } : {}),
+      ...(asksAnew && waitingUrgent !== null ? { [WAITING_URGENT_KEY]: waitingUrgent } : {}),
       // What the server is to do once an owner approves, with the event that asks it (waitingAction.ts).
       ...(asksAnew && action !== undefined ? { [WAITING_ACTION_KEY]: action.held } : {}),
     },

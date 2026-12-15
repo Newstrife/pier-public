@@ -7,6 +7,7 @@
  */
 
 import {
+  DOC_REF_PATTERN,
   WEB_CLOSE_UNAUTHENTICATED,
   type WebClientFrame,
   type WebServerFrame,
@@ -117,6 +118,10 @@ function serverFrame(data: unknown): ChangeEvent | { type: "ready" } | { type: "
   if (frame.type === "ready") return { type: "ready" };
   if (frame.type === "ping") return { type: "ping" };
   if (frame.type === "pong") return { type: "pong" };
+  // A Doc's ref that is not one is dropped, and the event is heard as one about any Doc (T-700).
+  if (frame.type === "doc:updated" && "doc_ref" in frame && typeof frame.doc_ref === "string" && DOC_REF_PATTERN.test(frame.doc_ref)) {
+    return { type: "doc:updated", doc_ref: frame.doc_ref.toUpperCase() };
+  }
   if (hasType(otherChanges, frame.type)) return { type: frame.type };
   if (hasType(conversationChanges, frame.type) && "conversation_id" in frame && typeof frame.conversation_id === "string") {
     return { type: frame.type, conversation_id: frame.conversation_id };

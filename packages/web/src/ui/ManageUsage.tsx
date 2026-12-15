@@ -453,7 +453,7 @@ function AgentBreakdown({
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[2px] ${usage ? SWATCH_BG[usage.swatch] : ""}`} />
-                        <Avatar handle={handle} agent size="tiny" seed={series?.agent_avatar_seed ?? null} />
+                        <Avatar handle={handle} agent size="tiny" seed={settings?.avatar_seed ?? series?.agent_avatar_seed} />
                         <span className="font-medium" title={name ?? undefined}>@{handle}</span>
                       </span>
                       <span className={`ml-4 flex flex-wrap items-baseline gap-x-1.5 ${NOTE}`}>

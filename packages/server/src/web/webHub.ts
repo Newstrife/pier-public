@@ -42,8 +42,10 @@ export interface WebHub {
   runsChanged(): void;
   /** A Task was made or changed: everyone connected is told that one was, and not which. */
   tasksChanged(): void;
-  /** A Doc, its text, its comments, or personal Doc preferences changed: tells that actor's connections, or everyone when omitted. */
+  /** Docs, or personal Doc preferences, changed, and not one Doc's alone: tells that actor's connections, or everyone when omitted. */
   docsChanged(actorId?: string): void;
+  /** One Doc, its text, comments or publication changed: tells, naming it, only connected actors who may see it (T-700). */
+  docChanged(doc: { readonly ref: string; readonly conversationId: string }): void;
   /** An actor's profile or personal DM pins changed: tells that actor's connections, or everyone when omitted. */
   actorsChanged(actorId?: string): void;
   /** Channels or personal channel preferences changed: tells that actor's connections, or everyone when omitted. */
@@ -144,17 +146,17 @@ export function createWebHub(options: WebHubOptions): WebHub {
   const signedIn = (): (Connection & { actorId: string })[] =>
     [...connections].filter((connection): connection is Connection & { actorId: string } => connection.actorId !== undefined);
 
-  function tellWhoSees(conversationId: string, type: "conv:updated" | "conv:receipts" | "channel:renamed"): void {
+  function tellWhoSees(conversationId: string, frame: WebServerFrame): void {
     const actorIds = [...new Set(signedIn().map((connection) => connection.actorId))];
     if (actorIds.length === 0) return;
     operations.exit(actorsWhoSee, options.db, conversationId, actorIds).then(
       (allowed) => {
         // Whoever signed in while the question was out fetches everything anyway.
         for (const connection of signedIn()) {
-          if (allowed.has(connection.actorId)) transmit(connection.socket, { type, conversation_id: conversationId });
+          if (allowed.has(connection.actorId)) transmit(connection.socket, frame);
         }
       },
-      (error: unknown) => console.error(`Telling browsers ${type} failed:`, error),
+      (error: unknown) => console.error(`Telling browsers ${frame.type} failed:`, error),
     );
   }
 
@@ -164,15 +166,15 @@ export function createWebHub(options: WebHubOptions): WebHub {
     },
 
     conversationUpdated(conversationId) {
-      tellWhoSees(conversationId, "conv:updated");
+      tellWhoSees(conversationId, { type: "conv:updated", conversation_id: conversationId });
     },
 
     receiptsUpdated(conversationId) {
-      tellWhoSees(conversationId, "conv:receipts");
+      tellWhoSees(conversationId, { type: "conv:receipts", conversation_id: conversationId });
     },
 
     channelRenamed(conversationId) {
-      tellWhoSees(conversationId, "channel:renamed");
+      tellWhoSees(conversationId, { type: "channel:renamed", conversation_id: conversationId });
     },
 
     runsChanged() {
@@ -189,6 +191,11 @@ export function createWebHub(options: WebHubOptions): WebHub {
           transmit(connection.socket, { type: "doc:updated" });
         }
       }
+    },
+
+    docChanged({ ref, conversationId }) {
+      // Its ref would tell who may not see the Doc that it is there (DESIGN §4.1): they are not told.
+      tellWhoSees(conversationId, { type: "doc:updated", doc_ref: ref });
     },
 
     actorsChanged(actorId) {

@@ -35,7 +35,7 @@ export function createBackgroundRegistry({
   const byRunner = new Map<string, readonly BackgroundProcessDto[]>();
 
   const manageable = async (actor: Actor): Promise<Map<string, string>> => {
-    if (!isOwner(actor)) throw new ForbiddenError("Agents manage their own background processes with pier bg.");
+    if (!isOwner(actor)) throw new ForbiddenError("Agents manage their own background processes with pier bg. To have another agent's stopped, ask that agent or the owner.");
     const rows = await db.select({ id: runners.id, name: runners.name }).from(runners);
     return new Map(rows.map((row) => [row.id, row.name]));
   };

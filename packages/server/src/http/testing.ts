@@ -49,7 +49,6 @@ import {
   type TaskBlockedResponse,
   type LinksResponse,
   type TaskFlowResponse,
-  type AgentReviewResponse,
   type TaskTrendsResponse,
   type CollabResponse,
   type TaskDayResponse,
@@ -217,8 +216,6 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<TaskDayResponse>(bearerOf(caller), "GET", `/api/tasks/day${query}`, { headers: credentials(caller) }),
     day: (caller: PublicationCaller, query: string) =>
       call<DayRecordsResponse>(bearerOf(caller), "GET", `/api/day${query}`, { headers: credentials(caller) }),
-    agentReview: (caller: PublicationCaller, query = "") =>
-      call<AgentReviewResponse>(bearerOf(caller), "GET", `/api/agent-review${query}`, { headers: credentials(caller) }),
     collab: (caller: PublicationCaller, query: string) =>
       call<CollabResponse>(bearerOf(caller), "GET", `/api/collab${query}`, { headers: credentials(caller) }),
     collabItems: (caller: PublicationCaller, query: string) =>

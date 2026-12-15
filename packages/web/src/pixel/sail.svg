@@ -1,0 +1,9 @@
+<svg viewBox="0 0 94 23" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+  <style>svg{--cloud:#fff;--sun:#ffb358;--sail:#368eb3;--brand:#102f4b;--beacon:#ee573c;--wave:#1379af}.moon{display:none}@media(prefers-color-scheme:dark){svg{--cloud:#35567b;--sun:#ffeaae;--sail:#87c4ec;--brand:#e0f4ff;--beacon:#ff986d;--wave:#70d6ff}.moon{display:inline}.sun{display:none}}</style>
+  <path fill="var(--cloud)" d="M2 9h6V7h5V5h10v2h3v2h5v2H2zM75 5h5V3h7v2h4v2H75z"/>
+  <path class="moon" fill="var(--sun)" d="M35 1h4v1h-2v2h-1v3h2v2h4V8h1v2h-2v1h-6v-1h-2V8h-1V4h1V2h2zM19 2h1v3h-1zM18 3h3v1h-3zM77 12h1v1h-1zM86 9h2v2h-2z"/><path class="sun" fill="var(--sun)" d="M33 4h2V2h5v2h2v5h-2v2h-5V9h-2z"/>
+  <path fill="var(--sail)" d="M57 1h1v14H44v-2h3v-2h2V9h2V7h2V5h2V3h2zm3 4h2v3h2v3h2v2h2v2h-8z"/>
+  <path fill="var(--brand)" d="M58 0h1v17h-1zM43 16h27v2h-3v2H46v-2h-3zM23 12h4v2h2v-2h4v1h-3v2h-4v-2h-3zM6 4h3v1h3V4h3v1h-2v1H8V5H6z"/>
+  <path fill="var(--beacon)" d="M59 0h8v2h-8zM46 16h21v2H46z"/>
+  <path fill="var(--wave)" d="M2 19h10v1H2zm11 3h21v1H13zm14-4h13v2H27zm12 3h23v2H39zm26-1h13v2H65zm13-3h13v1H78zm7 5h9v1h-9z"/>
+  </svg>

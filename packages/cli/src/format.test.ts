@@ -73,6 +73,31 @@ const page = (conversation: ReadMessagesResponse["conversation"], messages: Mess
 });
 const DEV = { id: "11111111-1111-4111-8111-111111111111", kind: "channel", name: "dev", target: "#dev" } as const;
 
+describe("what blocked a request to publish Docs (T-684)", () => {
+  it("lists each blocked Doc's findings under the record, the draft's text in the quote gutter", () => {
+    const record = message(7, {
+      kind: "event",
+      content: "declined: Publish 2 Docs",
+      publish_blocks: [
+        {
+          ref: "D-12",
+          position: 2,
+          draft_revision: 3,
+          findings: [{ severity: "block", rule: "private_excerpt", field: "content", line: 108, excerpt: "pnpm build", message: "Rewrite as a public summary." }],
+        },
+      ],
+    });
+    expect(formatMessages(page(DEV, [record])).split("\n").slice(2)).toEqual([
+      "[7] @luo (event)  2026-12-06 13:42 UTC",
+      "  │ declined: Publish 2 Docs",
+      "  └ What preflight blocked as the owner saw it, shown only to you, the agent that asked:",
+      "  D-12 (Doc 2 of the request, draft revision 3)",
+      "    private_excerpt, content line 108: Rewrite as a public summary.",
+      "      │ pnpm build",
+    ]);
+  });
+});
+
 describe("threads in what pier prints", () => {
   it("says under a channel's message how many replies its thread has, and how to read them", () => {
     expect(formatMessages(page(DEV, [message(1, { thread_replies: 3 }), message(2, { thread_replies: 1 }), message(3)]))).toBe(
@@ -706,6 +731,8 @@ describe("what pier runs says of what waits for a Run (T-11)", () => {
           queuedWake({ agent_handle: "max", conversation: null, reason: "backoff", until: "2026-12-06T14:10:00.000Z" }),
           queuedWake({ agent_handle: "tibo", conversation: { id: "c-dm", kind: "dm", name: null, target: "@marlow" }, reason: "busy", held_by: ["r9"] }),
           queuedWake({ agent_handle: "scout", reason: "runner_offline" }),
+          queuedWake({ agent_handle: "pick", reason: "runner_paused", paused_by: "upgrade" }),
+          queuedWake({ agent_handle: "pick", reason: "runner_paused", paused_by: "owner" }),
         ],
       }).split("\n").slice(2),
     ).toEqual([
@@ -715,6 +742,8 @@ describe("what pier runs says of what waits for a Run (T-11)", () => {
       "@max    queued  (a conversation you cannot see)  since 2026-12-06 13:54 UTC  its Runs kept failing; it is tried again at 2026-12-06 14:10 UTC",
       "@tibo   queued  in @marlow                       since 2026-12-06 13:54 UTC  its Run is at work in T-9 and comes here when that turn ends",
       "@scout  queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is not connected",
+      "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is paused while its daemon is upgraded and takes no new work until the pause is lifted",
+      "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is paused by an owner and takes no new work until the pause is lifted",
     ]);
   });
 });

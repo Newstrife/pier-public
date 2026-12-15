@@ -13,7 +13,9 @@
  *   a conversation the inbox lists for them (`inboxConversationSql`: joined, followed or pinned, visible, not
  *   archived), so a mention in a public channel they have not joined is not pushed. Reopening a Task makes its
  *   unread mentions need them again but pushes none of them (T-585).
- * Task projections, other events and other Task changes are not pushed.
+ * Task projections, other events and other Task changes are not pushed. Either kind brings back what the person put
+ * off in that conversation ("Later", inbox/later.ts), which, when it comes due by itself, queues one push of its own
+ * (`enqueueReturnPush`) within the same limits.
  *
  * A push about a message is due `MESSAGE_PUSH_DELAY_SECONDS` (60) after it, so what the person reads meanwhile at a
  * computer does not ring the phone. Each device has at most one untried push per conversation: a later message there
@@ -31,7 +33,7 @@ import { and, asc, countDistinct, eq, gt, inArray, ne, sql, TransactionRollbackE
 import type { DbTx } from "../db/client.ts";
 import { isRootOfConversation, root } from "../conversations/access.ts";
 import { actors, conversationMembers, conversations, messages, pushDeliveries, pushRateLimits, pushSubscriptions, webSessions } from "../db/schema.ts";
-import { newestNeedingMessage } from "../inbox/needsMe.ts";
+import { bringBackForNews, newestNeedingMessage } from "../inbox/needsMe.ts";
 import { recordPushOutcome } from "./outcomes.ts";
 import { activeSubscription, MAX_INSTALLATIONS_PER_ACTOR } from "./subscriptions.ts";
 
@@ -126,11 +128,35 @@ async function admit(tx: DbTx, { eventId, senderId, recipientId, devices, replac
   }
 }
 
-/** Queues the push for a Task's question to the person it waits on, at once; without a device, counts that. */
+/**
+ * Queues the push for a Task's question to the person it waits on, at once; without a device, counts that. A new
+ * question brings back what they put off in the workroom (inbox/later.ts).
+ */
 export async function enqueueTaskPush(tx: DbTx, eventId: string, senderId: string, recipientId: string, previousEventId: string | null) {
+  await bringBackForNews(tx, recipientId, sql`(SELECT ${messages.conversationId} FROM ${messages} WHERE ${messages.id} = ${eventId})`);
   const devices = await devicesOf(tx, recipientId);
   if (devices.length > 0) await admit(tx, { eventId, senderId, recipientId, devices, replaces: previousEventId });
   else await recordPushOutcome(tx, recipientId, "no_device");
+}
+
+/**
+ * Queues the one push for what a person put off when it comes due (inbox/later.ts), as when it first needed them:
+ * a Task's question at once, a message after the usual wait and merged with one already waiting. Within the limits.
+ */
+export async function enqueueReturnPush(
+  tx: DbTx,
+  recipientId: string,
+  event: { readonly id: string; readonly senderId: string; readonly conversationId?: string },
+) {
+  const devices = await devicesOf(tx, recipientId);
+  if (devices.length === 0) {
+    await recordPushOutcome(tx, recipientId, "no_device");
+    return;
+  }
+  await admit(tx, {
+    eventId: event.id, senderId: event.senderId, recipientId, devices,
+    ...(event.conversationId === undefined ? {} : { conversationId: event.conversationId }),
+  });
 }
 
 /**
@@ -154,6 +180,8 @@ export async function enqueueMessagePush(
   const admissions: Admission[] = [];
   for (const person of people) {
     if ((await newestNeedingMessage(tx, person, message.conversationId))?.id !== message.id) continue;
+    // Something new needs them there: what they put off there comes back now, and this rings for itself.
+    await bringBackForNews(tx, person.id, message.conversationId);
     const devices = await devicesOf(tx, person.id);
     if (devices.length > 0) {
       admissions.push({ eventId: message.id, senderId: message.senderId, recipientId: person.id, devices, conversationId: message.conversationId });

@@ -74,6 +74,7 @@ describe("isDraftDirty & evaluatePublishGate", () => {
     updated_at: "2026-12-07T00:00:00.000Z",
     preflight: { blocked: false, warnings_sha256: null, findings: [], degraded_links: [], degraded_images: [] },
     preview_html: "<!doctype html><title>Public Title</title>",
+    doc_refs: [],
   };
 
   it("detects even a one-character edit and normalizes blank byline to null", () => {

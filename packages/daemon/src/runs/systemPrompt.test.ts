@@ -38,6 +38,12 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain(`"May I delete the old backups (<link>)? Approve and I delete them"`);
   });
 
+  it("asks for an --option per answer to pick from, not a list in the reason (T-697)", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain("Answers to pick from go in `--option`s, not the reason.");
+    expect(prompt).toContain("Add `--on approval` when you need a yes before you act");
+  });
+
   it("asks for what the reader can now do or what was found, and any action or limit, before the PRs, in a result", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });
     expect(prompt).toContain("Lead the result with one short sentence on what the reader can now do or what you found.");

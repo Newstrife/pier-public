@@ -3,7 +3,7 @@
 // webSnap.test.ts rather than silently.
 
 import * as schema from "../../packages/server/src/db/schema.ts";
-import { createActor, sayPrResult, setTaskMergedPrs, startRun } from "../../packages/server/src/db/testing.ts";
+import { createActor, sayPrResult, sayTaskEvent, setTaskMergedPrs, startRun } from "../../packages/server/src/db/testing.ts";
 import { buildSolidPng } from "./png.ts";
 import type { WebStack } from "./stack.ts";
 
@@ -33,10 +33,14 @@ export interface SnapWorld {
     readonly plan: string;
     /** An agent asks another to review a plan and gets a long answer, then the owner approves the merge (T-677). */
     readonly handoff: string;
+    /** A pull request's checks and Codex reviews through three pushes, folded by the page (T-706). */
+    readonly watched: string;
   };
   readonly doc: string;
   /** The phone app's route Doc: the plan's chain and its follow-up are labelled `outcome=<it>` (T-593). */
   readonly route: string;
+  /** A Doc whose `pier-view` block shows the open Tasks by Home (T-705); the next Doc shows those waiting, in a list. */
+  readonly views: string;
 }
 
 interface Posted {
@@ -328,14 +332,63 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     ].join("\n"),
   }, secondAgent.token);
   await post(handoff, "Changed the plan as marlow asked; the timeline is drawn from the author's lane.", keel.token);
-  await api("PATCH", `/api/tasks/${handoff}`, {
+  const merge = {
     status: "waiting",
     waiting_on: "approval",
     waiting_for: owner.handle,
     waiting_note: "May I merge PR #412 (the usage timeline)? Approve and I merge it; it has no migration.",
-  }, keel.token);
+  };
+  // The owner talks it over first (T-695): nothing is approved, and the agent asks again.
+  const firstAsk = (await api("PATCH", `/api/tasks/${handoff}`, merge, keel.token)) as { task: { waiting_event_id: string } };
+  await readHandoff();
+  await api("POST", `/api/tasks/${handoff}/answer`, { answer: "Does the old list still work for Runs older than a week?", waiting_event_id: firstAsk.task.waiting_event_id });
+  await post(handoff, "Yes: Runs without deliveries fall back to the old list. Asking again.", keel.token);
+  await api("PATCH", `/api/tasks/${handoff}`, merge, keel.token);
   await readHandoff();
   await api("POST", `/api/tasks/${handoff}/approve`, { note: "Yes, and **keep the old list** one more week in `Summary`." });
+
+  // Another project's Tasks, and a Doc that shows every project's open Tasks side by side (T-705).
+  await api("POST", "/api/channels", { name: "design", private: false, members: [] });
+  for (const title of ["Pick the icon set for Today", "Sketch the empty Board"]) {
+    await api("POST", "/api/tasks", { title, home: "#design", assignee: secondAgent.handle, labels: { phase: "b" } });
+  }
+  const views = (
+    await api<{ doc: { ref: string } }>("POST", "/api/docs", {
+      title: "Work by project",
+      content: [
+        "# Work by project",
+        "",
+        "```pier-view\nfilter: status=open\ngroup: home\nsort: waiting-age\nshow: assignee, pr, label:phase\n```",
+        "",
+      ].join("\n"),
+    })
+  ).doc.ref;
+  await api("POST", "/api/docs", {
+    title: "Waiting the longest",
+    content: "# Waiting the longest\n\n```pier-view\nfilter: status=waiting\ngroup: assignee\nsort: waiting-age\nlayout: list\n```\n",
+  });
+
+  // A pull request watched through three pushes (T-706), in the words Pier server used before then: its events fold
+  // into rows that say where it stands, around a wake set and come back between them.
+  const watched = await task("Rework the sidebar around channels", keel.handle, "Channels first; direct messages move down.");
+  await api("PATCH", `/api/tasks/${watched}`, { status: "in_progress" }, keel.token);
+  const number = Number(watched.slice(2));
+  const said = (key: string, head: string, content: string) => sayPrResult(database.db, number, "rubycatco/pier#425", key, head.padEnd(40, "0"), content);
+  const pr = "rubycatco/pier#425";
+  await said("watching", "5d7c009", `watches ${pr} (https://github.com/${pr.replace("#", "/pull/")}) for ${watched}: when its checks finish, Codex reviews it, or it is merged or closed, it is said here and whoever has the Task is woken. No pier wake is needed for these.`);
+  const reviewed = async (head: string) => {
+    await said(`review:code:${head}`, head, `sees Codex's code review of ${pr} at ${head}: it found nothing.`);
+    await said(`review:security:${head}`, head, `sees Codex's security review of ${pr} at ${head}: it is done.`);
+  };
+  const NOT_LISTED = "Checks not created by then are not counted: before merging, make sure the required ones are among them.";
+  await reviewed("5d7c009");
+  for (const head of ["5d7c009", "56c9944", "2a719a0"]) await said(`checks:${head}:fail`, head, `sees the checks on ${pr} fail at ${head}: check (failure).`);
+  await sayTaskEvent(database.db, number, "will come back here at 2026-12-14 12:55 UTC, in 30 min (wake 757): rebase on main, push, and let CI rerun");
+  await sayTaskEvent(database.db, number, "is back, as it said at 2026-12-14 12:25 UTC (wake 757): rebase on main, push, and let CI rerun");
+  await said("checks:269f8cc:pass", "269f8cc", `sees the checks on ${pr} pass at 269f8cc: all 4 checks GitHub listed at the time. ${NOT_LISTED}`);
+  await reviewed("269f8cc");
+  await reviewed("28beb42");
+  await said("checks:28beb42:pass", "28beb42", `sees the checks on ${pr} pass at 28beb42: all 4 checks GitHub listed at the time. ${NOT_LISTED}`);
 
   // Others have read the channel, so receipts show.
   for (const reader of [keel, secondAgent]) {
@@ -364,5 +417,5 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     });
   });
 
-  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions, plan, handoff }, doc, route };
+  return { channel, threadSeq, secondAgent: secondAgent.handle, tasks: { todo, inProgress, answer, approval, done, questions, answeredQuestions, plan, handoff, watched }, doc, route, views };
 }

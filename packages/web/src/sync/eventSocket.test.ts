@@ -97,6 +97,9 @@ describe("a connection", () => {
     latest().says({ type: "run:status" });
     latest().says({ type: "task:updated" });
     latest().says({ type: "doc:updated" });
+    latest().says({ type: "doc:updated", doc_ref: "d-12" });
+    latest().says({ type: "doc:updated", doc_ref: "T-12" });
+    latest().says({ type: "doc:updated", doc_ref: 12 });
     latest().says({ type: "actors:updated" });
     latest().says({ type: "channels:updated" });
     latest().says({ type: "inbox:updated" });
@@ -116,6 +119,10 @@ describe("a connection", () => {
       { type: "channel:renamed", conversation_id: "c3" },
       { type: "run:status" },
       { type: "task:updated" },
+      { type: "doc:updated" },
+      { type: "doc:updated", doc_ref: "D-12" },
+      // A ref that is not one is dropped, and the event is about any Doc, as one from an older server.
+      { type: "doc:updated" },
       { type: "doc:updated" },
       { type: "actors:updated" },
       { type: "channels:updated" },

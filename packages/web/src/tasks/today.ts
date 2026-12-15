@@ -103,14 +103,15 @@ export interface StuckCard {
 }
 
 /**
- * What waits on the person now (the Board's Waiting on you), and what is stuck: the Board's Unattended, and Tasks
- * waiting on someone else's answer or outside Pier for `STUCK_WAIT_MS` or longer (what was said meanwhile aside).
+ * What waits on the person now (the Board's Waiting on you), what they put off (Later, T-687: never stuck), and what is
+ * stuck: the Board's Unattended, and Tasks waiting on someone else's answer or outside Pier for `STUCK_WAIT_MS` or
+ * longer (what was said meanwhile aside).
  */
 export function needsAttention(
   columns: readonly BoardColumn[] | undefined,
   now: number,
   home: HomeFilterValue,
-): { readonly waitingOnYou: readonly TaskCard[]; readonly stuck: readonly StuckCard[] } | undefined {
+): { readonly waitingOnYou: readonly TaskCard[]; readonly later: readonly TaskCard[]; readonly stuck: readonly StuckCard[] } | undefined {
   if (columns === undefined) return undefined;
   const cards = (id: BoardColumn["id"]): TaskCard[] =>
     (columns.find((column) => column.id === id)?.cards ?? []).filter((card) => inHome(card.task, home));
@@ -123,7 +124,8 @@ export function needsAttention(
     if (now - Date.parse(since) < STUCK_WAIT_MS) continue;
     stuck.push({ card, reason: { kind: "waiting", on: task.waiting_on === "external" ? null : task.waiting_for, since } });
   }
-  return { waitingOnYou: cards("requests"), stuck };
+  const later = (columns.find((column) => column.id === "requests")?.later ?? []).filter((card) => inHome(card.task, home));
+  return { waitingOnYou: cards("requests"), later, stuck };
 }
 
 /** How a stuck Task's reason reads on its row. */

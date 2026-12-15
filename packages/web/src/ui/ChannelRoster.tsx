@@ -373,7 +373,7 @@ function AgentMemberRow({
   const { working, usageLimit, pausedUntil } = agent.status;
   return (
     <li className="group flex min-w-0 items-start gap-2.5 rounded-lg border border-ink-200/80 bg-white px-2.5 py-2 dark:border-ink-800 dark:bg-ink-950/60">
-      <Avatar handle={agent.handle} agent size="small" />
+      <Avatar handle={agent.handle} agent size="small" seed={agent.avatarSeed} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
           <a href={hashForTarget(`@${agent.handle}`)} className="font-medium hover:underline">

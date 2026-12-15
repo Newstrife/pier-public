@@ -10,8 +10,8 @@
  * Tasks are in `tasks.ts`, Docs in `docs.ts`, attachments in `attachments.ts`.
  */
 
-import type { BackgroundProcessDto, RunLogEntry, TokenUsage } from "./daemonFrames.ts";
-import type { DocDto, DocStatus } from "./docs.ts";
+import type { BackgroundProcessDto, RunLogEntry, RunnerPauseDto, TokenUsage } from "./daemonFrames.ts";
+import type { DocDto, DocStatus, PublishBlockDto } from "./docs.ts";
 import type { ChannelGuideDto } from "./manage.ts";
 import type { RefsResponse } from "./refs.ts";
 import type { TaskStatus, TaskWaitingOn } from "./tasks.ts";
@@ -216,6 +216,8 @@ export interface MessageDto {
    * then, in a Task's conversation. Absent on any other message.
    */
   readonly receipts?: readonly ReceiptDto[] | undefined;
+  /** For the agent that asked to publish Docs only, on the record of the decision: what preflight blocked then. */
+  readonly publish_blocks?: readonly PublishBlockDto[] | undefined;
 }
 
 /** `GET /api/conversations/:target/threads`: the threads under the messages of a channel or a DM, newest message first. */
@@ -397,6 +399,8 @@ export interface InboxEntry {
   readonly needs_me?: boolean | undefined;
   /** With `needs_me`: the newest unread message that needs the caller (absent from older servers). */
   readonly needs_me_message?: InboxNeedsMeMessage | undefined;
+  /** While the caller has put off what waits here (`later.ts`): until when. It then goes under "Later"; unread stays. */
+  readonly later_until?: string | undefined;
   readonly last_chat_at: string | null;
   /**
    * On a `thread`: a short single-line plain-text summary of the parent message
@@ -426,7 +430,7 @@ export interface InboxEntry {
  * across all visible objects rather than limited to the 200 newest `entries`.
  */
 export interface InboxGroupSummary {
-  /** Distinct items needing the caller's action (at most 99; `needs_me_capped` says there are more). */
+  /** Distinct items needing the caller's action, less those put off (at most 99; `needs_me_capped` says there are more). */
   readonly needs_me: number;
   readonly needs_me_capped: boolean;
   /** True when any visible, followed conversation in this group has unread activity for the caller. */
@@ -595,13 +599,14 @@ export interface CredentialLimitDto {
  * Why something that needs an agent has no Run working on it yet:
  * - `no_runner`: the agent has no runtime or machine set, and cannot be woken.
  * - `runner_offline`: its machine is not connected, or is shutting down.
+ * - `runner_paused`: its machine is connected but paused (`paused_by`), and is given no new work until it is resumed.
  * - `backoff`: its Runs kept failing; it is tried again at `until`.
  * - `usage_limit`: the account of its runtime on its machine waits for a limit (see `limits`).
  * - `no_slot`: as many Runs as the machine allows for the runtime are at work (`held_by`).
  * - `no_task_slot`: as many Runs of Tasks as the machine allows are at work (`held_by`); the last slot is kept for what is not a Task.
  * - `busy`: the agent's one Run outside its Tasks is at work in another conversation (`held_by`).
  */
-export const WAKE_WAIT_REASONS = ["no_runner", "runner_offline", "backoff", "usage_limit", "no_slot", "no_task_slot", "busy"] as const;
+export const WAKE_WAIT_REASONS = ["no_runner", "runner_offline", "runner_paused", "backoff", "usage_limit", "no_slot", "no_task_slot", "busy"] as const;
 export type WakeWaitReason = (typeof WAKE_WAIT_REASONS)[number];
 
 /** Something that needs an agent and got no Run in the server's last pass. */
@@ -622,6 +627,8 @@ export interface QueuedWakeDto {
   readonly since: string;
   /** For `backoff`: when the agent is tried again. */
   readonly until: string | null;
+  /** For `runner_paused`: who paused the machine. Absent from a server older than it, and for other reasons. */
+  readonly paused_by?: RunnerPauseDto["by"] | undefined;
   /** Ids of the Runs at work that it waits for, oldest first: for `no_slot` and `no_task_slot` those holding the slots, for `busy` the agent's Run. */
   readonly held_by: readonly string[];
 }
@@ -789,7 +796,6 @@ export interface MarkAllReadResponse {
 export * from "./attachments.ts";
 export * from "./webSession.ts";
 export * from "./avatar.ts";
-export * from "./agentReview.ts";
 export * from "./collab.ts";
 export * from "./commands.ts";
 export * from "./daemonFrames.ts";
@@ -797,6 +803,7 @@ export * from "./day.ts";
 export * from "./debugReport.ts";
 export * from "./docOutline.ts";
 export * from "./docs.ts";
+export * from "./later.ts";
 export * from "./links.ts";
 export * from "./manage.ts";
 export * from "./mcp.ts";
@@ -809,6 +816,7 @@ export * from "./runtimeUsage.ts";
 export * from "./saved.ts";
 export * from "./taskQuestions.ts";
 export * from "./tasks.ts";
+export * from "./taskView.ts";
 export * from "./text.ts";
 export * from "./tldr.ts";
 export * from "./traces.ts";

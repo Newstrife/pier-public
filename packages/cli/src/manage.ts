@@ -7,6 +7,9 @@
 import { parseArgs } from "node:util";
 
 import {
+  AGENT_DESCRIPTION_MAX_LENGTH,
+  QUOTE_GUTTER,
+  type AgentDescriptionResponse,
   type ArchiveAgentResponse,
   unhandledVerb,
   verbOf,
@@ -51,6 +54,11 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task 
       --effort <effort|default>    its effort, or default
       --runner <name>              move it to this machine
       --reason <text>              why
+  agents describe @handle "<text>"
+                                 Set what an agent is for, which pier actors shows under it (at most
+                                 ${AGENT_DESCRIPTION_MAX_LENGTH} characters, line breaks allowed). An agent sets its own, an admin agent
+                                 another's, the owner any agent's. It takes effect at once, with no approval
+      --clear                      clear it instead
   agents archive @handle         Owners: archive an agent. Nothing wakes it any more, nobody can give it a Task, and
                                  lists leave it out; its Runs end and its pier wake returns are called off. Refused
                                  while it has a Task that is not closed, or a Task waits for its answer
@@ -72,14 +80,26 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task 
                                  Owners: rename a machine. Its agents, Runs and daemon stay as they are; --runner
                                  takes the new name from now on`;
 
-/** `pier agents create|set`. */
+/** `pier agents create|set|describe|archive|unarchive`. */
 export async function agentsCommand(context: ManageContext, args: string[]): Promise<number> {
   const [word, ...rest] = args;
   const verb = verbOf("agents", word);
   if (verb === undefined) {
     throw new UsageError(
-      "pier agents create and pier agents set ask an owner to approve a change; an owner archives and unarchives one with pier agents archive and unarchive (pier --help). pier actors lists the agents.",
+      "pier agents create and pier agents set ask an owner to approve a change; pier agents describe sets what an agent is for; an owner archives and unarchives one with pier agents archive and unarchive (pier --help). pier actors lists the agents.",
     );
+  }
+  if (verb === "describe") {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { clear: { type: "boolean" } } });
+    const [handle, text, ...more] = positionals;
+    const usage = 'Name the agent and what it is for: pier agents describe @handle "<text>", or --clear to clear it.';
+    if (handle === undefined || more.length > 0) throw new UsageError(usage);
+    // Blank text is refused, not taken as clearing: a "$(cat file)" that read nothing would otherwise wipe it.
+    if (values.clear === true ? text !== undefined : text === undefined || text.trim() === "") throw new UsageError(usage);
+    const bare = handle.replace(/^@/, "");
+    const body = { description: values.clear === true ? null : (text ?? null) };
+    context.show(await context.client.put<AgentDescriptionResponse>(`/api/agents/${encodeURIComponent(bare)}/description`, body), formatAgentDescription);
+    return EXIT.done;
   }
   if (verb === "archive" || verb === "unarchive") {
     const { positionals } = parseArgs({ args: rest, allowPositionals: true, options: {} });
@@ -135,6 +155,13 @@ export async function agentsCommand(context: ManageContext, args: string[]): Pro
     });
   }
   return unhandledVerb(verb);
+}
+
+/** What `pier agents describe` says it did: the description as saved. */
+export function formatAgentDescription({ agent }: AgentDescriptionResponse): string {
+  if (agent.description === null) return `@${agent.handle} has no description now.`;
+  // Set off as pier actors sets it off: it is someone's text.
+  return [`@${agent.handle} is described as:`, ...agent.description.split("\n").map((line) => QUOTE_GUTTER + line)].join("\n");
 }
 
 /** What `pier agents archive` and `unarchive` say they did. */

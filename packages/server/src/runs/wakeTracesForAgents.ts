@@ -13,7 +13,7 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 
-import { AGENT_RUNTIMES, debugReportCode, type WakeTraceDto } from "@pier/shared/protocol";
+import { AGENT_RUNTIMES, debugReportCode, RUNNER_PAUSE_BY, type WakeTraceDto } from "@pier/shared/protocol";
 
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
@@ -22,7 +22,8 @@ import { conversations, messages, runs } from "../db/schema.ts";
 /** What of a record's detail an agent is shown, by name, and what each must be to be shown. */
 const FLAGS: ReadonlySet<string> = new Set(["resumed", "from_human", "starts_turn", "turn_in_flight", "urgent", "needs_agent", "delivered_through_assumed"]);
 const COUNTS: ReadonlySet<string> = new Set(["wake_depth", "hop", "limit", "task_limit"]);
-const DECIDED_BY: ReadonlySet<string> = new Set(["server", "daemon", "runtime", "request"]);
+/** Who decided: a Run's end, or who paused its computer (`runner_paused`). */
+const DECIDED_BY: ReadonlySet<string> = new Set(["server", "daemon", "runtime", "request", ...RUNNER_PAUSE_BY]);
 const RUNTIMES: ReadonlySet<string> = new Set(AGENT_RUNTIMES);
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 

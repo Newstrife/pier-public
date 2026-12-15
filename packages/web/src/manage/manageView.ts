@@ -11,6 +11,7 @@ import {
   type AgentRole,
   type ConversationDto,
   type CredentialLimitDto,
+  type DrainBusyKind,
   type ManagedAgentDto,
   type QueuedWakeDto,
   type RunDto,
@@ -139,6 +140,8 @@ export function formatManageUsageSummary(usage: WorkspaceUsageResponse | undefin
 interface ComputersSectionSummary {
   readonly alertNotes: readonly string[];
   readonly activityNotes: readonly string[];
+  /** `2 waiting`: the one activity note each computer's card does not already show in its own count. */
+  readonly waitingNote: string | null;
 }
 
 /** Concise header pulse for `Manage -> Computers`, separating problems from normal activity. */
@@ -152,7 +155,7 @@ export function buildComputersSectionSummary({
   readonly queued?: readonly QueuedWakeDto[] | undefined;
 }): ComputersSectionSummary {
   if (runners === undefined || runners.length === 0) {
-    return { alertNotes: [], activityNotes: [] };
+    return { alertNotes: [], activityNotes: [], waitingNote: null };
   }
   const paused = runners.filter((runner) => runner.pause !== null).length;
   const needsUpgrade = runners.filter((runner) => runner.online && runner.speaks === false).length;
@@ -173,7 +176,7 @@ export function buildComputersSectionSummary({
   if (atWorkCount > 0) activityNotes.push(`${atWorkCount} at work`);
   if (queuedCount > 0) activityNotes.push(`${queuedCount} waiting`);
 
-  return { alertNotes, activityNotes };
+  return { alertNotes, activityNotes, waitingNote: queuedCount > 0 ? `${queuedCount} waiting` : null };
 }
 
 interface ComputerLimitAlert {
@@ -329,7 +332,7 @@ interface ManagedAgentWorkingSummary {
   readonly conversation: ConversationDto | null;
 }
 
-interface ManagedAgentQueuedSummary {
+export interface ManagedAgentQueuedSummary {
   readonly reason: WakeWaitReason;
   readonly label: string;
   readonly forTask: boolean;
@@ -483,6 +486,7 @@ export function buildManagedAgentViews({
       (wake) =>
         wake.reason === "no_runner" ||
         wake.reason === "runner_offline" ||
+        wake.reason === "runner_paused" ||
         wake.reason === "backoff" ||
         wake.reason === "usage_limit",
     );
@@ -494,7 +498,7 @@ export function buildManagedAgentViews({
       displayName,
       hasDistinctDisplayName: displayName.trim().toLowerCase() !== agent.handle.toLowerCase(),
       description,
-      avatarSeed: actor?.avatar_seed ?? null,
+      avatarSeed: actor?.avatar_seed ?? agent.avatar_seed ?? null,
       runtimeLabel,
       runnerDotTone,
       runnerStateNote,
@@ -835,4 +839,28 @@ export function filterManagedChannels(
     },
     hasActiveFilter: tokens.length > 0 || filter.visibility !== "all",
   };
+}
+
+const DRAIN_KIND_WORDS: Record<DrainBusyKind, string> = {
+  turn: "a turn",
+  input: "input on its way",
+  background: "tasks of its own",
+  other: "finishing up",
+};
+
+/**
+ * What a paused computer waits for before its daemon comes to rest, from its daemon's last `runner:drain` (T-737):
+ * each Run that keeps it busy, named by agent and where it works. Null when the daemon has not said (not paused, or
+ * too old to say); "Nothing: it is at rest" once nothing does.
+ */
+export function drainWaitingFor(runner: Pick<RunnerDto, "drain">, runs: readonly RunDto[] | undefined): string | null {
+  const drain = runner.drain;
+  if (drain === undefined) return null;
+  if (drain.busy.length === 0) return drain.quiet ? "Waiting for nothing: its daemon is at rest." : "Waiting for its daemon to finish what it has in hand outside any Run.";
+  const named = drain.busy.map(({ run_id, why }) => {
+    const run = runs?.find((candidate) => candidate.id === run_id);
+    const who = run === undefined ? `Run ${run_id.slice(0, 8)}` : `@${run.agent_handle} in ${run.conversation?.target ?? "a conversation you cannot see"}`;
+    return `${who} (${DRAIN_KIND_WORDS[why]})`;
+  });
+  return `Waiting for ${named.join(", ")}.`;
 }

@@ -28,7 +28,7 @@ import { createRunActivityRegistry } from "./runs/runActivity.ts";
 import { createWaitingWakesRegistry } from "./runs/waitingWakes.ts";
 import { createRunLogs } from "./runs/runLogs.ts";
 import { createSideQuestions } from "./runs/sideQuestions.ts";
-import { createRuntimeAccounts } from "./runs/runtimeAccounts.ts";
+import { createRuntimeAccounts, type RuntimeAccounts } from "./runs/runtimeAccounts.ts";
 import { createRuntimeUsage } from "./runs/runtimeUsage.ts";
 import { startReleaseAnnouncement } from "./tasks/announceRelease.ts";
 import { startPrWatch } from "./tasks/prWatch.ts";
@@ -59,6 +59,8 @@ export interface ServerOptions {
   readonly release?: RuntimeRelease | undefined;
   /** How often daemons are asked how the Tasks' pull requests stand (T-209). Default `PR_WATCH_INTERVAL_MS`. */
   readonly prWatchIntervalMs?: number;
+  /** `PIER_GITHUB_WEBHOOK_SECRET`: GitHub's signed deliveries bring those questions forward (T-688). Without it they are not taken. */
+  readonly githubWebhookSecret?: string | undefined;
 }
 
 export interface PierServer {
@@ -152,12 +154,19 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
       orchestrator.taskChanged();
       browsers.runsChanged();
     },
+    isSwitching: (runnerId, runtime) => runtimeAccounts.switching(runnerId, runtime),
   });
-  // The owner switched a machine's Claude account: the old account's waits end in order with the daemon's frames,
-  // and what was read of it is not shown again.
-  const runtimeAccounts = createRuntimeAccounts({
+  // The owner switched a machine's account of a runtime: the old account's waits end in order with the daemon's
+  // frames, and what was read of it is not shown again. A switch and a limit reset of one runtime keep apart.
+  const runtimeAccounts: RuntimeAccounts = createRuntimeAccounts({
     db: options.db,
     send: (runnerId, frame) => daemons.send(runnerId, frame),
+    // Also when the switch could not be checked: the usage shown, and the resets it offers, may be another account's.
+    onMoved: (runnerId, runtime) => {
+      runtimeUsage.moved(runnerId, runtime);
+      return runtimeUsage.forget(runnerId, runtime);
+    },
+    resetBeingSpent: (runnerId, runtime) => runtimeUsage.resetBeingSpent(runnerId, runtime),
     onSwitched: async (runnerId, runtime) => {
       await orchestrator.accountSwitched(runnerId, runtime);
       await runtimeUsage.forget(runnerId, runtime);
@@ -188,6 +197,19 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     mcp: options.mcp,
     ...(options.orchestrator === undefined ? {} : { config: options.orchestrator }),
   });
+  // What became of the Tasks' pull requests, said in their workrooms as the daemons that hold them read it, and sooner
+  // when GitHub says something changed (github/webhook.ts). Started before the routes that ring it.
+  const prWatch = startPrWatch({
+    db: options.db,
+    taskPrs,
+    wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
+    now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
+    onWritten: (workroomId, wakes) => {
+      browsers.conversationUpdated(workroomId);
+      if (wakes) orchestrator.taskChanged();
+    },
+    ...(options.prWatchIntervalMs === undefined ? {} : { intervalMs: options.prWatchIntervalMs }),
+  });
   const app = createApp({
     release,
     db: options.db,
@@ -210,11 +232,12 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
       if (change.endedRun !== undefined) orchestrator.runEnded(change.endedRun);
       orchestrator.taskChanged();
     },
-    onDocChanged: (actorId) => browsers.docsChanged(actorId),
+    onDocChanged: (actorId, doc) => (doc === undefined ? browsers.docsChanged(actorId) : browsers.docChanged(doc)),
     onActorsChanged: (actorId) => browsers.actorsChanged(actorId),
     onChannelsChanged: (actorId) => browsers.channelsChanged(actorId),
     onChannelArchivedChanged: (conversationId) => browsers.channelsChangedFor(conversationId),
     onInboxChanged: (actorId) => browsers.inboxChanged(actorId),
+    onLaterChanged: (actorId) => { browsers.inboxChanged(actorId); browsers.tasksChanged(); },
     onChannelRenamed: (conversationId) => browsers.channelRenamed(conversationId),
     onReceiptsChanged: (conversationId) => browsers.receiptsUpdated(conversationId),
     onRunEnded: (run) => orchestrator.runEnded(run),
@@ -239,6 +262,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     attachmentStore: options.attachmentStore,
     mcp: options.mcp,
     runnerPackage: options.runnerPackage,
+    githubWebhook: options.githubWebhookSecret === undefined ? undefined : { secret: options.githubWebhookSecret, ring: () => prWatch.soon() },
   });
 
   const listener = getRequestListener(app.fetch, { hostname: options.hostname });
@@ -254,25 +278,14 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     [WEB_SOCKET_PATH]: browsers.handleUpgrade,
   });
   orchestrator.start();
-  const stopPush = startPushDelivery(options.db);
+  const stopPush = startPushDelivery(options.db, {
+    onLaterReturned: (actorIds) => { for (const actorId of actorIds) browsers.inboxChanged(actorId); browsers.tasksChanged(); },
+  });
   // Which Tasks' pull requests went live with this build, said where they are once it serves.
   const announcement = startReleaseAnnouncement({
     db: options.db,
     release,
     onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
-  });
-
-  // What became of the Tasks' pull requests, said in their workrooms as the daemons that hold them read it.
-  const prWatch = startPrWatch({
-    db: options.db,
-    taskPrs,
-    wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
-    now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
-    onWritten: (workroomId, wakes) => {
-      browsers.conversationUpdated(workroomId);
-      if (wakes) orchestrator.taskChanged();
-    },
-    ...(options.prWatchIntervalMs === undefined ? {} : { intervalMs: options.prWatchIntervalMs }),
   });
 
   const host = options.hostname.includes(":") ? `[${options.hostname}]` : options.hostname;

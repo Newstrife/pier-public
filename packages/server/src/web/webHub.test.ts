@@ -264,6 +264,36 @@ describe("a change to a Task or a Doc", () => {
   });
 });
 
+describe("a change to one Doc", () => {
+  it("names the Doc only to those who may see it: its Home's members, and not who is outside it (T-700)", async () => {
+    const member = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
+    const outsider = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
+    const { secretDoc, openDoc } = await database.db.transaction(async (tx) => {
+      const home = await createConversation(tx, { kind: "private" }, [workspace.ownerId, member.id]);
+      return {
+        secretDoc: await createConversation(tx, { kind: "doc", parentConversationId: home.id }),
+        openDoc: await createConversation(tx, { kind: "doc" }),
+      };
+    });
+    const ownerClient = await connect({ token: workspace.owner.token });
+    const memberClient = await connect({ token: member.token });
+    const outsiderClient = await connect({ token: outsider.token });
+
+    hub.docChanged({ ref: "D-7", conversationId: secretDoc.id });
+    await eventually(() => events(ownerClient).length === 1 && events(memberClient).length === 1);
+    await settle();
+
+    expect(events(ownerClient)).toEqual([{ type: "doc:updated", doc_ref: "D-7" }]);
+    expect(events(memberClient)).toEqual([{ type: "doc:updated", doc_ref: "D-7" }]);
+    expect(events(outsiderClient)).toEqual([]);
+
+    // A Doc with no Home is everyone's.
+    hub.docChanged({ ref: "D-8", conversationId: openDoc.id });
+    await eventually(() => events(outsiderClient).length === 1);
+    expect(events(outsiderClient)).toEqual([{ type: "doc:updated", doc_ref: "D-8" }]);
+  });
+});
+
 describe("a new record of what messages led to", () => {
   it("is announced to owners alone, who alone may read it", async () => {
     const owner = await connect({ token: workspace.owner.token });

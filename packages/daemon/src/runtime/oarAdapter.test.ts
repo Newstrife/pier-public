@@ -367,6 +367,9 @@ process.exit(1);
 
     await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(RuntimeUnavailableError);
     await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/not installed on this machine/);
+    // A service has only the PATH of the terminal it was installed from: one installed since, or only on an
+    // interactive shell's PATH (nvm, mise), is not found (T-712).
+    await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/run pier daemon install again\.$/);
   });
 
   it("reports a conversation the runtime no longer has as a missing resume target", async () => {

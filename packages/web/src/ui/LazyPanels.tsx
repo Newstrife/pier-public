@@ -1,6 +1,7 @@
 import { hashForTarget } from "../routes.ts";
 import type { AgentDetailsProps } from "./AgentDetails.tsx";
 import type { ChannelDetailsPaneProps } from "./ChannelDetailsPane.tsx";
+import type { DecisionContextProps } from "./DecisionContext.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import type { MessageTracePaneProps } from "./MessageTracePane.tsx";
 import type { SignInNoticesProps } from "./SignInNotices.tsx";
@@ -14,7 +15,7 @@ const LazyChannelDetailsPane = createLazyComponent(
 const LazyMessageTracePane = createLazyComponent(
   async () => (await import("./MessageTracePane.tsx")).MessageTracePane,
 );
-const LazyTaskFlow = createLazyComponent(async () => (await import("./TaskFlow.tsx")).TaskFlow);
+const LazyDecisionContext = createLazyComponent(async () => (await import("./DecisionContext.tsx")).DecisionContext);
 const LazyTaskLinks = createLazyComponent(async () => (await import("./TaskLinks.tsx")).TaskLinks);
 const LazyTaskPane = createLazyComponent(async () => (await import("./TaskPane.tsx")).TaskPane);
 const LazyTaskPanel = createLazyComponent(async () => (await import("./TaskPanel.tsx")).TaskPanel);
@@ -56,20 +57,23 @@ export function LazyTaskOverviewSlot({ taskRef }: { readonly taskRef: string }) 
   );
 }
 
-/** Lazy TaskFlow view for a Task workroom's `?v=flow` tab. */
-export function LazyTaskFlowSlot({ taskRef }: { readonly taskRef: string }) {
+/**
+ * Lazy Map (T-679) of a Task (`?v=links`), a Doc or a thread: `center` is `T-42`, `D-12` or `<conversation id>:<seq>`.
+ * A Task's also says where it is now and holds its Flow.
+ */
+export function LazyTaskLinksSlot({ center, name, inSidebar = false }: { readonly center: string; readonly name?: string | undefined; readonly inSidebar?: boolean }) {
   return (
-    <LazySlot resetKey={`task-flow:${taskRef}`} label="the task flow">
-      <LazyTaskFlow taskRef={taskRef} />
+    <LazySlot resetKey={`links:${center}`} label="the map">
+      <LazyTaskLinks center={center} name={name} inSidebar={inSidebar} />
     </LazySlot>
   );
 }
 
-/** Lazy Links view (T-591) of a Task (`?v=links`) or a thread: `center` is `T-42` or `<conversation id>:<seq>`. */
-export function LazyTaskLinksSlot({ center, name }: { readonly center: string; readonly name?: string | undefined }) {
+/** The "All context" view of a request (T-691), over the page; nothing shows while it loads. */
+export function LazyDecisionContextSlot(props: DecisionContextProps) {
   return (
-    <LazySlot resetKey={`links:${center}`} label="the links">
-      <LazyTaskLinks center={center} name={name} />
+    <LazySlot resetKey={`decision-context:${props.taskRef}`} quiet>
+      <LazyDecisionContext {...props} />
     </LazySlot>
   );
 }

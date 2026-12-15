@@ -110,6 +110,7 @@ export function describeTaskActivity(
 export const WAKE_WAIT_LABEL: Record<WakeWaitReason, string> = {
   no_runner: "No machine set",
   runner_offline: "Machine offline",
+  runner_paused: "Machine paused",
   backoff: "Paused after failures",
   usage_limit: "Usage limit",
   no_slot: "Waiting for a slot",

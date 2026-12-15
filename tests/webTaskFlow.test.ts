@@ -3,7 +3,7 @@ import { expect } from "vitest";
 import type { TaskFlowResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
-describeWeb("Task Flow (T-502)", () => {
+describeWeb("Task Flow in its Map (T-502, T-679)", () => {
   it("shows the lanes on a phone and in the Board, links to the request, and keeps waits when turns are unavailable", { timeout: 90_000 }, async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
@@ -42,9 +42,13 @@ describeWeb("Task Flow (T-502)", () => {
         return route.fulfill({ json: { traces, next_before: null } });
       });
       const section = page.getByRole("region", { name: `Flow of ${task.ref}` });
+      // The Flow is folded into the Map (T-679), under where the Task is now; the fold stays as it was left.
       const open = async () => {
-        await page.getByRole("button", { name: "Flow", exact: true }).click();
-        await section.getByRole("heading", { name: /Waiting for your answer for 5m/ }).waitFor();
+        await page.getByRole("button", { name: "Map", exact: true }).click();
+        await page.getByRole("region", { name: `Where ${task.ref} is now` }).getByRole("heading", { name: /Waiting for your answer for 5m/ }).waitFor();
+        const fold = page.locator('[data-map-fold="flow"]');
+        if (!(await fold.evaluate((el) => el.hasAttribute("open")))) await fold.locator("summary").click();
+        await section.waitFor();
         expect(await section.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       };
       await page.goto(`${server.url}/#/t/${task.ref}`, { waitUntil: "networkidle" });

@@ -70,6 +70,8 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
       await dNav.locator(`button[data-channel-pin="${workspace.channelId}"]`).click({ force: true });
       await dPinnedPanel.locator(`a[href="#/c/${workspace.channelName}"]`).waitFor();
 
+      // A direct message with nothing new waits behind the fold row (T-693).
+      await dNav.locator("button[data-dm-fold]").click();
       const dAgentPin = dDmsPanel.locator(`button[data-dm-pin="${quietAgent.id}"]`);
       await dAgentPin.click({ force: true });
       await dPinnedPanel.locator(`a[href="#/dm/${quietAgent.handle}"]`).waitFor();
@@ -198,10 +200,13 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
       await mPage.reload({ waitUntil: "networkidle" });
       await dPage.goto(`${server.url}/#/c/${workspace.channelName}`, { waitUntil: "networkidle" });
       await dPage.reload({ waitUntil: "networkidle" });
+      await mNav.locator('button[data-sidebar-section="dms"]').click();
       await mNav.locator(`[data-mobile-dm-tile="${workspace.agent.handle}"]`).waitFor();
       expect(await mNav.locator(`[data-mobile-active-item="dm:${workspace.agentId}"]`).count()).toBe(0);
 
       // Desktop pins `workspace.agent` -> mobile receives `actors:updated` + `inbox:updated` live and hoists it into `Active` with unread count 1.
+      // Past the inbox cap the desktop does not know this DM is unread, so it waits behind the fold row (T-693).
+      await dNav.locator("button[data-dm-fold]").click();
       await dDmsPanel.locator(`button[data-dm-pin="${workspace.agentId}"]`).click({ force: true });
       const dPinnedOverflowRow = dPinnedPanel.locator(`a[href="#/dm/${workspace.agent.handle}"]`);
       await dPinnedOverflowRow.waitFor();

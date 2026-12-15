@@ -78,7 +78,10 @@ export interface RuntimeSlotCounts {
   readonly overTaskLimit: boolean;
   readonly totalFull: boolean;
   readonly taskFull: boolean;
-  /** Concise tabular summary, such as `"2 / 5 at work · 1 / 4 Task"` or `"4 / 3 at work · 4 / 2 Task"`. */
+  /**
+   * What is at work, each count against its own limit: `"Tasks 1 / 4 · 1 conversation"`, `"Tasks 0 / 4"`, or
+   * `"Tasks 4 / 2 · 4 / 3 in all"` when a lowered cap leaves more at work than it allows.
+   */
   readonly summary: string;
 }
 
@@ -152,8 +155,21 @@ function computeSlotCounts(atWork: readonly SlotRunEntry[], taskSlots: number): 
     overTaskLimit: atWorkTasks > taskLimit,
     totalFull: atWorkTotal >= totalLimit,
     taskFull: atWorkTasks >= taskLimit,
-    summary: `${atWorkTotal} / ${totalLimit} at work · ${atWorkTasks} / ${taskLimit} Task`,
+    summary: slotSummary(atWorkTotal, totalLimit, atWorkTasks, taskLimit),
   };
+}
+
+/**
+ * Task turns count against `task_slots`; conversations may take the one reserved slot and any Task slot left free,
+ * so they have no limit of their own to show. The total is named only when it binds: full, or over a lowered cap.
+ */
+function slotSummary(atWorkTotal: number, totalLimit: number, atWorkTasks: number, taskLimit: number): string {
+  const others = atWorkTotal - atWorkTasks;
+  const parts = [`Tasks ${atWorkTasks} / ${taskLimit}`];
+  if (others > 0) parts.push(`${others} ${others === 1 ? "conversation" : "conversations"}`);
+  if (atWorkTotal > totalLimit) parts.push(`${atWorkTotal} / ${totalLimit} in all`);
+  else if (atWorkTotal === totalLimit) parts.push("full");
+  return parts.join(" · ");
 }
 
 /**

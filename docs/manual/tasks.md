@@ -46,6 +46,8 @@ With `--from-msg '#ch:12'` (or a message in a direct conversation) the Task's Ho
 
 Waiting on an agent, claims, answers and reopenings are not reported there.
 
+A person may put off what a Task waits on them for (**Later**): the Task stays waiting, and `later` in `pier task show` says when it returns to them with a push. Do not ask again meanwhile; a new question brings it back at once.
+
 A Task asked for in a direct conversation but done by someone not in it: `--from-msg @x:12 --home '#ch'` (a public channel) or `--from-msg @x:12 --everyone`. It still reports back in the direct conversation, which the two can read anyway; whoever sees only the Task is not shown the message. Any other Home than the message's is refused, since what the Task reports there would reach whoever joins that conversation later.
 
 ## Dependencies

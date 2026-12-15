@@ -41,7 +41,7 @@ import { mentionedActorIds } from "../messages/sendMessage.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { splitBlocks } from "./blocks.ts";
 import { changedPassage } from "./changedPassage.ts";
-import { lockDoc, type LockedDoc } from "./docLock.ts";
+import { changedDoc, lockDoc, type ChangedDoc, type LockedDoc } from "./docLock.ts";
 import { getDoc } from "./docView.ts";
 import { matchBlocks } from "./merge.ts";
 
@@ -535,6 +535,7 @@ export async function listComments(
 }
 
 export interface PublishedComments {
+  readonly doc: ChangedDoc;
   readonly comments: readonly DocCommentDto[];
   /** The message that published them; none for a draft. */
   readonly message: MessageDto | undefined;
@@ -579,7 +580,7 @@ export async function createComment(tx: DbTx, writer: Actor, reference: string, 
   if (body.draft === true) {
     const [draft] = await commentsOf(tx, writer.id, doc, eq(docComments.id, comment.id));
     if (draft === undefined) throw new Error("A comment just made is missing");
-    return { comments: [draft.dto], message: undefined };
+    return { doc: changedDoc(doc), comments: [draft.dto], message: undefined };
   }
   return publish(tx, writer, doc, [comment.id]);
 }
@@ -636,7 +637,7 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
   await enqueueMessagePush(tx, message, directFor);
 
   const published = await commentsOf(tx, writer.id, doc, inArray(docComments.id, [...ids]));
-  return { comments: published.map((comment) => comment.dto), message: toMessageDto({ ...message, senderHandle: writer.handle }) };
+  return { doc: changedDoc(doc), comments: published.map((comment) => comment.dto), message: toMessageDto({ ...message, senderHandle: writer.handle }) };
 }
 
 /**
@@ -730,7 +731,7 @@ export async function updateComment(
   reference: string,
   number: number,
   body: UpdateDocCommentBody,
-): Promise<{ readonly comment: DocCommentDto; readonly message: MessageDto | undefined }> {
+): Promise<{ readonly doc: ChangedDoc; readonly comment: DocCommentDto; readonly message: MessageDto | undefined }> {
   const doc = await lockDoc(tx, actor, reference);
   const [named] = await tx
     .select({ id: docComments.id, replyToId: docComments.replyToId })
@@ -760,7 +761,7 @@ export async function updateComment(
   }
   const [root] = await commentsOf(tx, actor.id, doc, eq(docComments.id, rootId));
   if (root === undefined) throw new Error("A comment just changed is missing");
-  return { comment: root.dto, message };
+  return { doc: changedDoc(doc), comment: root.dto, message };
 }
 
 /**

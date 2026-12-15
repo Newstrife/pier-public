@@ -691,7 +691,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           installation === undefined
             ? "it cannot report whether it is installed"
             : installation.kind === "not_found"
-              ? "it is not installed on this machine"
+              ? "it is not installed on this machine, or not on the PATH this daemon was started with. A service has the PATH of the terminal it was installed from: in a terminal where the runtime works, run pier daemon install again"
               : installation.reason;
         throw new RuntimeUnavailableError(`The ${runtime.id} runtime cannot start: ${why}.`);
       }

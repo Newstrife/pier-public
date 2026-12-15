@@ -392,7 +392,12 @@ export type CarriedOut =
       /** Events written elsewhere than the workroom, such as each published Doc's, for the caller to tell of. */
       readonly events?: readonly MessageDto[] | undefined;
     }
-  | { readonly done: false; readonly said: string };
+  | {
+      readonly done: false;
+      readonly said: string;
+      /** What the workroom's record of the decision keeps besides, such as what blocked publishing Docs (docs/publishBlocks.ts). */
+      readonly record?: Readonly<Record<string, unknown>> | undefined;
+    };
 
 interface ApprovalContext {
   readonly eventId: string;
@@ -422,7 +427,8 @@ export async function carryOut(
   try {
     return await tx.transaction((savepoint) => doIt(savepoint, held, context));
   } catch (error) {
-    if (error instanceof NotDone || error instanceof McpGrantNotGiven || error instanceof PublishNotDone) return { done: false, said: error.message };
+    if (error instanceof PublishNotDone) return { done: false, said: error.message, record: error.record };
+    if (error instanceof NotDone || error instanceof McpGrantNotGiven) return { done: false, said: error.message };
     if (error instanceof InvalidRequestError || error instanceof ForbiddenError || error instanceof RunnerNotFoundError || error instanceof AgentNotFoundError) {
       return { done: false, said: error.message };
     }

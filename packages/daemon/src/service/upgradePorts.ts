@@ -18,7 +18,7 @@ import { readDrainStatus } from "./drainStatus.ts";
 import { runningDaemon } from "./pidFile.ts";
 import type { ServiceManager } from "./serviceManager.ts";
 import { readService, removeServiceFiles } from "./services.ts";
-import type { OfferedPackage, PauseAnswer, SelfReport, UpgradePorts } from "./upgrade.ts";
+import type { AnnounceAnswer, InterruptAnswer, OfferedPackage, PauseAnswer, SelfReport, UpgradePorts } from "./upgrade.ts";
 import { currentVersion, keepVersion, pointCurrent, runnerDirectory, versionsDirectory } from "./versions.ts";
 
 /** The package's name, under which npm installs it. */
@@ -109,6 +109,20 @@ export function realPorts(options: RealPortsOptions): UpgradePorts {
       if (answer.status === 409) return { kind: "paused_by_another", pause: ((await answer.json()) as RunnerPauseResponse).pause };
       if (!answer.ok) throw await failed(answer, "Pausing this computer");
       return { kind: "paused", pause: ((await answer.json()) as RunnerPauseResponse).pause };
+    },
+
+    async announce(id, minutes) {
+      const answer = await call("POST", `/api/runner/pause/${encodeURIComponent(id)}/announce`, { minutes });
+      if (answer.status === 404 || answer.status === 405) return { kind: "unsupported" };
+      if (!answer.ok && answer.status !== 409) throw await failed(answer, "Announcing what the upgrade stops");
+      return (await answer.json()) as AnnounceAnswer;
+    },
+
+    async interrupt(id) {
+      const answer = await call("POST", `/api/runner/pause/${encodeURIComponent(id)}/interrupt`, {});
+      if (answer.status === 404 || answer.status === 405) return { kind: "unsupported" };
+      if (!answer.ok && answer.status !== 409) throw await failed(answer, "Stopping what the upgrade announced");
+      return (await answer.json()) as InterruptAnswer;
     },
 
     async resume(id) {

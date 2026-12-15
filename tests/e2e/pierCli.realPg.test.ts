@@ -398,7 +398,7 @@ describe("pier, used by an agent inside a Run", () => {
   it("makes and changes channels as an agent an owner made an admin, and is refused them once it is a member again", async () => {
     const name = `ops-${randomBytes(3).toString("hex")}`;
     const refused = await asAgent(["channels", "create", name]);
-    expect([refused.code, refused.stderr]).toEqual([1, "pier: Only an owner, or an agent an owner made an admin, may do that.\n"]);
+    expect([refused.code, refused.stderr]).toEqual([1, "pier: Only an owner, or an agent an owner made an admin, may do that. Ask an admin agent (pier actors marks them) or the owner: pier manual owner says how.\n"]);
 
     await setRole("admin");
     try {
@@ -569,7 +569,10 @@ describe("pier, used by an agent inside a Run", () => {
     await asAgent(["send", channel, "--force", `Started on ${task}.`]);
 
     const states = async () =>
-      (await readStatesOf(database.db, workspace.owner.id)).map(({ targetKind, targetId, lastReadSeq, updatedAt }) => ({ targetKind, targetId, lastReadSeq, updatedAt }));
+      (await readStatesOf(database.db, workspace.owner.id))
+        .map(({ targetKind, targetId, lastReadSeq, updatedAt }) => ({ targetKind, targetId, lastReadSeq, updatedAt }))
+        // The rows come in no promised order.
+        .toSorted((a, b) => `${a.targetKind} ${a.targetId}`.localeCompare(`${b.targetKind} ${b.targetId}`));
     const before = await states();
     const text = await asOwner(["read", task, "--refs"]);
     const json = await asOwner(["read", task, "--refs", "--json"]);
@@ -893,7 +896,7 @@ describe("pier runs ask, used by the owner of the Run's machine", () => {
       expect([tooLong.code, tooLong.stderr]).toEqual([2, expect.stringMatching(/2001 characters long; at most 2000/)]);
 
       const byAgent = await runCommand(process.execPath, [cliEntry, "runs", "ask", askedRun, "Hi?"], { ...env, PIER_TOKEN: asked.agent.token });
-      expect([byAgent.code, byAgent.stderr]).toEqual([1, expect.stringMatching(/Only a person/)]);
+      expect([byAgent.code, byAgent.stderr]).toEqual([1, expect.stringMatching(/Only the owner can ask a side question/)]);
       expect(questions).toHaveLength(1);
     } finally {
       sideQuestions.close();

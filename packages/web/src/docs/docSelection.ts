@@ -6,7 +6,10 @@ function boundary(range: Range, edge: "start" | "end", scope: DocReadingScope): 
   const root = range.commonAncestorContainer;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      if (!range.intersectsNode(node) || node instanceof HTMLButtonElement) return NodeFilter.FILTER_REJECT;
+      // A `pier-view` block's Tasks and notes are not its source (T-705): nothing in them is quoted.
+      if (!range.intersectsNode(node) || node instanceof HTMLButtonElement || (node instanceof HTMLElement && node.hasAttribute("data-task-view"))) {
+        return NodeFilter.FILTER_REJECT;
+      }
       return node instanceof Text ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
     },
   });

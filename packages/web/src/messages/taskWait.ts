@@ -7,6 +7,7 @@ import {
   type TaskWaitingOption,
   type TaskWaitingQuestion,
   type WaitingQuestionPick,
+  readDiscussed,
 } from "@pier/shared/protocol";
 
 export interface QuestionAnswer extends WaitingQuestionPick {
@@ -14,7 +15,8 @@ export interface QuestionAnswer extends WaitingQuestionPick {
 }
 
 export interface TaskWait {
-  readonly kind: "answer" | "approval" | "external" | "answered" | "approved" | "declined";
+  /** `discussed`: the owner answered a request for approval in words, to talk it over first; nothing was approved. */
+  readonly kind: "answer" | "approval" | "external" | "answered" | "discussed" | "approved" | "declined";
   /** Follows the sender's handle. */
   readonly action: string;
   readonly transition: { readonly from: string; readonly to: string } | undefined;
@@ -114,6 +116,9 @@ export function parseTaskWait(content: string, previous?: TaskWait): TaskWait | 
     const lead = content.slice(0, -END.length);
     if (lead.startsWith("answered: ")) {
       const text = lead.slice("answered: ".length);
+      // Read from the event alone, so it shows as a discussion however far it is from the request, or on another page.
+      const discussed = readDiscussed(text);
+      if (discussed) return { kind: "discussed", action: "wants to discuss it first, not approved", transition: RETURNED, text: discussed.words };
       const answers = readAnswers(text);
       return { kind: "answered", action: "answered", transition: RETURNED, text: answers ? "" : text, answers };
     }

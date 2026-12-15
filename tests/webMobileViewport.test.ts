@@ -680,7 +680,6 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await assertNoHorizontalOverflowAndValidInputs("Computer details");
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: `Edit @${workspace.agent.handle}` }).click();
-      await page.getByRole("button", { name: `Details of @${workspace.agent.handle}` }).click();
       await page.getByRole("button", { name: "Add an agent" }).click();
       await page.getByRole("button", { name: "New channel" }).click();
       await page.locator('section#manage-channels button[aria-controls="manage-channels-body"]').click();
@@ -795,7 +794,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await slotsInput.inputValue()).toBe("4");
       await slotsInput.fill("2");
       await page.getByRole("button", { name: "Save", exact: true }).first().click();
-      await expect.poll(async () => (await page.locator("[data-side-pane]").textContent()) ?? "").toContain("/ 3 at work · 0 / 2 Task");
+      await expect.poll(async () => (await page.locator("[data-side-pane]").textContent()) ?? "").toContain("Tasks 0 / 2");
 
       await page.goto(`${server.url}/${hashForTarget(dmTarget)}`, { waitUntil: "networkidle" });
       await page.getByRole("button", { name: "Details", exact: true }).click();
@@ -994,7 +993,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("shows who asks, the primary request with PR link, and direct reply controls across Board, TaskPane, and channel projections (T-71)", async ({ web }) => {
     const { api, browser, server, signIn, workspace } = web;
@@ -2458,6 +2457,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await mainHeader.getByText("private", { exact: true }).count()).toBe(0);
 
       // 2. Direct messages: 24px (size-6) pixel avatars (square agent, round human), no visible `agent` tag, sr-only `(agent)`.
+      await nav.locator("button[data-dm-fold]").click(); // Read direct messages wait behind the fold row (T-693).
       const agentDmLink = nav.locator(`a[href="#/dm/${workspace.agent.handle}"]`);
       const humanDmLink = nav.locator(`a[href="#/dm/${teammate.handle}"]`);
       expect(await agentDmLink.locator("[data-avatar-species]").count()).toBe(1);

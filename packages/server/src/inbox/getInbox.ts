@@ -25,6 +25,7 @@ import {
   inboxConversationSql,
   isInboxMessageUnreadSql,
   isNewsWhereFollowedSql,
+  laterInEffectSql,
   needingMessageSql,
   needsMeMessageSql,
   type NeedingMessageRow,
@@ -105,6 +106,9 @@ function needsMeOf(row: NeedingMessageRow | null): Pick<InboxEntry, "needs_me" |
     message === undefined ? undefined : { ...message, seq: row.seq, created_at: row.at };
   return { needs_me: true, ...(needsMeMessage === undefined ? {} : { needs_me_message: needsMeMessage }) };
 }
+
+/** Until when the reader put off what waits on them here, while that holds (inbox/later.ts); `readStates` in scope. */
+const laterUntilSql = sql<Date | null>`CASE WHEN ${laterInEffectSql} THEN ${readStates.laterUntil} END`.mapWith(readStates.laterUntil);
 
 function toSummary(needsCount: number, hasUnread: boolean): InboxGroupSummary {
   return {
@@ -347,6 +351,7 @@ async function getActivityPage(
       docCommentForMe: sql<boolean>`CASE WHEN ${conversations.kind} = 'doc' AND ${conversations.lastChatSeq} > ${lastRead}
         THEN EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe} AND ${messages.metadata} ? 'doc_review')
         ELSE false END`,
+      laterUntil: laterUntilSql,
     })
     .from(conversations)
     .innerJoin(root, isRootOfConversation)
@@ -452,6 +457,7 @@ async function getActivityPage(
       unread_capped: row.unread > UNREAD_DISPLAY_CAP,
       mentioned: row.mentioned,
       ...needsMeOf(row.needingMessage),
+      ...(row.laterUntil === null ? {} : { later_until: row.laterUntil.toISOString() }),
       last_chat_at: row.lastChatAt?.toISOString() ?? null,
       last_activity_at: row.activityAtIso,
       private: row.isPrivate,
@@ -512,7 +518,8 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
     // Null for a workroom, but `needsMe` names them.
     .leftJoin(docs, sql`false`)
     .leftJoin(docRead, sql`false`)
-    .where(and(isNull(conversations.archivedAt), visibleTo(actor.id), or(isTaskWaitingOnMe, hasNeedingMessage)))
+    // What the reader put off waits under "Later" and is not counted (inbox/later.ts).
+    .where(and(isNull(conversations.archivedAt), visibleTo(actor.id), or(isTaskWaitingOnMe, hasNeedingMessage), sql`NOT ${laterInEffectSql}`))
     .limit(UNREAD_DISPLAY_CAP + 1);
 
   const docsNeedsPromise = db
@@ -542,6 +549,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         eq(readStates.following, true),
         visibleTo(actor.id),
         hasNeedingMessage,
+        sql`NOT ${laterInEffectSql}`,
       ),
     )
     .limit(UNREAD_DISPLAY_CAP + 1);
@@ -596,6 +604,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
               WHERE ${docComments.docId} = ${docs.id} AND ${docComments.state} = 'published'
                 AND ${docComments.replyToId} IS NULL AND ${docComments.resolvedAt} IS NULL)`
           : sql<number>`0`,
+        laterUntil: laterUntilSql,
       })
       .from(conversations)
       .innerJoin(root, isRootOfConversation)
@@ -708,6 +717,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         unread_capped: row.unread > UNREAD_DISPLAY_CAP,
         mentioned: row.mentioned,
         ...needsMeOf(row.needingMessage),
+        ...(row.laterUntil === null ? {} : { later_until: row.laterUntil.toISOString() }),
         last_chat_at: row.lastChatAt?.toISOString() ?? null,
         ...(topic === undefined ? {} : { topic }),
         ...(lastMessage === undefined ? {} : { last_message: lastMessage }),

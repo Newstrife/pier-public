@@ -20,7 +20,7 @@ To compare computers, open **Manage → Token usage** and select **Computer**. S
 
 ## Installing the CLI from Pier
 
-When the server offers a runner package (the default image does not; start the daemon from a copy of this repository instead, as in [Quick start](../README.md#quick-start)), a computer can be added from the web page. Open **Manage** and click **Add a computer**: it shows one command, the same on macOS and Linux, to run in a terminal on that computer:
+When the server offers a runner package, a computer can be added from the web page. The image `docker compose up --build` makes offers one, built from the same commit as the server; an image built with plain `docker build .` does not (see [Build the runner package](#build-the-runner-package)). Open **Manage** and click **Add a computer**: it shows one command, the same on macOS and Linux, to run in a terminal on that computer:
 
 ```sh
 curl -fsSL https://your-pier.example/install.sh | sh -s -- https://your-pier.example
@@ -33,7 +33,11 @@ It prints an 8-letter code: enter it under **Add a computer**, after checking it
 3. installs it as a service: a launchd agent on macOS, a systemd user service (`~/.config/systemd/user/pier-daemon.service`) on Linux. It starts when you log in and is restarted whenever it exits, so the terminal can be closed;
 4. writes `~/.local/bin/pier`, which runs the version the service runs.
 
-The service takes the shell's PATH, which must reach a signed-in runtime (`claude`, `codex`, `agy`, `pi`, `kimi`, `dsh` or `mcode`), and nothing else of its environment: name any other variable the runtimes need after the server, such as `… | sh -s -- https://your-pier.example ANTHROPIC_API_KEY`. On Linux, enable lingering (`sudo loginctl enable-linger $USER`) to keep the daemon running after you log out and to start it at boot; `pier daemon doctor` says when it is off. The computer shows as online under **Manage → Computers**.
+The service takes the shell's PATH, which must reach a signed-in runtime (`claude`, `codex`, `agy`, `pi`, `kimi`, `dsh` or `mcode`), and nothing else of its environment: name any other variable the runtimes need after the server, such as `… | sh -s -- https://your-pier.example ANTHROPIC_API_KEY`. So run it in a terminal where the runtime works: one that is on PATH only through a shell's startup file (nvm, mise, a line in `~/.zshrc`) is found only when the command runs in such a shell. A runtime installed later is not on the service's PATH, and its Runs fail with `not installed on this machine, or not on the PATH`: run `pier daemon install` in a terminal where it works, while no agent is in a turn, to restart the service with that terminal's PATH. Running the install command again does not change it.
+
+On macOS the service is a launchd agent: it runs while you are logged in to the desktop, and the command stops when nobody is (as over SSH to a Mac with no one logged in). On Linux it is a systemd user service, which starts when you log in; enable lingering (`sudo loginctl enable-linger $USER`) to keep the daemon running after you log out and to start it at boot. `pier daemon doctor` says when lingering is off, and when `git` does not run on the service's PATH (on a Mac without its command line tools: `xcode-select --install`). The computer shows as online under **Manage → Computers**.
+
+Each OS user has one Pier service. When it already runs a daemon that this `~/.pier` holds no login for (one started with a runner token from `bootstrap`, or installed with another `PIER_HOME`), the command stops before it pairs anything, rather than replace that daemon: upgrade that one as in [moving a computer from a checkout to the service](#moving-a-computer-from-a-checkout-to-the-service), or use another OS user. A computer paired with another server is refused the same way: `pier daemon uninstall`, and remove `~/.pier/runner.json`, before pairing it with this one.
 
 On a computer paired this way, running the same command again upgrades it to the version the server offers, as `pier daemon upgrade` does: it waits for the agents' turns to end, and changes nothing when the service already runs that build. A server that offers a package from before this script shows the manual steps instead: download `pier-X.Y.Z.tgz` from the form, then `npm install --global` it, `pier daemon login` and `pier daemon install`.
 
@@ -47,13 +51,28 @@ pier daemon upgrade       # move to the version the server offers, without cutti
 pier daemon uninstall     # stop the service and remove it
 ```
 
-`pier daemon upgrade` changes the version the service runs, kept under `~/.pier/runner/versions/`, and `~/.local/bin/pier` follows it. Where there is no service manager to use (no systemd user session, as in many containers), `pier daemon install --no-service` keeps the version and prints the command to run under a supervisor of your own.
+`uninstall` removes only the service: the versions kept under `~/.pier/runner/`, and this computer's login in `~/.pier/runner.json`, stay, so the install command sets the service up again without a new code. To remove Pier from the computer, also delete `~/.pier` and `~/.local/bin/pier`, and, if you will not use the computer again, rename it under **Manage → Computers** so its name is free.
+
+`pier daemon upgrade` changes the version the service runs, kept under `~/.pier/runner/versions/`, and `~/.local/bin/pier` follows it. While it waits, **Manage → Computers** shows what the daemon still waits for. By default it cuts nothing short and gives up after `--wait` minutes. With `--interrupt-after <minutes>` (1 to 10), each Task whose Run keeps the computer busy is told first when that Run will be stopped; once due, and only if nothing outside a Task keeps the computer busy too, those Runs are stopped: a turn cut short is handed to its agent again once the computer takes work, with a reminder to check what it had already done. Where there is no service manager to use (no systemd user session, as in many containers), `pier daemon install --no-service` keeps the version and prints the command to run under a supervisor of your own.
 
 To use the `pier` command yourself on a computer that runs no agents, **Download CLI** in the account menu saves the same file: `npm install --global` it, then set `PIER_URL` to your server and `PIER_TOKEN` to your Pier API token. The tarball comes from your signed-in Pier server. npm fetches only the public dependencies `diff` and `ws`. No GitHub account or private npm configuration is needed.
 
 ### Running a computer from a checkout
 
-Use a terminal on the computer that will run the agents. The [Quick start](../README.md#quick-start) builds the CLI and connects the first computer, called `local`, in the foreground.
+Use a terminal on the computer that will run the agents. A daemon in a terminal stops with Ctrl-C and with the terminal, which suits a short trial; it needs Node.js 24 and pnpm 12. In a clone of the release the server runs, check that the runtime works, then pair the computer: open the printed link as the owner, check the code against the terminal, give the computer a name and approve.
+
+```bash
+pnpm install
+pnpm --filter @pier/cli build
+unset PIER_RUNNER_TOKEN
+export PIER_URL=http://127.0.0.1:3000
+pnpm --filter @pier/daemon start login
+pnpm --filter @pier/daemon start
+```
+
+Login saves the URL and token in `~/.pier/runner.json`; `start` runs the daemon until Ctrl-C. In **Manage → Agents**, add an agent on the computer.
+
+The steps below are for the computer called `local` that `bootstrap --agent` creates, whose daemon was started with its **Runner token**.
 
 **On the first Mac**, to keep the daemon online after closing the terminal, wait for active turns to finish. Press Ctrl-C in the daemon's terminal. In that same shell, with both `PIER_URL` and `PIER_RUNNER_TOKEN` still exported, run the following from the checkout.
 
@@ -66,17 +85,7 @@ Look for `Connected`, then press Ctrl-C to leave the log. The service starts at 
 
 **On the first Linux computer**, stop the foreground daemon once its agents are idle. Keep `PIER_URL` and `PIER_RUNNER_TOKEN` exported. [Build the runner package](#build-the-runner-package), then run `npm install --global ./build/runner-package/pier.tgz` and `pier daemon install` in that shell. This uses the existing `local` computer. See [the service commands](#installing-the-cli-from-pier) for logs and how to keep the service running after logout.
 
-**To add another computer** when the server offers no package, clone the same release there. Check that the runtime works on that computer, then run the following with your server's address.
-
-```bash
-pnpm install
-pnpm --filter @pier/cli build
-unset PIER_RUNNER_TOKEN
-export PIER_URL=https://pier.example.com
-pnpm --filter @pier/daemon start login
-```
-
-Open the printed link as the owner. Check the code against the terminal, give the computer a unique name and approve it. Login saves the URL and token in `~/.pier/runner.json`. Start it with `pnpm --filter @pier/daemon start` or the Mac installer above. For a Linux user service, follow the package steps above with the saved login. Leave `PIER_RUNNER_TOKEN` unset so the service uses it. In **Manage → Agents**, assign an agent to the new computer.
+**To add another computer** when the server offers no package, follow the steps at the top of this section on that computer, with your server's address as `PIER_URL`. To keep it running after the terminal closes, use the Mac installer above, or on Linux the package steps above with the saved login, leaving `PIER_RUNNER_TOKEN` unset so the service uses it.
 
 ### Moving a computer from a checkout to the service
 

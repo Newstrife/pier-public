@@ -2,6 +2,8 @@ import type { ActivityRowView } from "../activityFeed.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { ChannelIcon, formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import { AllContextButton } from "./decisionContextOpen.tsx";
+import { LaterMenuSlot } from "./LazyLater.tsx";
 import { widePaneLayout } from "./PaneContext.ts";
 import { useSession } from "./session.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
@@ -12,6 +14,19 @@ interface RequestRowProps {
   readonly backHref: string;
   onRegisterRow(target: string, element: HTMLAnchorElement | null): void;
   onOpenTask(href: string, opener: HTMLElement | null): void;
+}
+
+/** An urgent request's hairline ring, with its tint (T-699): no bar down an edge (packages/web/AGENTS.md「Look」). */
+const URGENT_ROW = "ring-1 ring-signal-300 ring-inset dark:ring-signal-800";
+
+/** An urgent request's label and why, as its agent put it (T-699). */
+function UrgentLine({ why, compact }: { readonly why: string; readonly compact: boolean }) {
+  return (
+    <span className={`flex items-start gap-1.5 text-[13px] leading-[18px] font-semibold text-signal-800 dark:text-signal-200 ${compact ? "mt-0.5" : "mt-1.5"}`}>
+      <span className="shrink-0 rounded bg-signal-700 px-1.5 text-[11px] leading-[18px] text-white dark:bg-signal-300 dark:text-ink-950">Urgent</span>
+      <span className={compact ? "truncate" : "line-clamp-2 break-words"}>{why}</span>
+    </span>
+  );
 }
 
 /** Keep sources and one-tap answers outside the link that opens the Task. */
@@ -31,11 +46,16 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
   const detail = doc ? "Comment for you" : row.title === prompt || untitled ? row.locator : row.title;
   const status = row.chips.filter((chip) => chip.tone === "sea").map((chip) => chip.label).join(" · ");
   const info = [row.fullTitle, row.locator, status].filter(Boolean).join(" · ");
+  // Asked as urgent by its agent (T-699): first in the list, larger, tinted, with why.
+  const urgent = request?.urgent ?? null;
 
   return (
     <li
       data-request-target={target}
-      className={`group relative transition-colors ${row.selected ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-800/60"}`}
+      data-urgent={urgent === null ? undefined : true}
+      className={`group relative transition-colors ${urgent === null ? "" : URGENT_ROW} ${
+        row.selected ? "bg-ink-100 dark:bg-ink-800" : urgent === null ? "hover:bg-ink-50 dark:hover:bg-ink-800/60" : "bg-signal-50/70 hover:bg-signal-50 dark:bg-signal-950/30 dark:hover:bg-signal-950/50"
+      }`}
     >
       <div className="flex items-center gap-2 pr-2.5 @[34rem]:gap-3 @[34rem]:pr-4">
         <a
@@ -72,7 +92,11 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
           <span className={`min-w-0 max-w-3xl flex-1 ${compact ? "" : "@4xl:max-w-[min(48rem,50cqw-3.5rem)]"}`}>
             {!note && (
               <span className={`font-semibold text-ink-950 dark:text-white ${
-                compact ? "block truncate text-sm leading-[19px]" : "line-clamp-2 text-[15px] leading-[21px] break-words"
+                compact
+                  ? "block truncate text-sm leading-[19px]"
+                  : urgent === null
+                    ? "line-clamp-2 text-[15px] leading-[21px] break-words"
+                    : "line-clamp-3 text-base leading-[22px] break-words @[34rem]:text-[17px] @[34rem]:leading-6"
               }`}>
                 {prompt}
               </span>
@@ -92,6 +116,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
               </span>
               <UnreadBadge unread={row.unread} />
             </span>
+            {urgent !== null && !note && <UrgentLine why={urgent} compact={compact} />}
           </span>
           {note ? (
             <span className={`${OUTLINE_BUTTON} ml-auto shrink-0 gap-1 px-2`}>Open Task<Icon name="next" className="size-3.5" /></span>
@@ -117,10 +142,21 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
             </span>
           </a>
         )}
+        {row.laterTarget && <LaterMenuSlot target={row.laterTarget} name={target} />}
       </div>
+      {urgent !== null && note && (
+        <div className="relative mt-2 max-w-3xl px-2.5 @[34rem]:px-4">
+          <UrgentLine why={urgent} compact={false} />
+        </div>
+      )}
       {note && (
-        <div className={`request-prose mt-1.5 max-w-3xl px-2.5 @[34rem]:px-4 [&_:is(a,button,pre,table)]:relative ${quick ? "" : "pb-3"}`}>
+        <div className={`request-prose ${urgent === null ? "" : "request-prose-urgent"} mt-1.5 max-w-3xl px-2.5 @[34rem]:px-4 [&_:is(a,button,pre,table)]:relative ${quick || row.kind === "task" ? "" : "pb-3"}`}>
           <Markdown text={note} tldr deferMedia />
+        </div>
+      )}
+      {note && !quick && row.kind === "task" && (
+        <div className="relative flex w-fit max-w-full px-2.5 pt-1.5 pb-3 @[34rem]:px-4">
+          <AllContextButton taskRef={target} className="-ml-2" />
         </div>
       )}
       {quick && (
@@ -136,6 +172,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
           >
             Other…
           </button>
+          {row.kind === "task" && <AllContextButton taskRef={target} />}
         </div>
       )}
     </li>

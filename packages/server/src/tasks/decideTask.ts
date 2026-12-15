@@ -10,7 +10,9 @@
  * `waiting_note` at the time), the requester (its assignee at the time), who decided, when, and a note (a condition
  * when approving, a reason when declining). Either way the Task returns to `in_progress`, the workroom gets
  * `approved: <request>` or `declined: <request> (reason: …)`, and the assignee is woken; after a decline it finds
- * another way. Resuming the Task directly also returns it to work, but is not a decision and leaves no record.
+ * another way. Declining a request to publish Docs also says which of them preflight blocks as the owner sees it, and
+ * keeps what blocks them for the agent that asked (docs/publishBlocks.ts). Resuming the Task directly also returns it
+ * to work, but is not a decision and leaves no record.
  */
 
 import { eq } from "drizzle-orm";
@@ -26,6 +28,7 @@ import { namedBy, visibleTaskIds } from "./taskView.ts";
 import { updateTask, type TaskChange } from "./updateTask.ts";
 import type { McpConnections } from "../mcp/connections.ts";
 import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
+import { checkDeclinedDocs, describeFailedDocs, storedBlocks } from "../docs/publishBlocks.ts";
 import { refuseUnreviewedApproval } from "../docs/publishRequest.ts";
 import { carryOut, heldActionOfEvent, isAdminAction, lockRunsFirst, type CarriedOut } from "./waitingAction.ts";
 
@@ -104,8 +107,17 @@ export async function decideTask(
       context,
     );
   }
-  const outcome = carriedOut === undefined ? "" : `\n\n${carriedOut.done ? "Done" : "Not done"}: ${carriedOut.said}`;
-  const change = await updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `${decision}${task.waitingNote === null ? "" : `: ${task.waitingNote}`}${why}${outcome}` });
+  // Declining a request to publish Docs says which of them preflight blocks as the owner sees it, for the agent that asked.
+  const declined =
+    decision === "declined" && asked?.held.kind === "publish_docs" ? await checkDeclinedDocs(tx, actor, asked.held.docs, context.publicPreview) : [];
+  const outcome =
+    carriedOut !== undefined
+      ? `\n\n${carriedOut.done ? "Done" : "Not done"}: ${carriedOut.said}`
+      : declined.length > 0 && asked?.held.kind === "publish_docs"
+        ? `\n\nChecked as the owner sees them: ${describeFailedDocs(declined, asked.held.docs.length, ref)}`
+        : "";
+  const record = carriedOut?.done === false ? carriedOut.record : asked?.held.kind === "publish_docs" ? storedBlocks(asked.held.agent.id, declined) : undefined;
+  const change = await updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `${decision}${task.waitingNote === null ? "" : `: ${task.waitingNote}`}${why}${outcome}`, record });
   return { ...change, carriedOut };
 }
 

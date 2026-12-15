@@ -6,17 +6,12 @@ import {
   type FormEvent,
 } from "react";
 import {
-  AGENT_RUNTIMES,
   HANDLE_PATTERN,
-  type AgentRole,
-  type AgentRuntime,
   type CredentialLimitDto,
   type QueuedWakeDto,
   type RunDto,
   type RunnerDto,
 } from "@pier/shared/protocol";
-import { limitNote, runtimeCaveat, runtimeName } from "../agents/agentDetails.ts";
-import { effortAfterModelChange, effortChoices, modelChoices } from "../agents/modelChoices.ts";
 import { type ChannelWithAttention } from "../channels/channelDetails.ts";
 import {
   ALL_COMPUTERS_FILTER,
@@ -27,34 +22,27 @@ import {
   filterManagedAgents,
   type AgentActivityFilter,
   type AgentListFilter,
-  type ManagedAgentView,
 } from "../manage/manageView.ts";
-import { hashForAgentDetails, hashForConversation, hashForTarget } from "../routes.ts";
+import { orderAgentViews } from "../manage/agentRows.ts";
 import {
   ALERT,
-  Avatar,
   CHIP,
   FIELD,
-  formatTime,
-  Icon,
-  ICON_BUTTON_SM,
-  LINK,
   OUTLINE_BUTTON,
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   RuntimeIcon,
   TONE,
-  Working,
   SEGMENT_GROUP,
   segmentClass,
   FILTER_SELECT,
 } from "./bits.tsx";
-import { reportFailure, Select } from "./kit.tsx";
-import { ArchiveAgent, ArchivedAgents } from "./ManageAgentArchive.tsx";
+import { Select } from "./kit.tsx";
+import { ArchivedAgents } from "./ManageAgentArchive.tsx";
+import { AgentRow, FORM_FIELD, FORM_GRID, ModelFields, RUNTIME_OPTIONS } from "./ManageAgentRow.tsx";
 import { messageOf, useActors, useManagedAgents, useSession } from "./session.ts";
 import {
-  DOT_BG,
   FilterSearchInput,
   FORM_CARD,
   LABEL,
@@ -64,12 +52,6 @@ import {
   SectionHead,
   useRefresh,
 } from "./ManageShared.tsx";
-
-const RUNTIME_OPTIONS = AGENT_RUNTIMES.map((runtime) => ({
-  value: runtime as string,
-  label: runtimeName(runtime),
-  icon: <RuntimeIcon runtime={runtime} className="size-4" />,
-}));
 
 export function Agents({
   sectionRef,
@@ -133,6 +115,22 @@ export function Agents({
 
   const sectionSummary = useMemo(() => buildAgentsSectionSummary(views), [views]);
   const filtered = useMemo(() => filterManagedAgents(views, filter, runners), [views, filter, runners]);
+
+  // Agents at work come first; while a row is open the order holds, so rows do not move under the pointer (T-717).
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set());
+  const [heldOrder, setHeldOrder] = useState<readonly string[] | null>(null);
+  const anyOpen = filtered.items.some((view) => openRows.has(view.agent.handle));
+  const rows = useMemo(() => orderAgentViews(filtered.items, anyOpen ? heldOrder : null), [filtered.items, anyOpen, heldOrder]);
+  const setRowOpen = (handle: string, open: boolean): void => {
+    // From the latest set: a save or archive that finishes late closes only its own row, not one opened since.
+    setOpenRows((current) => {
+      const next = new Set(current);
+      if (open) next.add(handle);
+      else next.delete(handle);
+      return next;
+    });
+    if (open && !anyOpen) setHeldOrder(rows.map((view) => view.agent.handle));
+  };
 
   const effectiveComputer = filtered.computerOptions.some((opt) => opt.value === filter.computer)
     ? filter.computer
@@ -388,8 +386,14 @@ export function Agents({
             </div>
           ) : (
             <ul className={LIST}>
-              {filtered.items.map((view) => (
-                <AgentRow key={view.agent.handle} view={view} runners={runners} />
+              {rows.map((view) => (
+                <AgentRow
+                  key={view.agent.handle}
+                  view={view}
+                  runners={runners}
+                  open={openRows.has(view.agent.handle)}
+                  onOpenChange={(open) => setRowOpen(view.agent.handle, open)}
+                />
               ))}
             </ul>
           )}
@@ -397,404 +401,6 @@ export function Agents({
       )}
       {archivedAgents.length > 0 && <ArchivedAgents agents={archivedAgents} />}
     </section>
-  );
-}
-
-const INITIAL_AGENT_CHANNELS_SHOWN = 8;
-
-function AgentRow({
-  view,
-  runners,
-}: {
-  readonly view: ManagedAgentView;
-  readonly runners: readonly RunnerDto[];
-}) {
-  const { agent } = view;
-  const { api } = useSession();
-  const refresh = useRefresh();
-  const [editing, setEditing] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [showAllChannels, setShowAllChannels] = useState(false);
-  const currentRuntime = agent.runtime ?? "";
-  const [runtime, setRuntime] = useState(currentRuntime);
-  const [model, setModel] = useState(agent.model);
-  const [effort, setEffort] = useState(agent.effort);
-  // The computer chosen, by id: renamed while the form is open, it is still the one chosen, and another computer that
-  // takes its old name is not (T-162). Its name now is what the move asks for.
-  const currentRunnerId = agent.runner_id ?? "";
-  const [runnerId, setRunnerId] = useState(currentRunnerId);
-  const chosenRunner = runners.find((r) => r.id === runnerId);
-  const [role, setRole] = useState<AgentRole>(agent.role ?? "member");
-  const [busy, setBusy] = useState(false);
-
-  const openEdit = (): void => {
-    // From the agent as it is now: a change cancelled before is not carried into this one.
-    setRuntime(currentRuntime);
-    setModel(agent.model);
-    setEffort(agent.effort);
-    setRunnerId(currentRunnerId);
-    setRole(agent.role ?? "member");
-    setEditing(true);
-  };
-
-  const movingComputer = chosenRunner !== undefined && chosenRunner.id !== currentRunnerId;
-  const switchingRuntime = runtime !== "" && runtime !== currentRuntime;
-
-  const save = (event: FormEvent): void => {
-    event.preventDefault();
-    setBusy(true);
-    api
-      .updateAgent(agent.handle, {
-        // A new runtime takes the model and effort chosen with it, none meaning its defaults.
-        ...(switchingRuntime ? { runtime: runtime as AgentRuntime, model, effort } : {}),
-        ...(switchingRuntime || model === agent.model ? {} : { model }),
-        ...(switchingRuntime || effort === agent.effort ? {} : { effort }),
-        ...(movingComputer ? { runner: chosenRunner.name } : {}),
-        ...(role === (agent.role ?? "member") ? {} : { role }),
-      })
-      .then(
-        () => {
-          refresh();
-          setEditing(false);
-        },
-        (error: unknown) => reportFailure(`@${agent.handle} was not changed`, messageOf(error)),
-      )
-      .finally(() => setBusy(false));
-  };
-
-  const shownChannels = showAllChannels ? agent.channels : agent.channels.slice(0, INITIAL_AGENT_CHANNELS_SHOWN);
-  const hiddenChannelsCount = agent.channels.length - shownChannels.length;
-
-  return (
-    <li className="px-3 py-2 sm:px-3.5 sm:py-2.5">
-      <div className="flex items-start gap-2.5">
-        <Avatar handle={agent.handle} agent size="small" seed={view.avatarSeed} />
-
-        <div className="min-w-0 flex-1">
-          {/* Line 1: Identity & actionable live work / limit chips */}
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <a
-              className="text-sm font-semibold text-ink-900 hover:underline dark:text-ink-100"
-              href={hashForTarget(`@${agent.handle}`)}
-            >
-              @{agent.handle}
-            </a>
-            {view.role === "admin" && <span className={`${CHIP} ${TONE.neutral}`}>admin</span>}
-
-            {view.working !== null && (
-              <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">
-                <Working label={`@${agent.handle} is working`} />
-                <span className={`${CHIP} ${TONE.sea}`}>
-                  {view.working.count > 1 ? `${view.working.count} working` : "working"}
-                </span>
-                {view.working.conversation !== null && (
-                  <a className={LINK} href={hashForConversation(view.working.conversation)}>
-                    {view.working.conversation.target}
-                  </a>
-                )}
-              </span>
-            )}
-
-            {view.queued.map((wake, idx) => (
-              <span
-                key={`${wake.reason}-${wake.conversation?.id ?? idx}`}
-                className="inline-flex flex-wrap items-center gap-1 text-xs"
-              >
-                <span className={`${CHIP} ${TONE.amber}`}>{wake.label}</span>
-                {wake.conversation !== null && (
-                  <a className={LINK} href={hashForConversation(wake.conversation)}>
-                    {wake.conversation.target}
-                  </a>
-                )}
-              </span>
-            ))}
-
-            {view.usageLimit !== null && (
-              <span
-                className={`${CHIP} ${TONE.amber}`}
-                title={limitNote(view.usageLimit, (iso) => formatTime(iso))}
-              >
-                {view.usageLimit.failure === "rate_limited" ? "Rate limited" : "Usage limit"} until{" "}
-                {formatTime(view.usageLimit.until)}
-              </span>
-            )}
-
-            {view.backoffUntil !== null && (
-              <span className={`${CHIP} ${TONE.amber}`}>Paused until {formatTime(view.backoffUntil)}</span>
-            )}
-
-            {(agent.runtime === null || agent.runner_name === null) &&
-              view.configIssue !== null &&
-              view.queued.length === 0 && <span className={`${CHIP} ${TONE.amber}`}>{view.configIssue}</span>}
-          </div>
-
-          {/* Line 2: Compact inline Runtime, Model, Effort, Computer */}
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-ink-500 dark:text-ink-400">
-            {agent.runtime === null ? (
-              <span className="font-medium text-amber-700 dark:text-amber-400">{view.runtimeLabel}</span>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-ink-700 dark:text-ink-300">
-                <RuntimeIcon runtime={agent.runtime} className="size-3.5" />
-                <span>{view.runtimeLabel}</span>
-              </span>
-            )}
-            {agent.model !== null ? (
-              <code className="font-mono text-[11.5px] break-all text-ink-700 dark:text-ink-300">{agent.model}</code>
-            ) : (
-              <span className="text-ink-400 dark:text-ink-500">default model</span>
-            )}
-            {agent.effort !== null && <span>{agent.effort} effort</span>}
-            <span className="inline-flex flex-wrap items-center gap-1">
-              <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${DOT_BG[view.runnerDotTone]}`} />
-              <span
-                className={
-                  agent.runner_name === null
-                    ? "font-medium text-amber-700 dark:text-amber-400"
-                    : "text-ink-700 dark:text-ink-300"
-                }
-              >
-                {agent.runner_name ?? "no computer"}
-              </span>
-              {view.runnerStateNote !== null && (
-                <span className="text-amber-700 dark:text-amber-400">({view.runnerStateNote})</span>
-              )}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            className={`${editing ? PRESSED_BUTTON : QUIET_BUTTON} -my-0.5`}
-            aria-expanded={editing}
-            onClick={() => {
-              if (editing) setEditing(false);
-              else openEdit();
-            }}
-            aria-label={`Edit @${agent.handle}`}
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            className={`${ICON_BUTTON_SM} -my-0.5`}
-            aria-expanded={detailsOpen}
-            aria-label={`Details of @${agent.handle}`}
-            onClick={() => setDetailsOpen((open) => !open)}
-          >
-            <Icon
-              name="chevronDown"
-              className={`size-3.5 transition-transform ${detailsOpen ? "rotate-180" : ""}`}
-            />
-          </button>
-        </div>
-      </div>
-
-      {/* Folded: Distinct display name, description, joined channels, idle runs & agent details link */}
-      {detailsOpen && (
-        <div className="mt-2 space-y-1.5 rounded-md bg-ink-50/75 px-3 py-2 text-xs text-ink-600 ring-1 ring-ink-200/70 ring-inset sm:ml-9.5 dark:bg-ink-900/50 dark:text-ink-300 dark:ring-ink-800">
-          {view.hasDistinctDisplayName && (
-            <p className="font-medium text-ink-800 dark:text-ink-200">{view.displayName}</p>
-          )}
-          {view.description !== null && (
-            <p className="leading-relaxed break-words">{view.description}</p>
-          )}
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-ink-500 dark:text-ink-400">
-            {agent.channels.length === 0 ? (
-              <span className="text-ink-400 dark:text-ink-500">Not in any channel</span>
-            ) : (
-              <>
-                <span>In</span>
-                {shownChannels.map((channelName, index) => (
-                  <span key={channelName}>
-                    <a
-                      href={hashForTarget(`#${channelName}`)}
-                      className="text-ink-700 hover:text-ink-950 hover:underline dark:text-ink-300 dark:hover:text-white"
-                    >
-                      #{channelName}
-                    </a>
-                    {index < shownChannels.length - 1 && ","}
-                  </span>
-                ))}
-                {hiddenChannelsCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllChannels(true)}
-                    className="rounded px-1 font-medium text-ink-500 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-                  >
-                    +{hiddenChannelsCount} more
-                  </button>
-                )}
-                {showAllChannels && agent.channels.length > INITIAL_AGENT_CHANNELS_SHOWN && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllChannels(false)}
-                    className="rounded px-1 font-medium text-ink-500 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-                  >
-                    Show fewer
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-500 dark:text-ink-400">
-            {view.idleCount > 0 && <span className="tabular-nums">{view.idleCount} idle</span>}
-            <a href={hashForAgentDetails(agent.handle)} className={LINK}>
-              Open details
-            </a>
-          </div>
-        </div>
-      )}
-
-      {editing && (
-        <form
-          className="mt-3 space-y-4 rounded-xl bg-ink-50 p-4 sm:ml-9.5 dark:bg-ink-900/70"
-          onSubmit={save}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !busy) {
-              event.preventDefault();
-              setEditing(false);
-            }
-          }}
-        >
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex max-w-full min-w-0 flex-col gap-1">
-              <span className={LABEL}>Computer</span>
-              <Select
-                label={`Computer of @${agent.handle}`}
-                value={runnerId}
-                options={runners.map((r) => ({ value: r.id, label: r.name }))}
-                onChange={setRunnerId}
-                className={`${FIELD} w-44 max-w-full`}
-              />
-            </div>
-            <div className="flex max-w-full min-w-0 flex-col gap-1">
-              <span className={LABEL}>Runtime</span>
-              <Select
-                label={`Runtime of @${agent.handle}`}
-                value={runtime}
-                options={RUNTIME_OPTIONS}
-                onChange={(chosen) => {
-                  // The old runtime's model and effort mean nothing to another: back to the agent's own when it returns.
-                  setRuntime(chosen);
-                  setModel(chosen === currentRuntime ? agent.model : null);
-                  setEffort(chosen === currentRuntime ? agent.effort : null);
-                }}
-                className={`${FIELD} w-44 max-w-full`}
-              />
-            </div>
-            <ModelFields
-              of={`@${agent.handle}`}
-              runner={chosenRunner}
-              runtime={runtime}
-              model={model}
-              effort={effort}
-              onModel={setModel}
-              onEffort={setEffort}
-            />
-            <div className="flex max-w-full min-w-0 flex-col gap-1">
-              <span className={LABEL}>Role</span>
-              <Select
-                label={`Role of @${agent.handle}`}
-                value={role}
-                options={[
-                  { value: "member", label: "Member" },
-                  { value: "admin", label: "Admin" },
-                ]}
-                onChange={(value) => setRole(value === "admin" ? "admin" : "member")}
-                className={`${FIELD} w-32 max-w-full`}
-              />
-            </div>
-          </div>
-
-          {movingComputer && (
-            <p className={NOTE}>
-              Moving @{agent.handle} to <span className="font-medium">{chosenRunner.name}</span> starts its sessions anew there;
-              refused while a Run is actively in a turn.
-            </p>
-          )}
-
-          {switchingRuntime && (
-            <p className={NOTE}>
-              Switching @{agent.handle} to <span className="font-medium">{runtimeName(runtime)}</span> starts its sessions
-              anew; its past Runs stay with {runtimeName(currentRuntime)}. Refused while a Run is actively in a turn.
-            </p>
-          )}
-
-          {role === "admin" && (
-            <p className={NOTE}>
-              An admin agent creates and renames channels, adds and removes members (owners excepted), binds guides,
-              and sets what other agents watch, in the channels it can see. Each change is recorded in the channel.
-              This guards against mistakes; it is no security boundary between agents on one computer.
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="submit" className={PRIMARY_BUTTON} disabled={busy}>
-              {busy ? "Saving…" : "Save"}
-            </button>
-            <button type="button" className={QUIET_BUTTON} disabled={busy} onClick={() => setEditing(false)}>
-              Cancel
-            </button>
-            <ArchiveAgent handle={agent.handle} disabled={busy} onArchived={() => setEditing(false)} />
-          </div>
-        </form>
-      )}
-    </li>
-  );
-}
-
-/**
- * An agent's model and effort, chosen from what its runtime on the chosen computer offers. Choosing another model
- * keeps the effort only when that model takes it too.
- */
-function ModelFields({
-  of,
-  runner,
-  runtime,
-  model,
-  effort,
-  onModel,
-  onEffort,
-}: {
-  /** Whose they are, for the dropdowns' labels. */
-  readonly of: string;
-  readonly runner: RunnerDto | undefined;
-  readonly runtime: string;
-  readonly model: string | null;
-  readonly effort: string | null;
-  onModel(model: string | null): void;
-  onEffort(effort: string | null): void;
-}) {
-  const models = modelChoices(runner, runtime, model);
-  const efforts = effortChoices(runner, runtime, model, effort);
-  return (
-    <>
-      <div className="flex max-w-full min-w-0 flex-col gap-1">
-        <span className={LABEL}>Model</span>
-        <Select
-          label={`Model of ${of}`}
-          value={model}
-          options={models.options}
-          onChange={(chosen) => {
-            onModel(chosen);
-            onEffort(effortAfterModelChange(runner, runtime, chosen, effort));
-          }}
-          className={`${FIELD} w-60 max-w-full`}
-        />
-      </div>
-      <div className="flex max-w-full min-w-0 flex-col gap-1">
-        <span className={LABEL}>Effort</span>
-        <Select
-          label={`Effort of ${of}`}
-          value={effort}
-          options={efforts.options}
-          onChange={onEffort}
-          className={`${FIELD} w-48 max-w-full`}
-        />
-      </div>
-      {[models.note ?? efforts.note, runtimeCaveat(runtime)].map((note) => note !== undefined && <p key={note} className={`w-full ${NOTE}`}>{note}</p>)}
-    </>
   );
 }
 
@@ -871,11 +477,11 @@ function AddAgent({
       }}
       aria-label="Add an agent"
     >
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex max-w-full min-w-0 flex-col gap-1">
+      <div className={FORM_GRID}>
+        <label className={FORM_FIELD}>
           <span className={LABEL}>Handle</span>
           <input
-            className={`${FIELD} w-40 max-w-full`}
+            className={`${FIELD} w-full`}
             value={handle}
             onChange={(event) => setHandle(event.target.value)}
             placeholder="ember"
@@ -885,7 +491,7 @@ function AddAgent({
             autoFocus
           />
         </label>
-        <div className="flex max-w-full min-w-0 flex-col gap-1">
+        <div className={FORM_FIELD}>
           <span className={LABEL}>Computer</span>
           <Select
             label="Computer"
@@ -896,10 +502,10 @@ function AddAgent({
               setModel(null);
               setEffort(null);
             }}
-            className={`${FIELD} w-40 max-w-full`}
+            className={`${FIELD} w-full`}
           />
         </div>
-        <div className="flex max-w-full min-w-0 flex-col gap-1">
+        <div className={FORM_FIELD}>
           <span className={LABEL}>Runtime</span>
           <Select
             label="Runtime"
@@ -910,7 +516,7 @@ function AddAgent({
               setModel(null);
               setEffort(null);
             }}
-            className={`${FIELD} w-44 max-w-full`}
+            className={`${FIELD} w-full`}
           />
         </div>
         <ModelFields

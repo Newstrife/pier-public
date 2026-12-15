@@ -16,7 +16,6 @@ import { ReferencesChip } from "./References.tsx";
 import { messageOf, useActors, useRuns, useSession } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
 import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
-import { TaskFlow } from "./TaskFlow.tsx";
 import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";
@@ -234,10 +233,8 @@ export function TaskPane({
         <TaskViewSwitch taskRef={upperRef} view={shown} onChange={(next) => setView({ ref: upperRef, view: next })} />
       </div>
       <TaskSidebarContext value={onOpenTask}>
-        {shown === "flow" ? (
-          <TaskFlow taskRef={upperRef} inSidebar />
-        ) : shown === "links" ? (
-          <LazyTaskLinksSlot center={upperRef} />
+        {shown === "links" ? (
+          <LazyTaskLinksSlot center={upperRef} inSidebar />
         ) : timeline.data !== undefined ? (
           <>
             <MessageList

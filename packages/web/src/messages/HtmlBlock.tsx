@@ -1,0 +1,44 @@
+import { useMemo, useState, type ReactNode } from "react";
+
+import { segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
+import type { MarkdownNode } from "./diagram.ts";
+import { htmlBlockSource, htmlFrameDocument, inertHtml } from "./htmlBlock.ts";
+
+/**
+ * An `html` block in a Doc, shown as the page it describes in a frame that runs
+ * nothing and loads nothing (see `htmlBlock.ts`), with its source a click away.
+ * Nothing in the frame can say how tall it is, so the frame has a height of its
+ * own that scrolls, and on a desk the reader can drag it taller. HTML that does
+ * not settle when made inert is shown as the code it is. `code` is the block as
+ * code, for Source.
+ */
+export function HtmlBlock({ source, code }: { readonly source: string; readonly code: ReactNode }) {
+  const page = useMemo(() => {
+    const inert = inertHtml(source, document);
+    return inert === undefined ? undefined : htmlFrameDocument(inert);
+  }, [source]);
+  const [showSource, setShowSource] = useState(false);
+  if (page === undefined) return code;
+  return (
+    <figure className="html-block" data-html-block>
+      <div className={`${SEGMENT_GROUP} mb-1.5`} role="group" aria-label="Show HTML block as">
+        {/* Labels drawn from data-label (index.css): text here would be part of the block when a passage of its source is quoted. */}
+        <button type="button" aria-label="Preview" data-label="Preview" aria-pressed={!showSource} className={`html-block-mode ${segmentClass(!showSource)}`} onClick={() => setShowSource(false)} />
+        <button type="button" aria-label="Source" data-label="Source" aria-pressed={showSource} className={`html-block-mode ${segmentClass(showSource)}`} onClick={() => setShowSource(true)} />
+      </div>
+      {showSource ? (
+        code
+      ) : (
+        <div className="html-block-frame">
+          <iframe sandbox="" srcDoc={page} referrerPolicy="no-referrer" title="HTML block" />
+        </div>
+      )}
+    </figure>
+  );
+}
+
+/** A Doc's `html` block shown as a page, or undefined for any other block (`DocReadingOptions.richBlock`). */
+export function htmlBlockFor(node: MarkdownNode | undefined, code: ReactNode): ReactNode | undefined {
+  const source = htmlBlockSource(node);
+  return source === undefined ? undefined : <HtmlBlock key={source} source={source} code={code} />;
+}

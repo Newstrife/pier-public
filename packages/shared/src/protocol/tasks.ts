@@ -112,6 +112,28 @@ export const TASK_DECISIONS = ["approved", "declined"] as const;
 export type TaskDecision = (typeof TASK_DECISIONS)[number];
 
 /**
+ * What follows the owner's words when they answer a request for approval instead of approving or declining it, to talk
+ * it over first (T-695): `answered: <words>` and then this, naming the request, so whoever is woken reads that nothing
+ * was approved. Not a decision: no `task_decisions` row, and nothing an approval would have done is done.
+ */
+const DISCUSS_MARK = "\n\nNot approved: the owner wants to discuss ";
+const DISCUSS_LINE = /^the owner wants to discuss (T-\d+(?::\d+)?) first(?: \("(?:[^"\\]|\\.)*"\))?\. Reply here, and ask for approval again if it is still needed\.$/;
+
+/** The line that marks an answer to a request for approval: `request` is its event, such as `T-12:5`. */
+export function discussLine(request: string, excerpt: string): string {
+  const quoted = excerpt === "" ? "" : ` (${JSON.stringify(excerpt)})`;
+  return `${DISCUSS_MARK}${request} first${quoted}. Reply here, and ask for approval again if it is still needed.`;
+}
+
+/** An answer's own words and the request it discusses, when it answers a request for approval; else undefined. */
+export function readDiscussed(answer: string): { readonly words: string; readonly request: string } | undefined {
+  const at = answer.lastIndexOf(DISCUSS_MARK);
+  if (at < 0) return undefined;
+  const line = DISCUSS_LINE.exec(answer.slice(at + "\n\nNot approved: ".length));
+  return line === null ? undefined : { words: answer.slice(0, at), request: line[1]! };
+}
+
+/**
  * A ready answer offered with what a Task waits for: whoever is asked chooses it with one tap, or writes
  * their own. Kept on the workroom event that asked, so it belongs to that one question.
  */
@@ -205,6 +227,8 @@ export interface TaskWaitingActionDto {
 /** At most this many options with an answer; an approval has one to approve and one to decline at most. */
 export const MAX_TASK_WAITING_OPTIONS = 6;
 export const MAX_TASK_WAITING_OPTION_LENGTH = 80;
+/** Longest `waiting_urgent`: one line saying what waiting costs, or by when (T-699). */
+export const MAX_TASK_WAITING_URGENT_LENGTH = 200;
 export const MAX_TASK_WAITING_OPTION_DETAIL_LENGTH = 200;
 /** A card asks this many questions at most, each with at least two options and at most `MAX_TASK_WAITING_OPTIONS`. */
 export const MAX_TASK_WAITING_QUESTIONS = 4;
@@ -266,6 +290,11 @@ export interface TaskDto {
   /** When that was asked. */
   readonly waiting_since: string | null;
   /**
+   * Until when the person it waits on put this question off (T-687, "Later"): they know of it and will look then, or
+   * sooner if asked anew. Null when not put off; absent from older servers.
+   */
+  readonly waiting_later_until?: string | null | undefined;
+  /**
    * Handle of who asked what the Task waits for now (the sender of `waiting_event_id`); null when not
    * waiting, and absent from older servers.
    */
@@ -286,6 +315,11 @@ export interface TaskDto {
    * from older servers.
    */
   readonly waiting_action?: TaskWaitingActionDto | null | undefined;
+  /**
+   * Why the answer or approval it waits for now is urgent, as the asking agent put it: what handling it later costs, or
+   * by when. Null when it was asked as an ordinary request or the Task does not wait; absent from older servers (T-699).
+   */
+  readonly waiting_urgent?: string | null | undefined;
   /** Who approved or declined what the Task waited for, oldest first. */
   readonly decisions: readonly TaskDecisionDto[];
   /** Handle of who is responsible for the Task. */
@@ -374,6 +408,12 @@ export interface UpdateTaskBody {
    */
   readonly waiting_questions?: readonly TaskWaitingQuestion[] | undefined;
   /**
+   * With status `waiting` for a person's answer or approval: marks the request urgent, saying in one line what handling
+   * it later costs, or by when. The person's lists show it first and larger, with this line. Like the options, it
+   * belongs to what is asked now: left out when it is said anew, the request is ordinary (T-699).
+   */
+  readonly waiting_urgent?: string | undefined;
+  /**
    * With `waiting_on: approval`, by an admin agent: what the server is to do once an owner approves. The server writes
    * the request's note from it (`waiting_note`, when given, is added as why) and the options to tap; like any approval,
    * it waits for the owner.
@@ -425,6 +465,16 @@ export interface PublishDocHeldDto {
   readonly approval_nonce: string;
   /** Whether it had no public link then. */
   readonly new_link: boolean;
+  /**
+   * Its draft's public title now, or the Doc's own title when it has no draft, so the page can name each Doc before
+   * its public text and warnings are read. Left out by servers before T-735.
+   */
+  readonly title?: string | undefined;
+  /**
+   * Whether its draft now is not the one asked about: saved again, published, discarded, or its link revoked (each
+   * changes the confirmation code). Approving the request then publishes none. Left out by servers before T-735.
+   */
+  readonly changed?: boolean | undefined;
 }
 
 /**

@@ -197,6 +197,7 @@ describe("runsView priority and partitioning (T-167)", () => {
 
     expect(isHardBlockedWakeReason("no_runner")).toBe(true);
     expect(isHardBlockedWakeReason("runner_offline")).toBe(true);
+    expect(isHardBlockedWakeReason("runner_paused")).toBe(true);
     expect(isHardBlockedWakeReason("backoff")).toBe(true);
     expect(isHardBlockedWakeReason("usage_limit")).toBe(true);
     expect(isHardBlockedWakeReason("no_slot")).toBe(false);

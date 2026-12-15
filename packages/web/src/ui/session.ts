@@ -12,7 +12,6 @@ import type {
   TaskDto,
   UsagePeriod,
   WorkspaceUsagePeriod,
-  ReviewPeriod,
 } from "@pier/shared/protocol";
 
 import { ACTIVITY_PAGE_SIZE } from "../activityFeed.ts";
@@ -210,16 +209,6 @@ export function useAgentMcp(handle: string, enabled: boolean) {
 export function useMcpGrants(enabled: boolean) {
   const { api } = useSession();
   return useQuery({ queryKey: ["mcp-grants"], queryFn: () => api.mcpGrants(), enabled, staleTime: 30_000, refetchInterval: 60_000 });
-}
-
-export function useAgentReview(period: ReviewPeriod) {
-  const { api } = useSession();
-  return useQuery({
-    queryKey: ["agent-review", period],
-    queryFn: () => api.agentReview(period),
-    staleTime: 30_000,
-    retry: false,
-  });
 }
 
 export function useWorkspaceUsage(period: WorkspaceUsagePeriod, timeZone: string, enabled = true) {

@@ -102,6 +102,14 @@ function describeWait(reason: string | null, detail: Readonly<Record<string, unk
         chip: "Waiting · Machine offline",
         summary: "Its machine is offline or draining and cannot accept Runs right now.",
       };
+    case "runner_paused":
+      return {
+        chip: "Waiting · Machine paused",
+        summary:
+          detail.by === "upgrade"
+            ? "Its machine is paused while its daemon is upgraded, and takes no new work until the pause is lifted."
+            : "Its machine is paused, and takes no new work until the pause is lifted.",
+      };
     case "backoff":
       return {
         chip: "Waiting · Failure backoff",

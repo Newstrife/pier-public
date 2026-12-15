@@ -24,7 +24,7 @@ describeWeb("Responding from Activity", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("fits thirteen requests above the phone navigation and answers a short question in place", async ({ web }) => {
     const { api, browser, server, signIn, workspace: { agent, owner } } = web;

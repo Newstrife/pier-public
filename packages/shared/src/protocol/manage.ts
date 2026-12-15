@@ -4,7 +4,8 @@
  * which `pier daemon login` adds a computer without carrying a token to it.
  */
 
-import type { MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
+import type { CatPortrait } from "./avatar.ts";
+import type { DrainBusyKind, MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
 import type { RuntimeUsageWindowDto } from "./runtimeUsage.ts";
 import type { CredentialLimitDto } from "./index.ts";
 
@@ -109,6 +110,11 @@ export interface RunnerDto {
   /** Whether it is given work now: online, ready, speaking a protocol of the server's, neither shutting down nor paused. */
   readonly accepts_work: boolean;
   /**
+   * While it is paused and connected, which of its Runs its daemon last said keep it from coming to rest (T-737);
+   * empty once it is at rest. Absent when it is not paused, or its daemon is too old to say.
+   */
+  readonly drain?: { readonly busy: readonly { readonly run_id: string; readonly why: DrainBusyKind }[]; readonly quiet: boolean; readonly reported_at: string } | undefined;
+  /**
    * How many Task Runs may be at work at once per runtime on this computer; one more slot per runtime
    * is kept for Runs outside Tasks (`1 + task_slots` total per runtime).
    */
@@ -162,6 +168,7 @@ export interface RunnerResponse {
 
 /** An agent as its owner sets it up. */
 export interface ManagedAgentDto {
+  readonly avatar_seed?: string | null | undefined;
   readonly handle: string;
   readonly runtime: string | null;
   readonly model: string | null;
@@ -201,14 +208,36 @@ export interface CreateAgentBody {
 /**
  * `PATCH /api/agents/:handle`. `model: null` and `effort: null` leave them to the runtime; `runner` moves it; `role`
  * makes it an admin, or a member again. `runtime` switches it to another runtime, which ends its idle Runs as a move
- * does and sets model and effort to the ones given with it, or to the new runtime's defaults. Owners only.
+ * does and sets model and effort to the ones given with it, or to the new runtime's defaults. `description` sets what
+ * it is for. Owners only.
  */
 export interface UpdateAgentBody {
+  /** A cat portrait ID, or null to restore the default. */
+  readonly avatar_seed?: CatPortrait | null | undefined;
   readonly runtime?: AgentRuntime | undefined;
   readonly model?: string | null | undefined;
   readonly effort?: string | null | undefined;
   readonly runner?: string | undefined;
   readonly role?: AgentRole | undefined;
+  /** What the agent is for, as `PUT /api/agents/:handle/description` takes it, saved in the same transaction. */
+  readonly description?: string | null | undefined;
+}
+
+/** Most characters an agent's description may have, once trimmed. */
+export const AGENT_DESCRIPTION_MAX_LENGTH = 300;
+
+/**
+ * `PUT /api/agents/:handle/description`: what the agent is for, shown by `pier actors`, channel member lists, Manage
+ * and its details. The owner sets any agent's, an agent its own, an admin agent another's. Trimmed; empty or null
+ * clears it. At most `AGENT_DESCRIPTION_MAX_LENGTH` characters, line breaks allowed, no other control characters.
+ */
+export interface SetAgentDescriptionBody {
+  readonly description: string | null;
+}
+
+/** The answer to it: the description as saved, null when cleared. */
+export interface AgentDescriptionResponse {
+  readonly agent: { readonly handle: string; readonly description: string | null };
 }
 
 /**

@@ -1,0 +1,25 @@
+/* Keep all 24 portraits in the cached stylesheet so offline views can draw them too. */
+[data-portrait="pier:blue-cap"] { background-image: url("./portraits/blue-cap.svg?inline"); }
+[data-portrait="pier:yellow-hat"] { background-image: url("./portraits/yellow-hat.svg?inline"); }
+[data-portrait="pier:red-knit"] { background-image: url("./portraits/red-knit.svg?inline"); }
+[data-portrait="pier:hibiscus"] { background-image: url("./portraits/hibiscus.svg?inline"); }
+[data-portrait="pier:spectacles"] { background-image: url("./portraits/spectacles.svg?inline"); }
+[data-portrait="pier:skipper"] { background-image: url("./portraits/skipper.svg?inline"); }
+[data-portrait="pier:topknot"] { background-image: url("./portraits/topknot.svg?inline"); }
+[data-portrait="pier:sou-wester"] { background-image: url("./portraits/sou-wester.svg?inline"); }
+[data-portrait="pier:lilac"] { background-image: url("./portraits/lilac.svg?inline"); }
+[data-portrait="pier:teal-cap"] { background-image: url("./portraits/teal-cap.svg?inline"); }
+[data-portrait="pier:red-beret"] { background-image: url("./portraits/red-beret.svg?inline"); }
+[data-portrait="pier:silver"] { background-image: url("./portraits/silver.svg?inline"); }
+[data-portrait="pier:pick"] { background-image: url("./portraits/pick.svg?inline"); }
+[data-portrait="pier:bighead"] { background-image: url("./portraits/bighead.svg?inline"); }
+[data-portrait="pier:tibo"] { background-image: url("./portraits/tibo.svg?inline"); }
+[data-portrait="pier:scout"] { background-image: url("./portraits/scout.svg?inline"); }
+[data-portrait="pier:calico"] { background-image: url("./portraits/calico.svg?inline"); }
+[data-portrait="pier:bell"] { background-image: url("./portraits/bell.svg?inline"); }
+[data-portrait="pier:tuxedo"] { background-image: url("./portraits/tuxedo.svg?inline"); }
+[data-portrait="pier:headphones"] { background-image: url("./portraits/headphones.svg?inline"); }
+[data-portrait="pier:captain"] { background-image: url("./portraits/captain.svg?inline"); }
+[data-portrait="pier:shades"] { background-image: url("./portraits/shades.svg?inline"); }
+[data-portrait="pier:beret"] { background-image: url("./portraits/beret.svg?inline"); }
+[data-portrait="pier:diver"] { background-image: url("./portraits/diver.svg?inline"); }

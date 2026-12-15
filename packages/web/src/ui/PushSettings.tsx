@@ -33,7 +33,9 @@ export interface DeviceNotificationsState {
 export function useDeviceNotifications(): DeviceNotificationsState {
   const { api, me, canSend } = useSession();
   const [savedPreview, setSavedPreview] = useState(DEFAULT_PUSH_PREVIEW);
-  const [preview, setPreview] = useState(DEFAULT_PUSH_PREVIEW);
+  /** The preview chosen in Settings and not saved yet; a renewal in the background leaves it as chosen. */
+  const [draft, setDraft] = useState<boolean>();
+  const preview = draft ?? savedPreview;
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -75,10 +77,7 @@ export function useDeviceNotifications(): DeviceNotificationsState {
       const binding = await configurePush(api, me.id, key);
       if (!stale) {
         setEnabled(Boolean(binding));
-        if (binding) {
-          setSavedPreview(binding.preview);
-          setPreview(binding.preview);
-        }
+        if (binding) setSavedPreview(binding.preview);
       }
     }
     const refresh = () => {
@@ -101,9 +100,7 @@ export function useDeviceNotifications(): DeviceNotificationsState {
     };
   }, [api, busy, canSend, key, me.id, supported]);
 
-  const resetDraft = useCallback(() => {
-    setPreview(savedPreview);
-  }, [savedPreview]);
+  const resetDraft = useCallback(() => setDraft(undefined), []);
 
   const save = useCallback(
     async (disable: boolean, previewChoice?: boolean) => {
@@ -118,13 +115,13 @@ export function useDeviceNotifications(): DeviceNotificationsState {
           await disablePush(api, key);
           setEnabled(false);
           setSavedPreview(DEFAULT_PUSH_PREVIEW);
-          setPreview(DEFAULT_PUSH_PREVIEW);
+          setDraft(undefined);
         } else {
           const chosen = previewChoice ?? preview;
           await configurePush(api, me.id, key, chosen);
           setEnabled(true);
           setSavedPreview(chosen);
-          setPreview(chosen);
+          setDraft(undefined);
         }
       } catch (e) {
         setError(messageOf(e));
@@ -153,7 +150,7 @@ export function useDeviceNotifications(): DeviceNotificationsState {
     busy,
     error,
     chimeEnabled,
-    setPreview,
+    setPreview: setDraft,
     setChimeEnabled,
     previewChime,
     resetDraft,

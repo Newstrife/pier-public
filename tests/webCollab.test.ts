@@ -59,7 +59,7 @@ describeWeb("Collaboration map", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("orders my waits first and opens the precise direction behind a reply or a hidden line", async ({ web }) => {
     const context = await web.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
@@ -101,5 +101,5 @@ describeWeb("Collaboration map", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 });

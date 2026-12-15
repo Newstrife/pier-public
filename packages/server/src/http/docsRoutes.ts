@@ -27,6 +27,7 @@ import {
   SEEN_DOC_VERSION_HEADER,
   type DocCommentResponse,
   type DocCommentsResponse,
+  type DocDto,
   type DocPublicationStateResponse,
   type DocResponse,
   type DocsResponse,
@@ -45,7 +46,8 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { createDoc, editDoc, submitDoc, updateDoc } from "../docs/changeDoc.ts";
 import { reviewWaitingAction } from "../tasks/waitingActionReview.ts";
 import { createComment, getCommentChange, listComments, markDocRead, publishReview, updateComment } from "../docs/comments.ts";
-import { getDocContent, listDocs } from "../docs/docView.ts";
+import type { ChangedDoc } from "../docs/docLock.ts";
+import { getDoc, getDocContent, listDocs } from "../docs/docView.ts";
 import {
   discardDocPublicationDraft,
   getDocPublicationState,
@@ -74,6 +76,9 @@ export interface DocsRoutesOptions {
 /** `GET /api/docs` lists the newest this many. */
 const MAX_DOCS_LISTED = 200;
 
+/** The Doc a route changed, as browsers are told of it (T-700). */
+const ofDto = (doc: DocDto): ChangedDoc => ({ ref: doc.ref, conversationId: doc.conversation_id });
+
 export function serveDocs(
   app: Hono<Env>,
   { db, onMessageSent, onDocChanged, onInboxChanged, publicPreviewOptions, notWokenBy }: DocsRoutesOptions,
@@ -89,7 +94,7 @@ export function serveDocs(
     const body = valid(parseWith(createDocBodySchema, await jsonBody(c.req)));
     const change = await db.transaction((tx) => createDoc(tx, c.var.actor, body));
     onMessageSent?.(change.event);
-    onDocChanged?.();
+    onDocChanged?.(undefined, ofDto(change.doc));
     const response: DocResponse = { doc: change.doc };
     return c.json(response, 201);
   });
@@ -100,7 +105,7 @@ export function serveDocs(
     const body = valid(parseWith(editDocBodySchema, await jsonBody(c.req)));
     const edit = await db.transaction((tx) => editDoc(tx, c.var.actor, c.req.param("ref"), body));
     onMessageSent?.(edit.event);
-    onDocChanged?.();
+    onDocChanged?.(undefined, ofDto(edit.doc));
     const response: EditDocResponse = { doc: edit.doc, applied: edit.applied, refused: edit.refused };
     return c.json(response);
   });
@@ -113,7 +118,7 @@ export function serveDocs(
     });
     if (submission.event !== undefined) onMessageSent?.(submission.event);
     if (submission.review !== undefined) onMessageSent?.(submission.review);
-    if (submission.changed || submission.published.length > 0) onDocChanged?.();
+    if (submission.changed || submission.published.length > 0) onDocChanged?.(undefined, ofDto(submission.doc));
     const response: SubmitDocResponse = {
       doc: submission.doc,
       changed: submission.changed,
@@ -129,7 +134,7 @@ export function serveDocs(
     const body = valid(parseWith(updateDocBodySchema, await jsonBody(c.req)));
     const change = await db.transaction((tx) => updateDoc(tx, c.var.actor, c.req.param("ref"), body));
     if (change.event !== undefined) onMessageSent?.(change.event);
-    onDocChanged?.();
+    onDocChanged?.(undefined, ofDto(change.doc));
     const response: DocResponse = { doc: change.doc };
     return c.json(response);
   });
@@ -176,7 +181,7 @@ export function serveDocs(
       return { made: commented, notWoken: await notWokenBy(tx, [commented.message?.id]) };
     });
     if (made.message !== undefined) onMessageSent?.(made.message);
-    onDocChanged?.();
+    onDocChanged?.(undefined, made.doc);
     const [comment] = made.comments;
     if (comment === undefined) throw new Error("A comment was made and not returned");
     const response: DocCommentResponse = { comment, ...notWoken };
@@ -189,7 +194,7 @@ export function serveDocs(
       return { review: published, notWoken: await notWokenBy(tx, [published.message?.id]) };
     });
     if (review.message !== undefined) onMessageSent?.(review.message);
-    onDocChanged?.();
+    onDocChanged?.(undefined, review.doc);
     const response: PublishDocReviewResponse = { comments: review.comments, ...notWoken };
     return c.json(response);
   });
@@ -207,7 +212,7 @@ export function serveDocs(
     const body = valid(parseWith(updateDocCommentBodySchema, await jsonBody(c.req)));
     const changed = await db.transaction((tx) => updateComment(tx, c.var.actor, c.req.param("ref"), number, body));
     if (changed.message !== undefined) onMessageSent?.(changed.message);
-    onDocChanged?.();
+    onDocChanged?.(undefined, changed.doc);
     const response: DocCommentResponse = { comment: changed.comment };
     return c.json(response);
   });
@@ -225,16 +230,18 @@ export function serveDocs(
 
   app.put("/api/docs/:ref/publication/draft", async (c) => {
     const body = valid(parseWith(saveDocPublicationDraftBodySchema, await jsonBody(c.req)));
-    const state = await db.transaction((tx) =>
-      saveDocPublicationDraft(tx, c.var.actor, c.req.param("ref"), body, publicPreviewOptions),
-    );
-    onDocChanged?.();
+    const { state, doc } = await db.transaction(async (tx) => {
+      const saved = await saveDocPublicationDraft(tx, c.var.actor, c.req.param("ref"), body, publicPreviewOptions);
+      // Read under the lock the save took: which Doc browsers are told of.
+      return { state: saved, doc: ofDto(await getDoc(tx, c.var.actor.id, saved.doc_ref)) };
+    });
+    onDocChanged?.(undefined, doc);
     return c.json(state);
   });
 
   app.delete("/api/docs/:ref/publication/draft", async (c) => {
     const discarded = await db.transaction((tx) => discardDocPublicationDraft(tx, c.var.actor, c.req.param("ref")));
-    onDocChanged?.();
+    onDocChanged?.(undefined, discarded.doc);
     const state = await getDocPublicationState(db, c.var.actor, discarded.docId, publicPreviewOptions);
     return c.json(state);
   });
@@ -245,7 +252,7 @@ export function serveDocs(
       publishDocPreview(tx, c.var.actor, c.req.param("ref"), body, publicPreviewOptions),
     );
     onMessageSent?.(published.event);
-    onDocChanged?.();
+    onDocChanged?.(undefined, published.doc);
     return c.json(published.state, published.createdNewLink ? 201 : 200);
   });
 
@@ -260,7 +267,7 @@ export function serveDocs(
     // transaction so a draft preflight or read failure can never roll back a revocation.
     const revoked = await db.transaction((tx) => revokeDocPublicLink(tx, c.var.actor, c.req.param("ref")));
     if (revoked.event !== undefined) onMessageSent?.(revoked.event);
-    onDocChanged?.();
+    onDocChanged?.(undefined, revoked.doc);
     const state = await getDocPublicationState(db, c.var.actor, revoked.docId, publicPreviewOptions);
     return c.json(state);
   });

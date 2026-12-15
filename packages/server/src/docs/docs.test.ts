@@ -18,6 +18,8 @@ let api: ApiClient;
 const announced: MessageDto[] = [];
 /** How often the server announced that some Doc changed. */
 let docChanges = 0;
+/** The Docs it named in doing so, as browsers are told of them (T-700). */
+const namedDocs: { readonly ref: string; readonly conversationId: string }[] = [];
 beforeAll(async () => {
   database = await createPgliteDatabase();
   api = apiClient(
@@ -25,7 +27,10 @@ beforeAll(async () => {
       db: database.db,
       isDraining: () => false,
       onMessageSent: (message) => announced.push(message),
-      onDocChanged: () => (docChanges += 1),
+      onDocChanged: (_actorId, doc) => {
+        docChanges += 1;
+        if (doc !== undefined) namedDocs.push(doc);
+      },
     }),
   );
 });
@@ -526,6 +531,28 @@ describe("comments", () => {
     expect((await api.inbox(owner)).body.docs?.needs_me).toBe(1);
     expect((await api.markAllRead(owner, { kind: "doc" })).status).toBe(200);
     expect((await api.inbox(owner)).body.docs?.needs_me).toBe(0);
+  });
+});
+
+describe("announcing a change to one Doc", () => {
+  it("names the Doc by its ref and conversation on each change of its text and comments, however the route named it", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content: "# Plan\n\nShip on Monday.\n" });
+    const lower = doc.ref.toLowerCase();
+    namedDocs.length = 0;
+    docChanges = 0;
+
+    expect((await api.editDoc(agent, lower, { edits: [{ old_text: "Monday", new_text: "Tuesday" }] })).status).toBe(200);
+    expect((await api.updateDoc(owner, lower, { status: "settled" })).status).toBe(200);
+    const comment = await api.comment(owner, lower, { quote: "Tuesday", body: "Why Tuesday?" });
+    expect(comment.status, JSON.stringify(comment.body)).toBe(201);
+    expect((await api.comment(owner, lower, { body: "Later.", draft: true })).status).toBe(201);
+    expect((await api.publishReview(owner, lower)).status).toBe(200);
+    expect((await api.resolveComment(owner, lower, comment.body.comment.number)).status).toBe(200);
+
+    const named = { ref: doc.ref, conversationId: doc.conversation_id };
+    expect(namedDocs).toEqual([named, named, named, named, named, named]);
+    expect(docChanges).toBe(6);
   });
 });
 

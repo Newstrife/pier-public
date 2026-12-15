@@ -18,6 +18,7 @@ import {
 } from "@pier/shared/protocol";
 
 import type { ActivityRequest } from "./activityRequests.ts";
+import { soonestBackFirst, type LaterTarget } from "./later.ts";
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
 import { unreadThreadEntries } from "./messages/threadInbox.ts";
 import { withMessage } from "./routeHash.ts";
@@ -71,8 +72,15 @@ export interface ActivityRowView {
   readonly request?: ActivityRequest | undefined;
   /** For a mention or message waiting on the reader: the newest such message, which the row shows and opens at. */
   readonly needing?: ActivityNeeding | undefined;
-  /** Waits on the reader's answer, approval or review: pinned above the timeline, read or not, until answered. */
-  readonly group?: "requests" | undefined;
+  /**
+   * Waits on the reader's answer, approval or review: pinned above the timeline, read or not, until answered. Put off
+   * by the reader (T-687): under Later until `later`, out of what waits on them.
+   */
+  readonly group?: "requests" | "later" | undefined;
+  /** Until when the reader put it off, on a row under Later. */
+  readonly later?: string | undefined;
+  /** What a Later on this row puts off, as the reader sees it (`later.ts`); on rows that wait on the reader. */
+  readonly laterTarget?: LaterTarget | undefined;
   /** A Doc waiting on the reader for a mention in its Discussion, not a comment: the row opens the Discussion. */
   readonly discussion?: true | undefined;
   readonly id: string;
@@ -146,7 +154,7 @@ export function flattenActivityPages(pages: readonly InboxResponse[]): readonly 
  */
 export function activityWithRequests(
   entries: readonly InboxEntry[],
-  waiting: readonly (InboxTaskSummary & Pick<TaskDto, "ref" | "workroom_conversation_id" | "waiting_since" | "updated_at" | "home">)[],
+  waiting: readonly (InboxTaskSummary & Pick<TaskDto, "ref" | "workroom_conversation_id" | "waiting_since" | "updated_at" | "home" | "waiting_later_until">)[],
   myHandle: string,
   inbox: readonly InboxEntry[] = [],
   unreadDocs: readonly InboxEntry[] = [],
@@ -170,6 +178,7 @@ export function activityWithRequests(
       unread: badge?.unread ?? 0,
       unread_capped: badge?.unread_capped ?? false,
       mentioned: badge?.mentioned ?? false,
+      ...(task.waiting_later_until == null ? {} : { later_until: task.waiting_later_until }),
     });
   }
   for (const doc of unreadDocs) {
@@ -203,6 +212,9 @@ function requestRank(row: ActivityRowView): number {
   return isQuestion(row) ? 0 : isMentionRequest(row) ? 2 : 1;
 }
 
+/** True for a request its agent asked as urgent (T-699). */
+export const isUrgentRequest = (row: Pick<ActivityRowView, "request">): boolean => (row.request?.urgent ?? null) !== null;
+
 /** Oldest first within a rank, undated last. An edit time is not the age of a review. */
 function requestStart(row: ActivityRowView): number {
   const at = Date.parse((row.request !== undefined ? row.request.since : row.needing?.at ?? (row.kind === "doc" ? null : row.timestamp)) ?? "");
@@ -216,7 +228,8 @@ function rowTime(row: ActivityRowView): number {
 }
 
 /**
- * What waits on the reader comes first, questions before Doc comments before mentions and messages, the oldest on top;
+ * What waits on the reader comes first: what its agent asked as urgent (T-699), then questions before Doc comments
+ * before mentions and messages, each the oldest on top; then what they put off (Later), the soonest back first;
  * everything else follows newest first, by day.
  * A Task's status does not place it: the Board answers where each Task stands (T-547). This order also drives
  * keyboard navigation.
@@ -224,10 +237,12 @@ function rowTime(row: ActivityRowView): number {
 export function groupActivityRows(rows: readonly ActivityRowView[], now: Date, timeZone?: string): readonly ActivityDayGroup[] {
   const requests = rows
     .filter((row) => row.group === "requests")
-    .toSorted((a, b) => requestRank(a) - requestRank(b) || requestStart(a) - requestStart(b));
+    .toSorted((a, b) => Number(isUrgentRequest(b)) - Number(isUrgentRequest(a)) || requestRank(a) - requestRank(b) || requestStart(a) - requestStart(b));
+  const later = soonestBackFirst(rows.filter((row) => row.group === "later"), (row) => row.later);
   const timeline = rows.filter((row) => row.group === undefined).toSorted((a, b) => rowTime(b) - rowTime(a));
   return [
     ...(requests.length > 0 ? [{ key: "requests", label: "Waiting on you", rows: requests }] : []),
+    ...(later.length > 0 ? [{ key: "later", label: "Later", rows: later }] : []),
     ...groupActivityRowsByDay(timeline, now, timeZone),
   ];
 }
@@ -319,8 +334,28 @@ export interface DescribeActivityRowOptions {
   readonly timeZone?: string | undefined;
 }
 
-/** Formats one `InboxEntry` (`thread`, `task`, or `doc`) for the `Activity` list. */
+/**
+ * Formats one `InboxEntry` (`thread`, `task`, or `doc`) for the `Activity` list. What waits on the reader can be put
+ * off (T-687): while it is, the row is under Later, not what waits on them, and it is listed whether read or not.
+ */
 export function describeActivityRow(entry: InboxEntry, options: DescribeActivityRowOptions): ActivityRowView {
+  const row = describeEntry(entry, options);
+  if (row.group !== "requests") return row;
+  const task = entry.task;
+  const laterTarget: LaterTarget = {
+    conversationId: entry.conversation.id,
+    waitingEventId: task !== undefined && "waiting_event_id" in task ? (task as Pick<TaskDto, "waiting_event_id">).waiting_event_id : undefined,
+    seq: entry.needs_me_message?.seq,
+  };
+  return entry.later_until === undefined ? { ...row, laterTarget } : putOff(row, entry.later_until, laterTarget);
+}
+
+/** The row of an item the reader put off until `until`: under Later, highlighted only for what is unread in it. */
+export function putOff(row: ActivityRowView, until: string, laterTarget: LaterTarget): ActivityRowView {
+  return { ...row, group: "later", later: until, laterTarget, needsMyAction: false, highlighted: row.unread !== undefined };
+}
+
+function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): ActivityRowView {
   const { conversation } = entry;
   const kind: ActivityKind =
     conversation.kind === "task" || conversation.kind === "doc" || conversation.kind === "thread" ? conversation.kind : "chat";
@@ -477,8 +512,8 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
  */
 export function matchesActivityFilter(row: ActivityRowView, filter: ActivityFilter): boolean {
   if (filter.kind !== "all" && row.kind !== filter.kind) return false;
-  if (filter.onlyRequests === true && row.group !== "requests") return false;
-  if (filter.onlyAttention && !row.highlighted && !row.selected) return false;
+  if (filter.onlyRequests === true && row.group !== "requests" && row.group !== "later") return false;
+  if (filter.onlyAttention && !row.highlighted && !row.selected && row.group !== "later") return false;
   return true;
 }
 

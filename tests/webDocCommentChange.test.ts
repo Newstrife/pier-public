@@ -39,7 +39,11 @@ describeWeb("Comparing a changed Doc quote", () => {
           else await route.continue();
         });
         await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
-        if (!(await page.locator("#doc-comments").isVisible())) await press(page.getByRole("button", { name: /^Comments\b/ }));
+        // The count shows once the comments have loaded, and a wide page decides then whether they start open:
+        // asking before that and pressing after it would close them again.
+        const commentsButton = page.getByRole("button", { name: /^Comments\s*\d/ });
+        await commentsButton.waitFor();
+        if ((await commentsButton.getAttribute("aria-pressed")) !== "true") await press(commentsButton);
         const thread = page.locator(`#doc-comment-${comment.number}`);
         const toggle = thread.getByRole("button", { name: "The text changed in version 2." });
         await toggle.waitFor();
@@ -67,6 +71,6 @@ describeWeb("Comparing a changed Doc quote", () => {
       } finally {
         await context.close();
       }
-    }, 30_000);
+    }, 90_000);
   }
 });

@@ -32,6 +32,7 @@ export type BackgroundProcessItem = BackgroundProcessesResponse["processes"][num
 const HARD_BLOCK_REASONS: ReadonlySet<WakeWaitReason> = new Set([
   "no_runner",
   "runner_offline",
+  "runner_paused",
   "backoff",
   "usage_limit",
 ]);

@@ -1,18 +1,26 @@
 /**
- * The Claude accounts magpie keeps on a machine, listed and switched for the owner (protocol/runtimeAccounts.ts,
- * T-649). Pier never decides to switch and holds no credential: the machine's daemon runs magpie there and checks
- * where Claude Code's sign-in went with a new process of its own.
+ * The accounts magpie keeps for a runtime on a machine, listed and switched for the owner (protocol/runtimeAccounts.ts,
+ * T-649; Codex with T-749). Pier never decides to switch and holds no credential: the machine's daemon runs magpie
+ * there and checks where the runtime's sign-in went with a new process of the runtime's. Nothing here differs by
+ * runtime but the name shown; which runtimes, and how each is checked, is the protocol's table and the daemon's.
  *
  * Only the person Pier serves lists or switches: the accounts are theirs, and a switch changes the account every
- * Claude agent on the machine starts its next session on. An admin agent reads the account in use with the usage, as
- * before (runtimeUsage.ts), and nothing more.
+ * agent of that runtime on the machine starts its next session on. An admin agent reads the account in use with the
+ * usage, as before (runtimeUsage.ts), and nothing more.
  *
  * A switch the daemon checked (`switched`, from one account to another) ends the waits for a limit that the machine's
- * Claude account left (`credential_limits`), in the orchestrator's queue in the order the daemon's frames came: a
- * turn's end the daemon reported before the switch is settled first, and one after it from a session still on the old
- * account says so (`account_switched`) and touches no wait. The usage read of the old account is dropped, here and on
- * the page, and the next look reads the new one. `same`, a failure and `unknown` change nothing; an answer for a
- * request this server is not waiting for, such as one the daemon sends again after a reconnection, is ignored.
+ * account of that runtime left (`credential_limits`), in the orchestrator's queue in the order the daemon's frames
+ * came: a turn's end the daemon reported before the switch is settled first, and one after it from a session still on
+ * the old account says so (`account_switched`) and touches no wait. The usage read of the old account is dropped, here
+ * and on the page, and the next look reads the new one. `same` and a failure change nothing, and `unknown` ends no wait; an answer for
+ * a request this server is not waiting for, such as one the daemon sends again after a reconnection, or one that names
+ * another runtime than was asked, is ignored.
+ *
+ * A switch and a limit reset (runtimeUsage.ts) of one runtime on a machine keep apart, so that a reset is never spent
+ * on another account than the owner looked at: no switch begins while a reset is being spent, no reset while a switch
+ * is under way, and once the sign-in may have changed (`switched`, `unknown`) the attempts made before are not asked
+ * again and the usage read of the account before is not shown again (`onMoved`), so that no reset is offered on a read
+ * of another account than the machine is on. Only a checked switch ends waits.
  */
 
 import { randomUUID } from "node:crypto";
@@ -36,6 +44,7 @@ import type { DbPool } from "../db/client.ts";
 import { runners } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError, RunnerNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
+import { nameOf } from "./runtimeUsage.ts";
 
 export interface RuntimeAccounts {
   list(actor: Actor, runnerId: string, runtime: string): Promise<RuntimeAccountsResponse>;
@@ -44,27 +53,34 @@ export interface RuntimeAccounts {
   answered(runnerId: string, frame: RuntimeAccountResultFrame): void;
   ready(runnerId: string, features: readonly string[] | undefined): void;
   disconnected(runnerId: string): void;
+  /** The runtime's sign-in on the machine is being switched now. */
+  switching(runnerId: string, runtime: string): boolean;
 }
 
-const MESSAGES: Readonly<Record<RuntimeAccountOutcome, string | undefined>> = {
-  listed: undefined,
-  switched: "Claude Code is signed in to this account now. New Claude sessions on this computer use it; those already at work finish their turn on the account they began with.",
-  same: "Claude Code was already signed in to this account. Nothing changed.",
-  unknown_account: undefined,
-  lapsed: undefined,
-  unavailable: undefined,
-  unsupported: undefined,
-  failed: undefined,
-  unknown: undefined,
+/** The program whose sign-in it is: Claude's is Claude Code's. */
+const programOf = (name: string): string => (name === "Claude" ? "Claude Code" : name);
+
+/** What is said of an outcome, where the daemon's own reason is not what to show. */
+const MESSAGES: Readonly<Partial<Record<RuntimeAccountOutcome, (name: string, computer: string) => string>>> = {
+  switched: (name) => `${programOf(name)} is signed in to this account now. New ${name} sessions on this computer use it; those already at work finish their turn on the account they began with.`,
+  same: (name) => `${programOf(name)} was already signed in to this account. Nothing changed.`,
+  // The server lets only switchable runtimes through, so a daemon that refuses one is older than this server.
+  unsupported: (name, computer) => `The daemon on ${computer} is older than this server and cannot switch ${name} accounts: update it.`,
 };
 
-const respond = (runnerId: string, runtime: string, frame: RuntimeAccountResultFrame): RuntimeAccountsResponse => {
-  const message = MESSAGES[frame.outcome] ?? frame.reason;
-  return { runner_id: runnerId, runtime, outcome: frame.outcome, accounts: frame.accounts ?? [], ...(message === undefined ? {} : { message }) };
+const respond = (runner: Runner, runtime: string, frame: RuntimeAccountResultFrame): RuntimeAccountsResponse => {
+  const message = MESSAGES[frame.outcome]?.(nameOf(runtime), runner.name) ?? frame.reason;
+  return { runner_id: runner.id, runtime, outcome: frame.outcome, accounts: frame.accounts ?? [], ...(message === undefined ? {} : { message }) };
 };
+
+interface Runner {
+  readonly id: string;
+  readonly name: string;
+}
 
 interface Pending {
   readonly runnerId: string;
+  readonly runtime: string;
   readonly switching: boolean;
   readonly resolve: (frame: RuntimeAccountResultFrame) => void;
 }
@@ -73,6 +89,8 @@ export function createRuntimeAccounts({
   db,
   send,
   onSwitched,
+  onMoved = () => undefined,
+  resetBeingSpent = () => false,
   waitMs = RUNTIME_ACCOUNT_TIMING.serverWaitMs,
 }: {
   readonly db: DbPool;
@@ -82,16 +100,23 @@ export function createRuntimeAccounts({
    * frames that came before. Returns when that is done.
    */
   readonly onSwitched: (runnerId: string, runtime: string) => Promise<void>;
+  /**
+   * The runtime's sign-in on the machine changed or may have (`switched`, `unknown`): told at once, as the answer
+   * comes. What it returns is waited for before the owner is answered, so the page then asks for the usage anew.
+   */
+  readonly onMoved?: (runnerId: string, runtime: string) => void | Promise<void>;
+  /** A limit reset of the runtime's is being spent on the machine: no switch begins meanwhile. */
+  readonly resetBeingSpent?: (runnerId: string, runtime: string) => boolean;
   readonly waitMs?: number;
 }): RuntimeAccounts {
   /** What each connected daemon said it understands. */
   const featuresOf = new Map<string, readonly string[]>();
   const pending = new Map<string, Pending>();
-  /** One switch at a time on a machine; the daemon keeps to that too. */
-  const switching = new Set<string>();
+  /** The runtime each machine is being switched on: one switch at a time on a machine; the daemon keeps to that too. */
+  const switching = new Map<string, string>();
 
-  const runnerNamed = async (actor: Actor, runnerId: string, runtime: string): Promise<{ readonly id: string; readonly name: string }> => {
-    if (!isOwner(actor)) throw new ForbiddenError("Only the owner lists or switches a computer's accounts.");
+  const runnerNamed = async (actor: Actor, runnerId: string, runtime: string): Promise<Runner> => {
+    if (!isOwner(actor)) throw new ForbiddenError("Only the owner lists or switches a computer's accounts. Ask the owner: pier manual owner says how.");
     if (!SWITCHABLE_RUNTIMES.includes(runtime)) throw new InvalidRequestError(`Pier lists and switches the accounts of ${SWITCHABLE_RUNTIMES.join(", ")} only.`);
     const [row] = isUuid(runnerId)
       ? await db
@@ -108,7 +133,16 @@ export function createRuntimeAccounts({
     return row;
   };
 
-  const ask = (runner: { readonly id: string; readonly name: string }, runtime: string, switchTo: string | undefined): Promise<RuntimeAccountResultFrame> =>
+  /** Tells that the sign-in may have changed, and settles when what that sets off is done, however it ends. */
+  const told = async (runnerId: string, runtime: string): Promise<void> => {
+    try {
+      await onMoved(runnerId, runtime);
+    } catch (error) {
+      console.error(`Dropping what was known of ${runtime} on runner ${runnerId} after a switch failed:`, error);
+    }
+  };
+
+  const ask = (runner: Runner, runtime: string, switchTo: string | undefined): Promise<RuntimeAccountResultFrame> =>
     new Promise((resolve) => {
       const requestId = randomUUID();
       const gaveUp = (outcome: RuntimeAccountOutcome, reason: string): void => {
@@ -117,11 +151,16 @@ export function createRuntimeAccounts({
       };
       const timer = setTimeout(() => {
         // A switch may have been made: say so. A list that did not come changed nothing.
-        if (pending.has(requestId)) gaveUp(switchTo === undefined ? "unavailable" : "unknown", `The daemon on ${runner.name} did not answer in time.`);
+        if (!pending.has(requestId)) return;
+        pending.delete(requestId);
+        const reason = `The daemon on ${runner.name} did not answer in time.`;
+        if (switchTo === undefined) return gaveUp("unavailable", reason);
+        void told(runner.id, runtime).then(() => gaveUp("unknown", reason));
       }, waitMs);
       timer.unref();
       pending.set(requestId, {
         runnerId: runner.id,
+        runtime,
         switching: switchTo !== undefined,
         resolve: (frame) => {
           clearTimeout(timer);
@@ -139,15 +178,18 @@ export function createRuntimeAccounts({
   return {
     async list(actor, runnerId, runtime) {
       const runner = await runnerNamed(actor, runnerId, runtime);
-      return respond(runner.id, runtime, await ask(runner, runtime, undefined));
+      return respond(runner, runtime, await ask(runner, runtime, undefined));
     },
 
     async switchTo(actor, runnerId, runtime, { account }) {
       const runner = await runnerNamed(actor, runnerId, runtime);
       if (switching.has(runner.id)) throw new RunnerUnavailableError(`${runner.name} is already switching accounts. Wait for it to finish.`);
-      switching.add(runner.id);
+      if (resetBeingSpent(runner.id, runtime)) {
+        throw new RunnerUnavailableError(`A ${nameOf(runtime)} limit reset is being spent on ${runner.name} now. Wait for its outcome, then switch.`);
+      }
+      switching.set(runner.id, runtime);
       try {
-        return respond(runner.id, runtime, await ask(runner, runtime, account));
+        return respond(runner, runtime, await ask(runner, runtime, account));
       } finally {
         switching.delete(runner.id);
       }
@@ -155,22 +197,23 @@ export function createRuntimeAccounts({
 
     answered(runnerId, frame) {
       const asked = pending.get(frame.request_id);
-      if (asked === undefined || asked.runnerId !== runnerId) return;
+      if (asked === undefined || asked.runnerId !== runnerId || asked.runtime !== frame.runtime) return;
       pending.delete(frame.request_id);
-      if (!(asked.switching && frame.outcome === "switched")) return asked.resolve(frame);
+      if (!(asked.switching && (frame.outcome === "switched" || frame.outcome === "unknown"))) return asked.resolve(frame);
+      const dropped = told(runnerId, asked.runtime);
+      if (frame.outcome === "unknown") return void dropped.then(() => asked.resolve(frame));
       // Queued now, as the frame arrives: behind the turn ends that came before it, ahead of those after.
-      onSwitched(runnerId, frame.runtime).then(
-        () => asked.resolve(frame),
-        (error: unknown) => {
-          console.error(`Ending the limit waits of ${frame.runtime} on runner ${runnerId} after a switch failed:`, error);
-          asked.resolve(frame);
-        },
-      );
+      const ended = onSwitched(runnerId, frame.runtime).catch((error: unknown) => {
+        console.error(`Ending the limit waits of ${frame.runtime} on runner ${runnerId} after a switch failed:`, error);
+      });
+      void Promise.all([dropped, ended]).then(() => asked.resolve(frame));
     },
 
     ready(runnerId, features) {
       featuresOf.set(runnerId, features ?? []);
     },
+
+    switching: (runnerId, runtime) => switching.get(runnerId) === runtime,
 
     disconnected(runnerId) {
       featuresOf.delete(runnerId);
@@ -180,7 +223,7 @@ export function createRuntimeAccounts({
         asked.resolve({
           type: "runtime:account_result",
           request_id: requestId,
-          runtime: "claude",
+          runtime: asked.runtime,
           outcome: "unavailable",
           reason: "The computer disconnected before it answered.",
         });

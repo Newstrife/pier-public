@@ -233,7 +233,7 @@ export interface Place {
   readonly observed: { readonly rootId: string; readonly pair: readonly string[] } | null;
 }
 
-export interface CollabRead {
+interface CollabRead {
   readonly workrooms: Map<string, WorkroomEvent<Place>[]>;
   readonly reaches: Reach<Place>[];
   readonly actors: Map<string, CollabActorDto>;
@@ -243,7 +243,7 @@ export interface CollabRead {
  * Every reach from `since` up to `until` the reader may see, read in one snapshot. `from`: only chat messages
  * that actor sent (a workroom's events are all read, for when each ask stopped waiting).
  */
-export async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, options: { from?: string; observe?: boolean } = {}): Promise<CollabRead> {
+async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, options: { from?: string; observe?: boolean } = {}): Promise<CollabRead> {
   const { from } = options;
   const everyone = await tx.select({ id: actors.id, handle: actors.handle, kind: actors.kind, displayName: actors.displayName }).from(actors);
   const byId = new Map(everyone.map((actor) => [actor.id, actor.handle]));

@@ -196,6 +196,8 @@ describe("the place in the URL", () => {
       expect(placeFromHash(hashForManageSection(section))).toEqual({ kind: "manage", section });
     }
     expect(placeFromHash("#/manage?section=unknown")).toEqual({ kind: "manage" });
+    // The retired Agent review page (T-690): bookmarks open Manage at its Agents.
+    expect(placeFromHash("#/manage/review?period=30d")).toEqual({ kind: "manage", section: "agents" });
     expect(placeFromHash(MANAGE_HASH)).toEqual({ kind: "manage" });
     expect(placeFromHash(MANAGE_USAGE_HASH)).toEqual({ kind: "manage_usage", filters: {} });
     expect(hashForManageUsage()).toBe("#/manage/usage");
@@ -404,14 +406,12 @@ describe("a message brought into view (?m=, T-212)", () => {
   });
 });
 
-describe("a Task's Flow (?v=flow, T-250)", () => {
-  it("opens a Task's page on its Flow, and only a Task's", () => {
-    expect(hashForTaskView("t-42", "flow")).toBe("#/t/T-42?v=flow");
-    expect(hashForTaskView("T-42", "conversation")).toBe(hashForTarget("T-42"));
-    expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42", view: "flow" });
-    expect(placeFromHash("#/t/T-42?v=links")).toEqual({ kind: "conversation", target: "T-42", view: "links" });
-    expect(placeFromHash("#/t/T-42?v=other")).toEqual({ kind: "conversation", target: "T-42" });
+describe("a Task's Map (?v=links, T-679)", () => {
+  it("opens a Task's page on its Map, also from the old Flow link, and only a Task's", () => {
     expect(hashForTaskView("t-42", "links")).toBe("#/t/T-42?v=links");
+    expect(hashForTaskView("T-42", "conversation")).toBe(hashForTarget("T-42"));
+    expect(placeFromHash("#/t/T-42?v=links")).toEqual({ kind: "conversation", target: "T-42", view: "links" });
+    expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42", view: "links" });
     expect(placeFromHash("#/t/D-12?v=flow")).toEqual({ kind: "conversation", target: "D-12" });
     expect(placeFromHash("#/t/T-42?v=other")).toEqual({ kind: "conversation", target: "T-42" });
   });

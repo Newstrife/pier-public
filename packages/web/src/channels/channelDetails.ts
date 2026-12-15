@@ -58,6 +58,7 @@ export interface AgentLiveStatus {
 }
 
 export interface ChannelAgentEntry {
+  readonly avatarSeed: string | null;
   readonly handle: string;
   readonly displayName: string;
   readonly role: "admin" | "member";
@@ -253,6 +254,7 @@ export function partitionChannelMembers({
     const fallback = actorsByHandle?.get(member.handle);
     const watching = member.watching === true;
     const entry: ChannelAgentEntry = {
+      avatarSeed: member.avatar_seed === undefined ? fallback?.avatar_seed ?? null : member.avatar_seed,
       handle: member.handle,
       displayName: member.display_name,
       role: member.role,

@@ -1,0 +1,40 @@
+# Pier on a host of its own, at https://<your domain>: compose.yaml with Caddy in front of the server. Caddy gets
+# and renews the certificate itself. Point the domain's DNS at this host, open ports 80 and 443, and put both
+# lines in the checkout's .env, so that every docker compose command here, bootstrap and backups included,
+# reads this file as well:
+#
+#   PIER_DOMAIN=pier.example.com
+#   COMPOSE_FILE=compose.yaml:compose.https.yaml
+#
+# Then follow compose.yaml. Only Caddy listens on the public network: Postgres publishes no port, and the server
+# stays on this host's loopback, http://127.0.0.1:3000, for checks. docs/self-hosting.md has the whole walk.
+
+services:
+  pier:
+    environment:
+      # The server answers only to the names listed here, besides localhost.
+      PIER_ALLOWED_HOSTS: ${PIER_DOMAIN:?put PIER_DOMAIN=<your domain> in .env}
+
+  caddy:
+    image: caddy:2-alpine
+    # Caddy passes the Host the browser sent and X-Forwarded-Proto on, and proxies WebSockets and the memory
+    # repositories' Git over HTTP as they are; deploy/caddy/Caddyfile.
+    environment:
+      PIER_DOMAIN: ${PIER_DOMAIN:?put PIER_DOMAIN=<your domain> in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificate and Caddy's account with the certificate authority.
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      pier:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

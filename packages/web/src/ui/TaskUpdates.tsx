@@ -4,6 +4,7 @@ import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 
 import { groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
 import { Markdown } from "../messages/Markdown.tsx";
+import type { PrState } from "../messages/prEvents.ts";
 import type { ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { projectionLabel, showsLiveStatus } from "../messages/taskCard.ts";
 import type { Handoff, HandoffEnd } from "../messages/handoff.ts";
@@ -226,6 +227,7 @@ export function TaskUpdate({
 export function ActivitySummary({
   entries,
   summary,
+  prs,
   latestAt,
   expanded,
   hasDebug,
@@ -233,6 +235,8 @@ export function ActivitySummary({
 }: {
   readonly entries: readonly ActivityEntry[];
   readonly summary: string;
+  /** Where the pull requests of a run of their events stand, shown in place of `summary` while folded. */
+  readonly prs?: readonly PrState[] | undefined;
   readonly latestAt: string;
   readonly expanded: boolean;
   readonly hasDebug: boolean;
@@ -253,7 +257,9 @@ export function ActivitySummary({
         <Icon name={expanded ? "chevronDown" : "next"} className="size-5 rounded-full bg-ink-100 p-0.5 dark:bg-ink-800" />
       </span>
       <span className="min-w-0 flex-1">
-        {shown.length === 0 ? (
+        {prs !== undefined && !expanded ? (
+          <PrStates prs={prs} count={entries.length} summary={summary} />
+        ) : shown.length === 0 ? (
           <span className="leading-5 font-medium break-words">{summary}{expanded && !hasDebug && " · Hide"}</span>
         ) : (
           <>
@@ -271,6 +277,30 @@ export function ActivitySummary({
       </span>
       {!expanded && <span className="shrink-0 leading-5"><MessageTime at={latestAt} /></span>}
     </button>
+  );
+}
+
+const PR_TONE = { good: DONE_TEXT, bad: "text-red-700 dark:text-red-300", plain: "" } as const;
+
+/** Each pull request on one line: where it stands now, its parts colored by whether they need a look. */
+function PrStates({ prs, count, summary }: { readonly prs: readonly PrState[]; readonly count: number; readonly summary: string }) {
+  return (
+    <>
+      <span className="sr-only">{summary}</span>
+      {prs.map(({ label, head, parts }, index) => (
+        <span key={label} aria-hidden="true" className="flex flex-wrap items-baseline gap-x-1.5 py-0.5 leading-5">
+          <span className="font-semibold text-ink-700 dark:text-ink-200">{label}</span>
+          {head !== undefined && <span className="font-mono text-[11px] tabular-nums">@{head}</span>}
+          {parts.map((part) => (
+            <Fragment key={part.text}>
+              <span>·</span>
+              <span className={`font-medium break-words ${PR_TONE[part.tone]}`}>{part.text}</span>
+            </Fragment>
+          ))}
+          {index === prs.length - 1 && <span className="text-[11px]">· {count} updates</span>}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -334,6 +364,7 @@ const WAIT_ICONS = {
   approval: "thread",
   external: "clock",
   answered: "backlink",
+  discussed: "thread",
   approved: "check",
   declined: "close",
 } as const;
@@ -342,6 +373,7 @@ const WAIT_ICONS = {
 const HANDOFF_SURFACE = {
   request: "bg-ink-50 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700/60",
   answered: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
+  discussed: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
   approved: "bg-emerald-50/50 ring-emerald-700/20 dark:bg-emerald-950/25 dark:ring-emerald-400/25",
   declined: "bg-red-50/50 ring-red-700/20 dark:bg-red-950/25 dark:ring-red-400/25",
 } as const;
@@ -381,16 +413,20 @@ function RepliesTo({ request }: { readonly request: HandoffEnd }) {
   );
 }
 
-const REPLY_VERB = { answered: "Answered", approved: "Approved", declined: "Declined" } as const;
+const REPLY_VERB = { answered: "Answered", discussed: "Not approved, moved to discussion", approved: "Approved", declined: "Declined" } as const;
+const DISCUSS_TEXT = "text-amber-800 dark:text-amber-300";
 
 /** Under a request: who replied, how soon, and a way there. */
 function RepliedBy({ reply, askedAt }: { readonly reply: HandoffEnd; readonly askedAt: string }) {
-  const verb = reply.kind === "approved" || reply.kind === "declined" ? REPLY_VERB[reply.kind] : REPLY_VERB.answered;
+  const verb = reply.kind === "approved" || reply.kind === "declined" || reply.kind === "discussed" ? REPLY_VERB[reply.kind] : REPLY_VERB.answered;
+  // A discussion approved nothing: it never shows the green check.
+  const icon = reply.kind === "declined" ? "close" : reply.kind === "discussed" ? "thread" : "check";
+  const tone = reply.kind === "declined" ? "text-red-700 dark:text-red-300" : reply.kind === "discussed" ? DISCUSS_TEXT : "text-emerald-700 dark:text-emerald-400";
   const minutes = Math.max(0, Math.round((Date.parse(reply.at) - Date.parse(askedAt)) / 60_000));
   const after = minutes < 1 ? "within a minute" : minutes < 60 ? `${minutes} min later` : `${Math.round(minutes / 60)} h later`;
   return (
     <HandoffJump end={reply} className="mt-1.5 inline-flex items-center gap-1 text-xs text-ink-500 dark:text-ink-400">
-      <Icon name={reply.kind === "declined" ? "close" : "check"} className={`size-3.5 ${reply.kind === "declined" ? "text-red-700 dark:text-red-300" : "text-emerald-700 dark:text-emerald-400"}`} />
+      <Icon name={icon} className={`size-3.5 ${tone}`} />
       <span>
         {verb} by <span className="font-medium text-ink-700 dark:text-ink-200">@{reply.handle}</span> {after}
       </span>
@@ -413,11 +449,11 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
   const icon = WAIT_ICONS[kind];
   const request = handoff?.request;
   const reply = handoff?.reply;
-  const isReply = kind === "answered" || kind === "approved" || kind === "declined";
+  const isReply = kind === "answered" || kind === "discussed" || kind === "approved" || kind === "declined";
   const heading = (
     <>
       <span className="font-semibold text-ink-800 dark:text-ink-200">@{message.sender_handle}</span>{" "}
-      <span className={kind === "approved" ? DONE_TEXT : kind === "declined" ? "text-red-700 dark:text-red-300" : ""}>{wait.action}</span>
+      <span className={kind === "approved" ? DONE_TEXT : kind === "declined" ? "text-red-700 dark:text-red-300" : kind === "discussed" ? DISCUSS_TEXT : ""}>{wait.action}</span>
       {request && kind === "answered" && (
         <>
           {" "}

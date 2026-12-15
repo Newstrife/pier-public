@@ -511,6 +511,19 @@ export interface PublicationPreflightFindingDto {
   readonly message: string;
 }
 
+/**
+ * A Doc of a `publish_docs` request that preflight, run as the owner who declined or approved it, blocked then
+ * (server docs/publishBlocks.ts). Shown to the agent that asked only, and only while it still sees the Doc: the
+ * findings quote its own draft, never where the matching private text is.
+ */
+export interface PublishBlockDto {
+  readonly ref: string;
+  /** Its place in the request, from 1, as the workroom's record names it ("Doc 4 of 9"). */
+  readonly position: number;
+  readonly draft_revision: number;
+  readonly findings: readonly PublicationPreflightFindingDto[];
+}
+
 /** A link or image target inspected during preflight that renders as plain text in v1 public previews. */
 export interface DegradedMarkdownTargetDto {
   readonly label: string;
@@ -542,8 +555,26 @@ export interface DocPublicationDraftDto {
   readonly updated_by: string;
   readonly updated_at: string;
   readonly preflight: PublicationPreflightDto;
-  /** Exact static HTML document external visitors will receive if this draft is published. */
+  /**
+   * Static HTML document external visitors would receive if this draft were published now. Its Doc references
+   * (`D-n`) link to their targets' live public pages as of this read, among the Docs the reader can see (T-702).
+   */
   readonly preview_html: string;
+  /** What each Doc reference in the body becomes on the public page, for review: see `PublicDocRefDto`. */
+  readonly doc_refs: readonly PublicDocRefDto[];
+}
+
+/**
+ * A Doc reference (`D-n`) in a public page's body and what visitors read in its place as of this read (T-702): the
+ * title of the target's live publication, linked to its public page, or `[unavailable]` (null here) when it has
+ * none or the reader cannot see it. The reference itself is shown only in the signed-in review, never to visitors.
+ */
+export interface PublicDocRefDto {
+  /** As written, such as `D-97`. */
+  readonly ref: string;
+  /** The line it first appears on. */
+  readonly line: number | null;
+  readonly title: string | null;
 }
 
 /** An immutable approved publication artifact (shared foundation for public links and D-7 observer grants). */
@@ -558,8 +589,9 @@ export interface DocPublicationDto {
   readonly content_sha256: string;
   readonly approved_by: string;
   readonly approved_at: string;
-  /** Exact static HTML document served for this approved publication. */
+  /** Static HTML document served for this approved publication, its Doc references resolved as in a draft's. */
   readonly preview_html: string;
+  readonly doc_refs: readonly PublicDocRefDto[];
 }
 
 /** Compact summary of the most recent approved immutable publication, even after its public link is revoked. */
@@ -576,7 +608,7 @@ export interface DocPublicationSummaryDto {
 export interface DocPublicLinkDto {
   readonly created_at: string;
   readonly updated_at: string;
-  /** `/p/<token>` for human owners; null for agents and non-owners so tokens do not leak into other sessions. */
+  /** `/p/<token>`, for everyone who can see the Doc (agents included); a link is active only while it has a token. */
   readonly path: string | null;
 }
 
@@ -591,6 +623,18 @@ export interface DocPublicationStateResponse {
   readonly published: DocPublicationDto | null;
   readonly public_link: DocPublicLinkDto | null;
   readonly latest_publication: DocPublicationSummaryDto | null;
+  /**
+   * The live public pages that refer to this Doc (`D-n`) and so link to it whenever it is published (T-702), among
+   * those the reader can see. Anyone who can open one of them can open this Doc's page from there; the list is as of
+   * this read and changes as those pages are published, updated or revoked.
+   */
+  readonly linked_from: readonly PublicLinkingPageDto[];
+}
+
+/** A live public page that refers to a Doc: its reference and the title of its live publication. */
+export interface PublicLinkingPageDto {
+  readonly ref: string;
+  readonly title: string;
 }
 
 /** `PUT /api/docs/:ref/publication/draft` */

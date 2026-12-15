@@ -39,6 +39,9 @@ const runnerPauses: RunnerPauses = {
   pauseRunner: () => Promise.reject(new Error("not used")),
   resumeRunner: () => Promise.reject(new Error("not used")),
   acceptsWork: () => true,
+  drainOf: () => undefined,
+  announceUpgradeInterrupt: () => Promise.reject(new Error("not used")),
+  interruptForUpgrade: () => Promise.reject(new Error("not used")),
   defaultIdleStopMinutes: () => undefined,
   async changePauseInOrder(work) {
     queued += 1;
@@ -236,6 +239,20 @@ describe("asking an owner to approve what the server is to do", () => {
     expect(declined.status).toBe(200);
     expect(await agentNamed(handle)).toBeUndefined();
     expect(await lastEvent()).not.toContain("Done:");
+  });
+
+  it("does nothing, and records no decision, when the owner answers it to discuss it first", async () => {
+    const handle = fresh("helper");
+    const asked = (await ask(admin, createAgent(handle))).body.task;
+    const before = (await database.db.select().from(taskDecisions).where(eq(taskDecisions.requestedBy, admin.id))).length;
+    const discussed = await api.answerTask(workspace.owner, task.ref, { answer: "Which runner, and why?", waiting_event_id: asked.waiting_event_id });
+    expect(discussed.status).toBe(200);
+    expect(discussed.body.task).toMatchObject({ status: "in_progress", waiting_action: null });
+    expect(await agentNamed(handle)).toBeUndefined();
+    expect(await lastEvent()).toContain("Not approved: the owner wants to discuss");
+    expect(await lastEvent()).not.toContain("Done:");
+    expect((await database.db.select().from(taskDecisions).where(eq(taskDecisions.requestedBy, admin.id))).length).toBe(before);
+    expect(queued).toBe(0);
   });
 
   it("refuses approving a request asked again with other values, and approves only the new one", async () => {

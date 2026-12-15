@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import {
   AVATAR_PALETTES,
   HUMAN_AVATAR_PALETTES,
-  MAX_AVATAR_SEED_LENGTH,
   generateHumanPixelAvatar,
   generatePixelAvatar,
 } from "@pier/shared/protocol";
@@ -12,7 +11,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { AVATAR_PICKER_OPTION_COUNT, generateRandomAvatarSeeds, validateAvatarSeedInput } from "./AvatarPicker.tsx";
 import { Avatar, ChannelIcon, channelSigil } from "./bits.tsx";
 
 describe("Avatar rendering", () => {
@@ -203,44 +201,5 @@ describe("avatar palette CSS tokens", () => {
       expect(lightVars).toEqual(palette.light);
       expect(darkVars).toEqual(palette.dark);
     }
-  });
-});
-
-describe("AvatarPicker helpers", () => {
-  it("generates diverse valid random seeds while avoiding excluded seeds", () => {
-    let state = 12345;
-    const seededRandom = () => {
-      state = (state * 1664525 + 1013904223) >>> 0;
-      return state / 0x1_0000_0000;
-    };
-
-    const avoid = new Set(["marlow", "anchor-0000"]);
-    const seeds = generateRandomAvatarSeeds(AVATAR_PICKER_OPTION_COUNT, avoid, seededRandom);
-
-    expect(seeds).toHaveLength(AVATAR_PICKER_OPTION_COUNT);
-    expect(new Set(seeds).size).toBe(AVATAR_PICKER_OPTION_COUNT);
-    for (const seed of seeds) {
-      expect(avoid.has(seed)).toBe(false);
-      expect(validateAvatarSeedInput(seed)).toEqual({ ok: true, value: seed });
-    }
-
-    const palettes = new Set(seeds.map((s) => generateHumanPixelAvatar(s).palette));
-    const hairs = new Set(seeds.map((s) => generateHumanPixelAvatar(s).hair));
-    expect(palettes.size).toBeGreaterThanOrEqual(6);
-    expect(hairs.size).toBeGreaterThanOrEqual(6);
-  });
-
-  it("validates custom seed input and maps blank input to null (handle default)", () => {
-    expect(validateAvatarSeedInput("")).toEqual({ ok: true, value: null });
-    expect(validateAvatarSeedInput("   ")).toEqual({ ok: true, value: null });
-    expect(validateAvatarSeedInput("  harbour-42  ")).toEqual({ ok: true, value: "harbour-42" });
-    expect(validateAvatarSeedInput("a".repeat(MAX_AVATAR_SEED_LENGTH))).toEqual({
-      ok: true,
-      value: "a".repeat(MAX_AVATAR_SEED_LENGTH),
-    });
-
-    expect(validateAvatarSeedInput("a".repeat(MAX_AVATAR_SEED_LENGTH + 1)).ok).toBe(false);
-    expect(validateAvatarSeedInput("bad\nseed").ok).toBe(false);
-    expect(validateAvatarSeedInput("bad\tseed").ok).toBe(false);
   });
 });

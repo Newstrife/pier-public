@@ -190,6 +190,7 @@ async function listQueued(
           reason: cause.reason,
           since: wake.since.toISOString(),
           until: cause.reason === "backoff" ? cause.until.toISOString() : null,
+          ...(cause.reason === "runner_paused" ? { paused_by: cause.by } : {}),
           held_by: heldBy,
         },
       ];

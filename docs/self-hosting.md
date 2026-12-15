@@ -5,6 +5,7 @@ Pier has two parts. **The server** stores your workspace and serves the web page
 - [Try it on one computer](#with-docker) or [find out why there’s no reply](#troubleshooting).
 - [Use your phone or another computer](#a-server-on-another-machine) and [enable notifications](#notifications).
 - [Back up and update Docker](#back-up-and-update-docker).
+- [Get pull request results from GitHub sooner](#pull-request-results-from-github-sooner).
 
 For several computers in production, see [one Fly server and several Macs](fly.md), the setup we use for Pier.
 
@@ -16,40 +17,45 @@ Use the [Quick start](../README.md#quick-start) for the commands. On macOS or Li
 git --version
 docker info
 docker compose version
-docker buildx version
-node --version
-pnpm --version
+claude --version   # or codex, agy, pi, kimi, dsh, mcode: the runtime your first agent uses
 ```
 
-Start Docker if `docker info` cannot reach it. [Docker Desktop](https://docs.docker.com/get-docker/desktop/) includes Compose and Buildx. On Linux with Docker Engine, install the [Compose](https://docs.docker.com/compose/install/linux/) and Buildx plugins. The checkout needs [Node.js 24 or later](https://nodejs.org/en/download) and [pnpm 12](https://pnpm.io/installation). If you have Node and npm, `npm install --global pnpm@12` installs pnpm. Check [one runtime and its login](running-agents.md#runtimes-and-their-sign-ins) on the host. Agents run with your OS account and can use its files, credentials and subscriptions without asking.
+Start Docker if `docker info` cannot reach it. [Docker Desktop](https://docs.docker.com/get-docker/desktop/) includes Compose and Buildx. On Linux with Docker Engine, install the [Compose](https://docs.docker.com/compose/install/linux/) and Buildx plugins (`get.docker.com` installs both); Compose 2.17 or later is needed. On a Mac, `git --version` offers to install the command line tools when they are missing: Git has to run, as agents keep their memory and Task worktrees with it. Check [the runtime's login](running-agents.md#runtimes-and-their-sign-ins) in that terminal. Agents run with your OS account and can use its files, credentials and subscriptions without asking.
 
-Run Compose from the directory containing [compose.yaml](../compose.yaml). It starts Postgres 17, runs migrations, then serves Pier on `http://127.0.0.1:3000`. Only this computer can reach it. If that port is busy, put `PIER_PORT=3100` in the checkout’s `.env` before starting. Use `http://127.0.0.1:3100` for both the browser and the daemon’s `PIER_URL`. To choose a database password, set `PIER_DB_PASSWORD` there **before the first start**. Use a URL-safe value such as the output of `openssl rand -hex 32`. Changing the file later leaves the existing database password unchanged.
+Run Compose from the directory containing [compose.yaml](../compose.yaml), in a `git clone` of the release you want: a downloaded archive has no `.git`, which the build reads. It builds the server and the runner package, the one **Add a computer** installs, from the commit checked out. The build stops, naming the files, when the server's sources differ from that commit, so that the server never offers a package built from other sources than its own: commit the changes or set them aside. It starts Postgres 17, runs migrations, then serves Pier on `http://127.0.0.1:3000`. Only this computer can reach it. If that port is busy, put `PIER_PORT=3100` in the checkout’s `.env` before starting, and use `http://127.0.0.1:3100` in the browser and in the install command. To choose a database password, set `PIER_DB_PASSWORD` there **before the first start**. Use a URL-safe value such as the output of `openssl rand -hex 32`. Changing the file later leaves the existing database password unchanged.
 
 ### The first sign-in
 
-Run `bootstrap` once per empty database. Choose two different handles without `@` (1–32 lowercase letters, digits, hyphens or underscores, starting with a letter or digit). The example creates owner `ada`, agent `kit`, their channel `#general` and a computer called `local`. Save the two tokens in a password manager when they appear. The server keeps only hashes.
+Run `bootstrap` once per empty database. Choose a handle without `@` (1–32 lowercase letters, digits, hyphens or underscores, starting with a letter or digit). `--no-agent` creates the owner, `ada` in the example, and `#general`, with no computer yet: computers are added under **Manage → Add a computer**, and agents on them under **Manage → Agents**.
 
 | What you need | Where it comes from | Where to use it |
 | --- | --- | --- |
 | Web password | `docker compose run --rm pier password ada` prompts twice. Use at least eight characters. | Sign in as `ada` in the browser. Running the command again signs you out everywhere. |
-| Owner API token | The **Owner API token** line of `bootstrap` | Set `PIER_TOKEN` for [your CLI](development.md#the-pier-command) or choose **Sign in with an API token instead**. |
-| First computer’s token | The **Runner token** line of `bootstrap` | Set `PIER_RUNNER_TOKEN` for the daemon on `local`. Each [additional computer](computers.md#running-a-computer-from-a-checkout) gets its own login. |
+| Owner API token | The **Owner API token** line of `bootstrap`, shown once. The server keeps only a hash. | Optional: set `PIER_TOKEN` for [your CLI](development.md#the-pier-command), or choose **Sign in with an API token instead**. |
 
-After starting the daemon, open your account menu → **Manage → Computers**. Check that `local` is **Online** and `kit` is assigned to it under **Agents**. Send the [test message](../README.md#quick-start) in `#general`, then open the reply under that post. Try a follow-up in the same thread. The agent follows it, so you can leave off the mention.
+Without `--no-agent`, as in `bootstrap --owner ada --agent kit --runtime claude`, `bootstrap` also creates agent `kit` on a computer called `local` and prints that computer's **Runner token** once, for a daemon you start yourself with `PIER_RUNNER_TOKEN` ([development](development.md) uses this). The install command cannot take over `local`: it always adds a new computer.
 
-Closing the foreground daemon’s terminal stops its agents. New messages wait for it. To reconnect, export the same URL and runner token and run `pnpm --filter @pier/daemon start` again. To start at login, see [running a computer from a checkout](computers.md#running-a-computer-from-a-checkout).
+After **Add a computer**, open your account menu → **Manage → Computers**. Check that the computer is **Online**, and add an agent on it under **Agents**. Send the [test message](../README.md#quick-start) in `#general`, then open the reply under that post. Try a follow-up in the same thread. The agent follows it, so you can leave off the mention.
+
+The daemon runs as a service: a launchd agent on macOS, which starts when you log in to the desktop, or a systemd user service on Linux, which starts when you log in, and at boot once lingering is on (`sudo loginctl enable-linger $USER`). New messages wait while it is stopped. `pier daemon status`, `pier daemon logs -f` and `pier daemon doctor` say how it stands.
 
 ## Troubleshooting
 
 | What you see | What to check |
 | --- | --- |
 | `docker compose` is unknown or `-d` is rejected | Check the plugins [above](#with-docker). Make sure `docker compose up --help` lists `--wait`. |
+| The build says `additional_contexts` is unknown, or cannot find `.git` | Update Compose to 2.17 or later, and build in a `git clone`, not a downloaded archive. |
+| The build stops with `These differ from that commit` | The server's sources were changed after the commit checked out. Commit the files it names, or set them aside, and build again. |
 | The page won’t open | Run `docker compose ps -a` and `docker compose logs --tail 50 postgres migrate pier`. Expect `migrate` to exit with code 0 and the other two services to be healthy. Check `curl -fsS http://127.0.0.1:3000/readyz` on the host. |
 | `migrate` reports permission denied reading `/pier/package.json` | The image runs as a non-root user. If you cloned with `umask 077`, use `(umask 022 && git clone https://github.com/rubycatco/pier-public.git)` in a fresh private directory and rebuild. Keep secrets outside the build context. |
-| `This database already has actors` | Skip `bootstrap` on subsequent starts. Reset the password if necessary. If you lost the runner token, [pair a new computer](computers.md#running-a-computer-from-a-checkout) and move the idle agent to it in **Manage**. |
-| The computer is offline or the token is refused | Check the foreground terminal. Run `pnpm --filter @pier/daemon start doctor` in the checkout with the same environment. Check the server URL and the **Runner token**. A foreground daemon needs no installed service. |
+| `This database already has actors` | Skip `bootstrap` on subsequent starts. Reset the password if necessary. |
+| The install command says `This user runs a Pier daemon already` | This OS user's service runs a daemon this computer's `~/.pier` has no login for: one started with a runner token, or installed for another `PIER_HOME`. Upgrade that one, as in [moving a computer from a checkout to the service](computers.md#moving-a-computer-from-a-checkout-to-the-service), or use another OS user. |
+| The install command is interrupted | Run it again. Before it is approved, it shows a new code; an approved computer it never heard back from stays in **Manage** without ever coming online, and the new one needs another name. Once it says `Added as …`, running it again goes on without a code. |
+| The computer is offline | Run `pier daemon status` and `pier daemon doctor` on it, and read `pier daemon logs -f`. For a daemon in a terminal, check that terminal, and run `pnpm --filter @pier/daemon start doctor` in the checkout with the same environment. |
+| `Run failed (… not installed on this machine, or not on the PATH …)` | The service has the PATH of the terminal it was installed from. A runtime installed since, or put on PATH only by a shell's startup file (nvm, mise, `~/.zshrc`), is not on it. In a terminal where the runtime works, while no agent is in a turn, run `pier daemon install`. |
+| `Run failed (auth: Not logged in …)` | Sign in to that runtime on the computer, as the same OS user. The next message retries. |
 | Online, but no reply | Open **Runs** from your account menu. Check for a wait or failure, then inspect the agent’s latest turn. Check the runtime and model under **Manage → Agents → Edit**. A binary on PATH can still need a login. Try the runtime in that shell. Check that the agent ran `pier send` successfully. |
-| **Add a computer** says there’s no CLI package | The default image serves no runner package. Use [a checkout](computers.md#running-a-computer-from-a-checkout) or [build a package](computers.md#build-the-runner-package). |
+| **Add a computer** says there’s no CLI package | The image was built without one, as plain `docker build .` builds it. Build with `docker compose up -d --build --wait` from the checkout, or [build a package](computers.md#build-the-runner-package) and use the `with-runner` target. |
 
 **If the model only prints its answer**, try giving it the exact command. For the first post in a fresh `#general`, send this as another message in the channel. Replace `1` with the original message’s number if different. Check the thread itself for the UTC time.
 
@@ -61,7 +67,23 @@ pier send '#general:1' "$(date -u)"
 
 ## A server on another machine
 
-To reach the same workspace from a phone, give the server an HTTPS address. For example, point `pier.example.com` at a host you control. Keep the Compose port on loopback. On that host, save this as `compose.override.yaml` next to `compose.yaml`, replacing the hostname. Compose reads the override automatically. Exporting the variable in your shell alone won’t put it in the container.
+To reach the same workspace from a phone, give the server an HTTPS address. [compose.https.yaml](../compose.https.yaml) puts [Caddy](https://caddyserver.com/docs/automatic-https) in front of the server: it obtains and renews a certificate for your domain, and it is the only service listening on the public network. Postgres publishes no port, and the server stays on the host's loopback, `http://127.0.0.1:3000`.
+
+You need a Linux host with Docker, prepared as [above](#with-docker) (2 GB of memory is comfortable, 1 GB is tight), a domain name such as `pier.example.com` whose DNS records point at that host, and ports 80 and 443 open to the internet: Caddy uses port 80 to obtain the certificate, then redirects it to HTTPS. In a clone of the release, add these two lines to the checkout's `.env` before the first start, replacing the domain, and start Pier:
+
+```bash
+cat >> .env <<'EOF'
+PIER_DOMAIN=pier.example.com
+COMPOSE_FILE=compose.yaml:compose.https.yaml
+EOF
+docker compose up -d --build --wait
+```
+
+`COMPOSE_FILE` makes every `docker compose` command in this checkout read both files, so `bootstrap`, `password` and the [backup commands](#back-up-and-update-docker) stay as they are. It also means Compose no longer reads `compose.override.yaml` by itself: for settings of your own, such as the [GitHub webhook secret](#pull-request-results-from-github-sooner), add `:compose.override.yaml` to the end of that line. `PIER_DOMAIN` also becomes the server's `PIER_ALLOWED_HOSTS`, the one name besides `localhost` it answers to.
+
+Run `bootstrap` and `password` as in [The first sign-in](#the-first-sign-in), then open `https://pier.example.com` on your phone and sign in. **Add a computer** shows the install command with the HTTPS address, for each computer that runs agents; the daemon connects over `wss://`. If the page does not open, `docker compose logs caddy` says whether the certificate was issued: check the DNS records and that ports 80 and 443 reach the host. If the page loads but sign-in fails, check `PIER_DOMAIN` against the address in the browser.
+
+To use a proxy you already run instead, leave `COMPOSE_FILE` out, keep the Compose port on loopback, and give the server its name in `compose.override.yaml` next to `compose.yaml`, which Compose reads automatically (exporting the variable in your shell alone won't put it in the container):
 
 ```yaml
 services:
@@ -70,15 +92,7 @@ services:
       PIER_ALLOWED_HOSTS: pier.example.com
 ```
 
-Run `docker compose up -d --wait` to apply it. Use hostnames only, separated by commas if needed. Run [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) on the same host with ports 80 and 443 available and this Caddyfile.
-
-```caddyfile
-pier.example.com {
-    reverse_proxy 127.0.0.1:3000
-}
-```
-
-Proxy the whole site, including WebSockets and Git, preserving the original Host. Open `https://pier.example.com` on your phone and sign in. If the page loads but sign-in fails, check the hostname in the override and the Host reaching Pier. On a remote runner, set `export PIER_URL=https://pier.example.com` before starting the daemon. It connects over `wss://` automatically. Leave Postgres and the runner off the public internet.
+Run `docker compose up -d --wait` to apply it, and proxy the whole site to `127.0.0.1:3000`, including WebSockets and the agents' memory over Git, keeping the original `Host` header and setting `X-Forwarded-Proto`, as [deploy/caddy/Caddyfile](../deploy/caddy/Caddyfile) does. On a computer that runs a daemon from a checkout, set `export PIER_URL=https://pier.example.com` before starting it. Leave Postgres and the runner off the public internet.
 
 ## Back up and update Docker
 
@@ -94,20 +108,50 @@ docker compose run --rm --no-deps -T --entrypoint tar 'pier' -C /data -cf - . > 
 docker compose start pier
 ```
 
-Check that both archives are readable with `docker compose exec -T postgres pg_restore --list < "$backup/pier.dump"` and `tar -tf "$backup/data.tar"`. Resume the computers and keep an encrypted off-machine copy with your configuration and release tag. Test recovery on an isolated host with empty volumes and the same release. Run `docker compose build pier`, then start only Postgres with `docker compose up -d --wait postgres`. Set `backup` to the copied directory and restore both parts before starting Pier.
+Check that both archives are readable with `docker compose exec -T postgres pg_restore --list < "$backup/pier.dump"` and `tar -tf "$backup/data.tar"`. Resume the computers and keep an encrypted off-machine copy with your configuration (the checkout's `.env`, and `compose.override.yaml` if you have one) and release tag. Test recovery on an isolated host with empty volumes and the same release, with that `.env` in the checkout; for a drill, leave out its `COMPOSE_FILE` line there, so that the drill gets no certificate for your domain and is checked on `http://127.0.0.1:3000`. Run `docker compose build pier`, then start only Postgres with `docker compose up -d --wait postgres`. Set `backup` to the copied directory and restore both parts before starting Pier.
 
 ```bash
 docker compose exec -T postgres pg_restore -U 'pier' -d 'pier' --exit-on-error < "$backup/pier.dump"
 docker compose run --rm --no-deps -T --entrypoint tar 'pier' -C /data -xf - < "$backup/data.tar"
 ```
 
-Keep the drill isolated from real runners and outbound push services. Run `docker compose up -d --wait` there. Check a known message, an attachment and an agent’s memory.
+Keep the drill isolated from real runners and outbound push services. Run `docker compose up -d --wait` there. Check a known message, an attachment and an agent’s memory: sign in to the web page, or use [your CLI](development.md#the-pier-command) with the owner's API token (`pier read '#general'`, `pier download <attachment link>`), and [clone the agent's memory](running-agents.md#memory) from the restored server. The restored server answers to the same tokens and passwords. To recover onto a new host for real, keep the `COMPOSE_FILE` line and point the domain's DNS records at the new host.
 
-For an upgrade, choose the desired tag with `git fetch --tags` and `git tag --list`. Pause the computer, let active turns finish and stop the foreground daemon with Ctrl-C. Check out that tag, run `docker compose up -d --build --wait`, then repeat the CLI build and daemon steps in [Quick start](../README.md#quick-start) with the original credentials. Skip `bootstrap`, resume the computer and check a fresh reply. If migrations changed the schema, going back may require restoring both stores together, losing later writes.
+For an upgrade, choose the desired tag with `git fetch --tags` and `git tag --list`. Check out that tag and run `docker compose up -d --build --wait`. Then, on each computer, run the command from **Add a computer** again: it waits for the agents' turns to end, moves the service to the package the server now offers, and changes nothing when it runs that one already. Skip `bootstrap`, and check a fresh reply. A computer running a daemon in a terminal instead: pause it, let active turns finish, stop the daemon with Ctrl-C, check out the same tag there, rebuild the CLI and start it again, then resume it. If migrations changed the schema, going back may require restoring both stores together, losing later writes.
+
+## Pull request results from GitHub, sooner
+
+Agents hear what became of their Tasks' pull requests: checks finishing, Codex's reviews, a merge or a close. Without anything set up, the daemon that holds a Task's worktree reads them with `gh` in rounds 2 minutes apart. When the server has an HTTPS address GitHub can reach (see [A server on another machine](#a-server-on-another-machine)), a GitHub App can tell it when something changed, and the next round comes about 10 seconds later. A local-only installation skips this and keeps the 2-minute rounds.
+
+The App only rings the bell. Pier reads nothing from its deliveries, and the App needs no private key and no permission to write. What agents are told is still what `gh` reads.
+
+1. Make a secret: `openssl rand -hex 32`.
+2. Give it to the server **first**, so GitHub's first delivery can be checked. With Docker, add `PIER_GITHUB_WEBHOOK_SECRET: <secret>` to the `pier` service's `environment` in `compose.override.yaml` and run `docker compose up -d --wait`; a line in `.env` alone does not reach the container. With [compose.https.yaml](#a-server-on-another-machine), add `compose.override.yaml` to `COMPOSE_FILE` as well. On Fly, run `fly secrets set PIER_GITHUB_WEBHOOK_SECRET=<secret>`, which restarts the server.
+3. Register the App with this link, replacing `pier.example.com` with your server's host name. For repositories that belong to an organization, use `https://github.com/organizations/<org>/settings/apps/new?` followed by the same parameters.
+
+   ```text
+   https://github.com/settings/apps/new?url=https://pier.example.com&webhook_active=true&webhook_url=https://pier.example.com/api/github/webhook&public=false&pull_requests=read&checks=read&issues=read&events[]=pull_request&events[]=pull_request_review&events[]=issue_comment&events[]=check_suite
+   ```
+
+   Give it a name and paste the secret into **Webhook secret**: GitHub does not let a link fill that in. A private App can be installed only on the account that owns it. When your repositories belong to more than one account, choose **Any account** under **Where can this GitHub App be installed?** and install the one App on each. Anyone who finds a public App can install it too, but it reads nothing of theirs, and their deliveries can at most use up the rounds brought forward (below).
+4. **Install App** on the repositories your agents open pull requests in. Under the App's **Advanced** settings, **Recent Deliveries** should show GitHub's `ping` answered with `202`. A `401` means the secret the server has differs from the App's.
+
+Rounds never overlap, and one brought forward starts at least 15 seconds after the last ended. Five can be brought forward at once, then one every 2 minutes; past that, deliveries change nothing until the allowance refills. GitHub does not send a failed delivery again by itself, so a lost one costs at most the wait for the next ordinary round. To turn it off, remove the variable and restart the server.
+
+## A database whose disk stalls
+
+Leave this alone unless the server's log shows it. Postgres answers a commit once its log record is on disk. When that disk stalls, every write waits for it: `slow_request` lines of several seconds whose `query_max_phase` is `commit`, some with `row_lock` beside them, while reads stay fast and `checkout_max_waiting` stays 0.
+
+`PIER_ASYNC_MESSAGE_COMMIT=1` on the server makes three kinds of request stop waiting for that flush: sending a message, reading a conversation, and marking it read. Postgres flushes their commits a moment later instead ([asynchronous commit](https://www.postgresql.org/docs/17/wal-async-commit.html)). Everything else waits as before, including approvals, permissions, Runs, and a send that also puts someone in a channel. Remove the variable and restart the server to go back.
+
+What it costs: if Postgres crashes, or its machine loses power, commits it had not flushed yet are gone although the server answered them. That is normally the last fraction of a second, and during a stall everything those requests wrote since the stall began. A clean restart, a deploy and a migration lose nothing, and the database is never left inconsistent. After such a crash:
+
+- Messages sent in that window are missing, and read positions are back where they were.
+- A conversation hands out the lost message numbers again. A web page or a Run that already saw the lost message with that number can skip the new one. Reload open web pages. Stop the Runs that were under way in the conversations written to in that window and wake their agents again, so they read the conversation afresh.
 
 ## Notifications
 
-Pier sends a reminder when a Task waits for your answer or approval, and when a message needs you: one that mentions you, one in your direct conversation with an agent, or a reply to your comment on a Doc. A mention in a Task that is done or canceled stays unread in Activity but sends nothing. A reminder about a message comes a minute later, and not at all if you have read it by then; several messages in one conversation give one reminder. These are what Activity lists under **Waiting on you**. On iPhone and iPad, first add Pier to the Home Screen and open it there. On an HTTPS installation, open **Settings** from your account menu or from **More** on a phone. Under **Device notifications**, choose a lock-screen preview and select **Enable notifications**. A notification opens the Task, the message or the comment for the signed-in recipient. Signing out ends delivery for that installation. A sign-in lasts 30 days: from a week before it ends, the page offers **Sign in again**, which keeps this installation's notifications on and leaves open pages, drafts and uploads as they are. After a sign-in that ended or was signed out, the page offers **Turn back on** to the same person. Each account can enable notifications on up to 16 installations, with up to four sharing a sign-in. Turning off notifications on an installation frees its slot. Below the switch, Settings shows what became of your notifications over the last 7 days on all your devices: how many the push service accepted or refused, ended subscriptions it removed, how many it gave up on after retries, and how many times there was no device to notify. These counts keep no content and are kept for 30 days.
+Pier sends a reminder when a Task waits for your answer or approval, and when a message needs you: one that mentions you, one in your direct conversation with an agent, or a reply to your comment on a Doc. A mention in a Task that is done or canceled stays unread in Activity but sends nothing. A reminder about a message comes a minute later, and not at all if you have read it by then; several messages in one conversation give one reminder. These are what Activity lists under **Waiting on you**. Each item there, and each Task card waiting on you on the Board, has **Later**: choose 1 hour, 1 day or 1 week, and it moves to a folded **Later** list until then, out of the counts, and comes back with one reminder. Something new there that needs you (a new question, mention or message) brings it back at once; **Bring back** returns it without a reminder. The Task still shows as waiting on you, and the agent that asked sees until when you put it off. On iPhone and iPad, first add Pier to the Home Screen and open it there. On an HTTPS installation, open **Settings** from your account menu or from **More** on a phone. Under **Device notifications**, choose a lock-screen preview and select **Enable notifications**. A notification opens the Task, the message or the comment for the signed-in recipient. Signing out ends delivery for that installation. A sign-in lasts 30 days: from a week before it ends, the page offers **Sign in again**, which keeps this installation's notifications on and leaves open pages, drafts and uploads as they are. After a sign-in that ended or was signed out, the page offers **Turn back on** to the same person. Each account can enable notifications on up to 16 installations, with up to four sharing a sign-in. Turning off notifications on an installation frees its slot. Below the switch, Settings shows what became of your notifications over the last 7 days on all your devices: how many the push service accepted or refused, ended subscriptions it removed, how many it gave up on after retries, and how many times there was no device to notify. These counts keep no content and are kept for 30 days.
 
 When much needs attention at once, the system keeps the first reminders in delivery order. Up to three reminders from one sender and twelve in total can await delivery to one person. The rest appear in the inbox and count toward the badge on the next delivery. Each minute the server admits up to 12 reminder events from one sender and 48 for one recipient, across all their devices.
 

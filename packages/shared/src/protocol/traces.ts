@@ -47,6 +47,7 @@ export type WakeTraceStep = (typeof WAKE_TRACE_STEPS)[number];
  *
  * - `no_runner`: it has no runtime or no machine set.
  * - `runner_offline`: its machine is not connected, or is draining.
+ * - `runner_paused`: its machine is connected but paused, by an owner or for an upgrade (`detail.by`).
  * - `backoff`: its Runs kept failing; `detail.until` says when it is tried again.
  * - `usage_limit`: the account of its runtime on its machine waits for a limit.
  * - `no_slot`, `no_task_slot`: as many Runs as the machine allows are at work (for Tasks: as many as allowed for Tasks).
@@ -56,6 +57,7 @@ export type WakeTraceStep = (typeof WAKE_TRACE_STEPS)[number];
 export const WAKE_TRACE_WAIT_REASONS = [
   "no_runner",
   "runner_offline",
+  "runner_paused",
   "backoff",
   "usage_limit",
   "no_slot",

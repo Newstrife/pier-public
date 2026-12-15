@@ -519,7 +519,7 @@ export function Thread({
               onClick={() => setShowLinks((now) => !now)}
               className={`mr-1 ${showLinks ? PRESSED_BUTTON : OUTLINE_BUTTON}`}
             >
-              Links
+              Map
             </button>
           )}
           {channelId && liveRootMessage && (

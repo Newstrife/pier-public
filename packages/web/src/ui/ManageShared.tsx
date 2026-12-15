@@ -11,13 +11,6 @@ export const FORM_CARD =
 export const LABEL = FIELD_LABEL;
 export const NAME_RULE = "Lower-case letters, digits, - and _.";
 
-export const DOT_BG: Readonly<Record<"emerald" | "amber" | "muted" | "missing", string>> = {
-  emerald: "bg-emerald-500",
-  amber: "bg-amber-500",
-  muted: "bg-ink-300 dark:bg-ink-600",
-  missing: "bg-amber-500",
-};
-
 export function SearchIcon() {
   return (
     <svg

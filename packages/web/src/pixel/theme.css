@@ -1,0 +1,265 @@
+@import "./icons.css" (forced-colors: none);
+@import "./portraits.css";
+
+/* Only the device that chooses Pixel Pier needs the two fonts and the harbor. */
+@font-face {
+  font-family: Inter;
+  src: url("./inter-variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pier Titles";
+  src: url("./pier-titles.woff2?no-inline") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+/* Give each choice its own mark even when the other theme is active. */
+.theme-sample {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  background: url("./cat.svg") center / contain no-repeat;
+}
+.theme-sample[data-sample="letterpress"] {
+  background-image: url("/favicon.svg");
+}
+
+html[data-theme="pixel-pier"] {
+  --font-sans: Inter, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-reading: Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: var(--font-sans);
+  --font-weight-medium: 545;
+  --font-weight-semibold: 650;
+  --font-weight-bold: 710;
+
+  --color-ink-50: #f3f9fd;
+  --color-ink-100: #dcecf7;
+  --color-ink-200: #c6dce9;
+  --color-ink-300: #9fbad0;
+  --color-ink-400: #536e84;
+  --color-ink-500: #4e667c;
+  --color-ink-600: #3c5872;
+  --color-ink-700: #334e68;
+  --color-ink-800: #233f57;
+  --color-ink-900: #192f44;
+  --color-ink-950: #102c45;
+  --color-signal-50: #deefff;
+  --color-signal-100: #c6e6ff;
+  --color-signal-200: #ade7ff;
+  --color-signal-300: #8dd5ff;
+  --color-signal-400: #62c5ff;
+  --color-signal-500: #117abb;
+  --color-signal-600: #0d669f;
+  --color-signal-700: #0b5488;
+  --color-signal-800: #0a486e;
+  --color-signal-900: #073955;
+  --color-signal-950: #06304d;
+  --color-brand: #102f4b;
+  --color-working: #7758bb;
+  --color-beacon: #ee573c;
+  --sidebar: #e5f3fb;
+  --active-row: #155487;
+  --welcome: #e7f5ff;
+  --alert-bg: #ffded0;
+  --alert-text: #9f321c;
+  --thread-rule: #96c8e4;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 5px;
+  --radius-xl: 6px;
+  --radius-2xl: 8px;
+  --shadow-xs: 0 2px 0 #163f5c22;
+  --shadow-sm: 0 2px 0 #163f5c30;
+
+  /* The worker does not precache Inter. Wait for the workspace because WebKit will not retry an offline font request. */
+  &:not(:has(main)) {
+    --font-sans: system-ui, sans-serif;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="pixel-pier"] {
+    --color-ink-50: #f3f8ff;
+    --color-ink-100: #dce9f6;
+    --color-ink-200: #c6daed;
+    --color-ink-300: #bbd1e5;
+    --color-ink-400: #a1b7d0;
+    --color-ink-500: #9db5ce;
+    --color-ink-600: #406382;
+    --color-ink-700: #294561;
+    --color-ink-800: #1e3955;
+    --color-ink-900: #11243b;
+    --color-ink-950: #0c1c30;
+    --color-signal-500: #46a7e0;
+    --color-signal-950: #21578b;
+    --color-brand: #e0f4ff;
+    --color-working: #c2abff;
+    --color-beacon: #ff986d;
+    --sidebar: #0c1b31;
+    --active-row: #21578b;
+    --welcome: #162f4b;
+    --alert-bg: #663331;
+    --alert-text: #ffcfb9;
+    --thread-rule: #37577d;
+    --shadow-xs: 0 2px 0 #030a1888;
+    --shadow-sm: 0 2px 0 #030a1899;
+  }
+}
+
+/* Keep the wordmark and the jump shortcut on one line in a narrow sidebar. */
+@container (max-width: 16.5rem) {
+  nav .pixel-wordmark { width: 69px; }
+}
+
+/* The beacon over the i still flashes the name in Morse code. */
+.pixel-wordmark {
+  position: relative;
+  aspect-ratio: 46 / 16;
+  background: url("./cat.svg") left / auto 100% no-repeat;
+}
+.pixel-wordmark::before,
+.pixel-wordmark::after {
+  content: "";
+  position: absolute;
+}
+.pixel-wordmark::before {
+  inset: 0;
+  background: var(--color-brand);
+  mask: url("./wordmark.svg") center / contain no-repeat;
+}
+.pixel-wordmark::after {
+  top: 18.75%;
+  left: 60.87%;
+  height: 12.5%;
+  aspect-ratio: 1;
+  background: var(--color-beacon);
+}
+.pixel-wordmark[data-beacon-phase="off"]::after { opacity: .2; }
+.pixel-wordmark[data-beacon-phase="acknowledged"]::after,
+.pixel-wordmark[data-beacon-phase="on"]::after { outline: 2px solid var(--color-beacon); }
+
+html[data-theme="pixel-pier"] {
+  .page-title {
+    font-family: "Pier Titles", var(--font-sans);
+    font-weight: 700;
+    letter-spacing: 0;
+    color: var(--color-brand);
+  }
+  /* Leave room for the channel link beside the wider pixel lettering. */
+  @media (max-width: 27rem) {
+    [data-side-pane] > header { column-gap: .25rem; padding-inline: .5rem; }
+    [data-side-pane] > header .page-title { font-size: .9375rem; }
+  }
+  .message-prose { font-size: .9rem; }
+  .chat-stream time { font-family: var(--font-mono); }
+
+  [data-pier-mark] { background: url("./cat.svg") center / contain no-repeat; }
+  [data-pier-mark] > * { display: none; }
+  [data-human-avatar-palette] { border-radius: 28%; }
+
+  nav:has(.sidebar-sections), .sidebar-sections > section > h2 { background-color: var(--sidebar); }
+  [data-sidebar-row] { border-radius: 3px; }
+  [data-sidebar-open] { background-color: var(--active-row); box-shadow: inset 0 -2px #09284065; }
+  [data-sidebar-row]:not([data-sidebar-open]) .action-badge {
+    background-color: var(--alert-bg);
+    color: var(--alert-text);
+  }
+
+  /* Give the harbor only unused list space. The sections keep their intrinsic height and scroll as before. */
+  .sidebar-sections {
+    display: flex;
+    flex-direction: column;
+    margin-right: 0;
+    padding: 0;
+  }
+  .sidebar-sections > section { margin-inline: .5625rem; flex: none; }
+  .sidebar-harbor {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    container: harbor / size;
+    flex: 1;
+    min-height: 0;
+    pointer-events: none;
+  }
+
+  [data-channel-welcome] {
+    background-color: var(--welcome);
+    box-shadow: var(--shadow-xs);
+  }
+  [data-channel-welcome] > div:first-child {
+    /* An empty flex item can shrink to zero without wrapping the channel name. */
+    column-gap: 0;
+  }
+  [data-channel-welcome] > div:first-child > [aria-hidden] {
+    background: var(--active-row);
+    color: white;
+  }
+  [data-channel-welcome] > div:first-child > span + span {
+    margin-left: .5rem;
+  }
+  [data-channel-welcome] > div:first-child::after {
+    content: "";
+    flex: 1 1 0;
+    min-width: 0;
+    margin-left: auto;
+    max-width: 148px;
+    height: 32px;
+    background: url("./sail.svg") right center / contain no-repeat;
+  }
+  [data-thread-replies-divider] > span:last-child {
+    height: 2px;
+    position: relative;
+    background: repeating-linear-gradient(90deg, var(--thread-rule) 0 4px, transparent 4px 7px);
+  }
+  [data-thread-replies-divider] > span:last-child::after {
+    content: "";
+    position: absolute;
+    right: 4px;
+    bottom: -10px;
+    width: 32px;
+    height: 32px;
+    background: url("./cat.svg") center / contain no-repeat;
+  }
+
+  [data-composer-box]:focus-within {
+    border-color: var(--color-signal-500);
+    box-shadow: 0 2px var(--color-signal-500);
+  }
+  [data-composer-box] button:enabled:active { transform: translateY(1px); }
+}
+
+@container harbor (min-height: 80px) {
+  .sidebar-harbor::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: min(100%, 106cqw);
+    /* Scale the mist with the 2:1 scene so it stays over the lighthouse and horizon. */
+    --scene-height: clamp(50cqw, 160cqh, 106cqw);
+    --harbor: url("./harbor-day.webp");
+    --haze: #f1fdff73;
+    --mist: #e7f8ff2b;
+    background-image:
+      radial-gradient(ellipse 25% 29% at 7% 76%, var(--haze), transparent),
+      linear-gradient(transparent 26%, var(--mist) 75%, transparent),
+      var(--harbor);
+    background-size: calc(2 * var(--scene-height)) var(--scene-height);
+    background-position: left bottom;
+    /* Keep the pixels square and the hat below the fade even with only 80px of room. */
+    --fade: min(38%, 100% - 17cqw);
+    mask:
+      url("./harbor-fade.svg") left top / auto var(--fade) repeat-x,
+      linear-gradient(transparent calc(var(--fade) - 2px), #000 0);
+  }
+  @media (prefers-color-scheme: dark) {
+    .sidebar-harbor::after {
+      --harbor: url("./harbor-night.webp");
+      --haze: #8cbaee3d;
+      --mist: #86afff17;
+    }
+  }
+}

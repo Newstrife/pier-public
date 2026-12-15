@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskWaitingOption } from "@pier/shared/protocol";
 
-import { offeredOptions, optionLabel } from "./waitingOptions.ts";
+import { foldsOnPhone, offeredOptions, optionLabel } from "./waitingOptions.ts";
 
 const merge: TaskWaitingOption[] = [
   { text: "Not yet", decision: "declined" },
@@ -25,5 +25,16 @@ describe("the ready answers offered with a question", () => {
     expect(shown.map(optionLabel)).toEqual(["Approve: Merge now", "Decline: Not yet"]);
     expect(optionLabel({ text: "A first" })).toBe("Answer: A first");
     expect(optionLabel({ text: "Deploy now", detail: "Also restarts production" })).toBe("Answer: Deploy now (Also restarts production)");
+  });
+
+  it("fold on a phone when the request is long, asks several questions, or offers more than a few lines of answers", () => {
+    const short = { long: false, questions: 0 };
+    expect(foldsOnPhone({ ...short, options: merge })).toBe(false);
+    expect(foldsOnPhone({ ...short, options: [] })).toBe(false);
+    expect(foldsOnPhone({ ...short, options: [{ text: "A" }, { text: "B" }, { text: "C" }] })).toBe(false);
+    expect(foldsOnPhone({ ...short, options: [{ text: "A" }, { text: "B" }, { text: "C" }, { text: "D" }] })).toBe(true);
+    expect(foldsOnPhone({ ...short, options: [{ text: "Deploy now", detail: "Also restarts production" }] })).toBe(true);
+    expect(foldsOnPhone({ long: true, questions: 0, options: merge })).toBe(true);
+    expect(foldsOnPhone({ long: false, questions: 1, options: [] })).toBe(true);
   });
 });

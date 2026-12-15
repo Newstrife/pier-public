@@ -169,7 +169,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     try {
       await signIn(page);
       await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
-      const list = page.locator("#manage-computers");
+      const list = page.locator("#manage-computers .computer-cards");
       const panel = page.locator("[data-side-pane]");
       const active = list.getByRole("button", { name: `Details of @${adminAgent.handle}, 1 at work` });
       await active.click();
@@ -178,7 +178,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await expect.poll(() => page.evaluate("document.activeElement?.getAttribute('aria-label')"))
         .toBe(`Details of @${adminAgent.handle}, 1 at work`);
 
-      const computer = list.locator("li").filter({ has: page.getByRole("button", { name: /, 1 at work$/ }) });
+      const computer = list.locator("li.computer-card").filter({ has: page.getByRole("button", { name: /, 1 at work$/ }) });
       await computer.getByRole("button", { name: /^Details of [^@]/ }).click();
       const slots = panel.locator('input[aria-label^="Task slots per runtime on "]');
       await slots.waitFor();
@@ -200,6 +200,34 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await panel.getByRole("link", { name: "Back to Manage" }).click();
       await list.waitFor();
       expect(page.url()).toBe(`${server.url}/#/manage`);
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
+  it("gives each computer one card with its runtimes and agents, and opens either from it (T-708, T-744)", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      const section = page.locator("section#manage-computers");
+      const panel = page.locator("[data-side-pane]");
+      const atWork = section.getByRole("button", { name: `Details of @${adminAgent.handle}, 1 at work` });
+      await atWork.waitFor();
+      // Said once: the map above the list is gone, and each computer has one card and one details button.
+      expect(await atWork.count()).toBe(1);
+      expect(await section.locator(".computer-map, .comparison").count()).toBe(0);
+      const cards = section.locator("li.computer-card");
+      expect(await section.locator('button[aria-label^="Details of "]:not([aria-label^="Details of @"])').count()).toBe(await cards.count());
+      // WebKit gives lists without bullets no list roles, so the cards are found by their classes.
+      const computer = cards.filter({ has: page.getByRole("button", { name: `Details of @${adminAgent.handle}, 1 at work` }) });
+      expect(await computer.locator('ul[aria-label^="Agents on "]').count()).toBeGreaterThan(0);
+      await atWork.click();
+      await panel.getByRole("button", { name: `Close details of @${adminAgent.handle}` }).click();
+      await panel.waitFor({ state: "detached" });
+      await computer.getByRole("button", { name: /^Details of [^@]/ }).click();
+      await panel.locator('input[aria-label^="Task slots per runtime on "]').waitFor();
     } finally {
       await context.close();
     }
@@ -230,7 +258,8 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       const computersSection = page.locator("section#manage-computers");
       expect(await computersSection.locator('input[aria-label^="Task slots per runtime on "]').count()).toBe(0);
       expect(await computersSection.getByRole("button", { name: /^Pause / }).count()).toBe(0);
-      expect((await computersSection.textContent()) ?? "").toContain("Antigravity rate limited until");
+      // The limit sits on its own runtime's line of the card.
+      expect((await computersSection.getByRole("group", { name: "Antigravity" }).textContent()) ?? "").toContain("Rate limited until");
 
       await page.getByRole("button", { name: "Add a computer" }).click();
       const addComputerForm = page.getByRole("form", { name: "Add a computer" });
@@ -272,17 +301,31 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await agentsSection.getByRole("button", { name: "Filter agents" }).click();
       expect(await agentsSection.getByRole("searchbox", { name: "Filter agents" }).count()).toBe(0);
 
-      // 3. Agents: compact rows fold description & joined channels until expanded; alert stays on first screen
+      // 3. Agents: each row says who the agent is and what it does; its one Edit control opens its channels and
+      // settings in a single panel (T-717). The alert stays on the first screen.
       const collapsedAgentsText = (await agentsSection.textContent()) ?? "";
-      expect(collapsedAgentsText).not.toContain("Pick Coordinator");
-      expect(collapsedAgentsText).not.toContain("Watches channels and compiles daily morning digests.");
+      expect(collapsedAgentsText).toContain("Pick Coordinator");
+      expect(collapsedAgentsText).toContain("Watches channels and compiles daily morning digests.");
       expect(collapsedAgentsText).toContain("Rate limited");
+      expect(await agentsSection.getByRole("link", { name: "Open details" }).count()).toBe(0);
+      expect(await agentsSection.locator('button[aria-label^="Details of @"]').count()).toBe(0);
 
-      await agentsSection.getByRole("button", { name: `Details of @${adminAgent.handle}` }).click();
-      const expandedAgentsText = (await agentsSection.textContent()) ?? "";
-      expect(expandedAgentsText).toContain("Pick Coordinator");
-      expect(expandedAgentsText).toContain("Watches channels and compiles daily morning digests.");
-      expect(expandedAgentsText).toContain("#dev");
+      await agentsSection.getByRole("button", { name: `Edit @${adminAgent.handle}` }).click();
+      const settings = agentsSection.getByRole("form", { name: `Settings of @${adminAgent.handle}` });
+      expect((await settings.textContent()) ?? "").toContain("#dev");
+      expect(await settings.getByRole("link", { name: "Open details" }).count()).toBe(1);
+      expect(await settings.locator('[aria-label^="Computer of @"]').count()).toBe(1);
+      await settings.locator(`[aria-label^="Computer of @"]`).press("Escape");
+      expect(await settings.count()).toBe(0);
+
+      // What it is for, saved with its settings, shows in its row at once (T-746).
+      await agentsSection.getByRole("button", { name: `Edit @${adminAgent.handle}` }).click();
+      await settings.getByRole("textbox", { name: `Description of @${adminAgent.handle}` }).fill("  Keeps the release log.\nAnd checks it.  ");
+      await settings.getByRole("button", { name: "Save" }).click();
+      await expect.poll(async () => settings.count(), { timeout: 5_000 }).toBe(0);
+      await expect
+        .poll(async () => (await agentsSection.textContent()) ?? "", { timeout: 5_000 })
+        .toContain("Keeps the release log.");
 
       await page.getByRole("button", { name: "Add an agent" }).click();
       const addAgentForm = page.getByRole("form", { name: "Add an agent" });
@@ -462,7 +505,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await assertMobileFit("Computer details on 375px");
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Add an agent" }).click();
-      await page.locator('section#manage-agents button[aria-label^="Details of "]').first().click();
+      await page.locator('section#manage-agents button[aria-label^="Edit @"]').first().click();
       await page.getByRole("button", { name: "New channel" }).click();
       await channelRowToggle.click();
       await assertMobileFit("Manage with all forms & folded details expanded on 375px");
@@ -706,7 +749,8 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await expect.poll(() => page.evaluate("(window.__pierManageTestSockets ?? []).some((ws) => ws.readyState === WebSocket.OPEN)")).toBe(true);
 
       const computersSection = page.locator("section#manage-computers");
-      await computersSection.getByText("4% left", { exact: false }).waitFor();
+      // The quota column, not the chip at the top of the card that repeats a low quota.
+      await computersSection.getByText("Weekly quota 4% left").waitFor();
       expect(usageReads).toEqual([]);
       await computersSection.getByRole("button", { name: "Account limits on workstation-local" }).click();
       const pane = page.locator("[data-side-pane]");
@@ -810,6 +854,16 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await card.getByText("27%").waitFor();
       // Nothing is asked of the computer until the owner asks.
       expect(asked).toEqual([]);
+      // What it depends on and does is folded away, and shown when asked for without asking the computer (T-709).
+      const howItWorks = card.getByRole("button", { name: "How this works" });
+      expect(await howItWorks.getAttribute("aria-expanded")).toBe("false");
+      await howItWorks.click();
+      expect(await card.getByRole("link", { name: "magpie" }).getAttribute("href")).toBe("https://github.com/yetone/magpie");
+      expect(await card.getByRole("link", { name: "Setup guide" }).getAttribute("href")).toMatch(/docs\/running-agents\.md#switching-accounts-with-magpie$/);
+      await card.getByText("magpie accounts switch claude <account>").waitFor();
+      await howItWorks.click();
+      await expect.poll(() => card.getByRole("link", { name: "Setup guide" }).count()).toBe(0);
+      expect(asked).toEqual([]);
 
       await card.getByRole("button", { name: "Switch account" }).click();
       const list = card.getByRole("region", { name: "Claude Code accounts" });
@@ -827,6 +881,85 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       // What was read of the old account is not shown again: the card reads the new one.
       await card.getByText("17%").waitFor();
       await card.getByText("ada@keel.example", { exact: true }).waitFor();
+    } finally {
+      // A list the page asked for as the test ended may still be in the handlers above.
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  }, 60_000);
+
+  it("offers the same switch on a computer's Codex card, in Codex's words, and drops an attempt to spend the old account's reset (T-749)", async ({
+    web: { browser, server, signIn },
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    const accounts = [
+      { id: "ada@example.com", email: "ada@example.com", plan: "pro", active: true },
+      { id: "bob@example.com", email: "bob@example.com", plan: "plus", active: false },
+    ];
+    const asked: string[] = [];
+    let runnerId = "";
+    let switched = false;
+    await page.route((url) => url.pathname === "/api/runners", async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as { runners: Record<string, unknown>[] };
+      await route.fulfill({
+        response,
+        json: { ...json, runners: json.runners.map((runner) => ({ ...runner, online: true, accepts_work: true, runtimes: { codex: { status: "ok", models: [] } } })) },
+      });
+    });
+    await page.route((url) => url.pathname.includes("/runtime-usage/"), async (route) => {
+      runnerId = new URL(route.request().url()).pathname.split("/")[3] ?? "";
+      await route.fulfill({
+        json: {
+          runner_id: runnerId,
+          runtime: "codex",
+          read_at: new Date().toISOString(),
+          can_redeem: false,
+          usage: { status: "available", account: switched ? "bob@example.com" : "ada@example.com", rate_limited: false, windows: [{ label: "Codex · 1 week", used_ratio: switched ? 0.04 : 1 }] },
+        },
+      });
+    });
+    await page.route((url) => url.pathname.includes("/runtime-accounts/"), async (route) => {
+      const request = route.request();
+      asked.push(`${request.method()} ${new URL(request.url()).pathname.split("/").slice(4).join("/")} ${request.postData() ?? ""}`.trim());
+      if (request.method() === "POST") switched = true;
+      await route.fulfill({
+        json: switched
+          ? { runner_id: runnerId, runtime: "codex", outcome: "switched", accounts: accounts.map((each) => ({ ...each, active: each.email === "bob@example.com" })), message: "Codex is signed in to this account now." }
+          : { runner_id: runnerId, runtime: "codex", outcome: "listed", accounts },
+      });
+    });
+
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await page.locator("section#manage-computers").getByRole("button", { name: "Account limits on workstation-local" }).click();
+      const card = page.locator("[data-side-pane]").getByRole("article", { name: "Codex usage" });
+      await card.getByText("100%").waitFor();
+      // An attempt to spend a reset of the account in use, whose outcome this tab did not see.
+      const pendingKey = `pier.limitReset.${runnerId}.codex`;
+      await page.evaluate((key) => sessionStorage.setItem(key, "11111111-1111-4111-8111-111111111111"), pendingKey);
+
+      await card.getByRole("button", { name: "How this works" }).click();
+      await card.getByText("magpie accounts codex --json").waitFor();
+      await card.getByText("magpie accounts switch codex <account>").waitFor();
+      await card.getByText("codex app-server").waitFor();
+      await card.getByText("magpie accounts add codex").waitFor();
+      expect(asked).toEqual([]);
+
+      await card.getByRole("button", { name: "Switch account" }).click();
+      const list = card.getByRole("region", { name: "Codex accounts" });
+      await list.getByText("bob@example.com").waitFor();
+      expect(asked).toEqual(["GET runtime-accounts/codex"]);
+      await list.getByRole("button", { name: "Use" }).click();
+      await list.getByText(/Every Codex agent on this computer starts its next session on it/).waitFor();
+      await list.getByRole("button", { name: "Switch", exact: true }).click();
+      await list.getByText("Codex is signed in to this account now.").waitFor();
+      expect(asked.at(-1)).toBe('POST runtime-accounts/codex/switch {"account":"bob@example.com"}');
+      await card.getByText("4%").waitFor();
+      // It is not tried again on the new account.
+      expect(await page.evaluate((key) => sessionStorage.getItem(key), pendingKey)).toBeNull();
     } finally {
       await context.close();
     }

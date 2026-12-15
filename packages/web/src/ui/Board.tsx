@@ -466,7 +466,7 @@ export function Board({ taskRef, outcome }: { readonly taskRef?: string | undefi
               <BoardViewSwitch current="board" />
               <BoardHeaderActions
                 focus={outcome === undefined ? effectiveFocus : "all"}
-                waitingCount={waitingOnMe.length}
+                waitingCount={waitingOnMe.filter((task) => task.waiting_later_until == null).length}
                 undeployedCount={
                   undeployedTasks.length > 0 ? `${undeployedTasks.length}${undeployed.data?.truncated === true ? "+" : ""}` : ""
                 }
@@ -541,7 +541,7 @@ export function Board({ taskRef, outcome }: { readonly taskRef?: string | undefi
               <div data-board-outcome={outcome} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pb-2 text-xs text-ink-600 sm:px-4 dark:text-ink-300">
                 <span className="text-sm text-ink-800 dark:text-ink-100">{outcomeProgress === undefined ? "Loading…" : outcomeLine(outcomeProgress)}</span>
                 <a href={hashForDoc(outcome)} className="underline underline-offset-2">Open {outcome}</a>
-                <a href={hashForDocLinks(outcome)} className="underline underline-offset-2">Links</a>
+                <a href={hashForDocLinks(outcome)} className="underline underline-offset-2">Map</a>
                 <button type="button" className="underline underline-offset-2" onClick={() => chooseOutcome("all")}>Show all work</button>
               </div>
             )}

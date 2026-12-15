@@ -11,7 +11,7 @@ allowBuilds:
 # pnpm holds back versions published in the last day. Pier pins this exact
 # version on purpose (docs/SUBSTRATE_AND_STACK.md §1.2).
 minimumReleaseAgeExclude:
-  - '@botiverse/oar@0.151.0 || 0.151.0'
+  - '@botiverse/oar@0.154.0 || 0.154.0'
 
 # @botiverse/oar declares three optional dependencies. Pier never loads
 # Bottega, so it is removed: `ignoredOptionalDependencies` has no effect on

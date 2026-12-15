@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RunnerDto } from "@pier/shared/protocol";
 
-import { effortAfterModelChange, effortChoices, modelChoices } from "./modelChoices.ts";
+import { effortAfterModelChange, effortChoices, modelChoices, modelLabel } from "./modelChoices.ts";
 
 const runner = (runtimes: RunnerDto["runtimes"]): RunnerDto => ({
   id: "r1",
@@ -64,5 +64,23 @@ describe("an agent's model and effort", () => {
     expect(modelChoices(runner(null), "codex", null).note).toBe("Its models are listed once the daemon on air connects.");
     expect(modelChoices(air, "antigravity", null).note).toBe("air did not say.");
     expect(modelChoices(undefined, "codex", null).note).toBe("Pick a computer to see its models.");
+  });
+});
+
+describe("an agent's model in a list", () => {
+  it("is named as its edit form names it", () => {
+    for (const model of [null, "gpt-6.2-sol", "gpt-6.2-astra"]) {
+      const inForm = modelChoices(air, "codex", model).options.find((option) => option.value === model)?.label;
+      expect(modelLabel(air, "codex", model)).toBe(inForm);
+    }
+    expect(modelLabel(air, "codex", null)).toBe("Default (GPT-6.2 Sol)");
+    expect(modelLabel(air, "codex", "gpt-6.2-sol")).toBe("GPT-6.2 Sol");
+  });
+
+  it("is its id, or says it is the default, when the computer does not list it", () => {
+    expect(modelLabel(air, "codex", "gone-model")).toBe("gone-model");
+    expect(modelLabel(air, "claude", "fable")).toBe("fable");
+    expect(modelLabel(air, "claude", null)).toBe("Default model");
+    expect(modelLabel(undefined, "codex", null)).toBe("Default model");
   });
 });

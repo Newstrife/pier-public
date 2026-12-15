@@ -17,7 +17,10 @@ const TEMPLATE = readFileSync(new URL("./install.sh", import.meta.url), "utf8");
 /** Why the script cannot install from this server, or undefined when it can. Said by the script before it changes anything. */
 export function installUnavailable(target: RunnerPackage | undefined): string | undefined {
   if (target === undefined) {
-    return "This Pier server offers no runner package. Run the daemon from a copy of the Pier repository instead: see Quick start in its README.";
+    return (
+      "This Pier server offers no runner package. Build its image with docker compose up --build, which adds one, or run the daemon " +
+      "from a copy of the Pier repository: see Running a computer from a checkout, in its computers.md."
+    );
   }
   if (!target.metadata.installScript) {
     return (

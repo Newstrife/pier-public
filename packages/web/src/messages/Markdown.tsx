@@ -17,7 +17,7 @@ import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
 import { autolinkEnd } from "./autolinkEnd.ts";
 import { codeBlockInfo, isLongHash } from "./codeBlock.ts";
-import { diagramSource } from "./diagram.ts";
+import { diagramSource, type MarkdownNode } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
 import { everyoneMentionTitle, pierRefs, pierRefTag, type EveryoneMention, type MentionedActor } from "./pierRefs.ts";
@@ -70,6 +70,12 @@ export interface DocReadingOptions {
   readonly highlightedHeadingSlug?: string | undefined;
   onCopySectionLink(heading: DocHeading): void;
   onSelectComment(commentNumber: number): void;
+  /**
+   * A block of code shown as something else in a Doc's body, or undefined to show `code` (`html` blocks, T-692;
+   * `pier-view` blocks, T-705; see `richBlockFor`). Given by the Doc's page, so what draws it is loaded
+   * with that page, not with every message.
+   */
+  richBlock(node: MarkdownNode | undefined, code: ReactNode): ReactNode | undefined;
 }
 
 const DocReadingContext = createContext<DocReadingOptions | undefined>(undefined);
@@ -215,7 +221,8 @@ function DocPreBlock({
     const source = diagramSource(node);
     if (source !== undefined) return <Diagram key={source} source={source} />;
     const code = codeBlockInfo(node);
-    return code === undefined ? <pre>{children}</pre> : <CodeBlock info={code}>{children}</CodeBlock>;
+    const shown = code === undefined ? <pre>{children}</pre> : <CodeBlock info={code}>{children}</CodeBlock>;
+    return docReading?.richBlock(node, shown) ?? shown;
   })();
   if (block === undefined) return rendered;
   return (

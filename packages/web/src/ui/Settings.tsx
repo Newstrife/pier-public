@@ -14,6 +14,7 @@ import { reportFailure, toasts } from "./kit.tsx";
 import { NOTE } from "./ManageShared.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
+import { getTheme, setTheme, subscribeTheme, THEMES, type Theme } from "../theme.ts";
 import { formatFullDateTime } from "../time.ts";
 import { DisplayTimeZoneSection } from "./TimeZoneSettings.tsx";
 
@@ -44,6 +45,7 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
           <section aria-labelledby="settings-device">
             <h2 className={TITLE} id="settings-device">This device</h2>
             <div className={GROUP}>
+              <ThemeSetting />
               <DisplayTimeZoneSection />
               <DeviceNotifications state={notifications} />
               <StartupTiming />
@@ -58,6 +60,37 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
         </div>
       </div>
     </>
+  );
+}
+
+function ThemeSetting() {
+  const theme = useSyncExternalStore(subscribeTheme, getTheme);
+  return (
+    <div className={ROW}>
+      <div>
+        <h3 id="theme-label" className="font-semibold">Theme</h3>
+        <p className={FIELD_HELP}>Both themes follow your device’s light or dark mode.</p>
+      </div>
+      <div role="radiogroup" aria-labelledby="theme-label" className="grid w-full grid-cols-2 gap-2 sm:w-72">
+        {(Object.keys(THEMES) as Theme[]).map((value) => (
+          <label
+            key={value}
+            className="flex min-h-10 cursor-pointer items-center justify-center gap-1 rounded-lg border border-ink-200 bg-white px-1 text-[13px] min-[360px]:gap-2 font-medium hover:border-ink-400 has-checked:border-ink-700 has-checked:font-semibold has-checked:ring-1 has-checked:ring-ink-700 dark:border-ink-700 dark:bg-ink-950 dark:hover:border-ink-400 dark:has-checked:border-ink-200 dark:has-checked:ring-ink-200"
+          >
+            <input
+              type="radio"
+              name="theme"
+              value={value}
+              checked={theme === value}
+              onChange={() => setTheme(value)}
+              className="size-3.5 shrink-0 accent-ink-900 dark:accent-ink-100"
+            />
+            <span aria-hidden="true" className="theme-sample" data-sample={value} />
+            {THEMES[value]}
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -96,7 +129,9 @@ function StartupTiming() {
 function DeviceNotifications({ state }: { readonly state: DeviceNotificationsState }) {
   const { canSend } = useSession();
   const { resetDraft } = state;
-  useEffect(() => resetDraft(), [resetDraft]);
+  // An unsaved preview is dropped on leaving Settings, not on arriving: a reset on arrival runs after the page is
+  // drawn and undid a choice made at once (T-754).
+  useEffect(() => resetDraft, [resetDraft]);
   return (
     <>
       <div className={ROW}>

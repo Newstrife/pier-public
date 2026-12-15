@@ -85,6 +85,47 @@ describe("asking an owner to approve what the server is to do", () => {
   });
 });
 
+function describing() {
+  const sent: { path: string; body: unknown }[] = [];
+  const shown: string[] = [];
+  const client: Client = {
+    get: fail,
+    post: fail,
+    patch: fail,
+    delete: fail,
+    upload: fail,
+    download: fail,
+    put: <T>(path: string, body: unknown): Promise<T> => {
+      sent.push({ path, body });
+      const description = (body as { description: string | null }).description;
+      return Promise.resolve({ agent: { handle: "scout", description: description === null ? null : description.trim() } } as T);
+    },
+  };
+  return { sent, shown, context: { client, show: <T>(response: T, asText: (response: T) => string) => void shown.push(asText(response)) } };
+}
+
+describe("pier agents describe", () => {
+  it("sets it at once, and clears it only with --clear", async () => {
+    const { sent, shown, context } = describing();
+    await agentsCommand(context, ["describe", "@scout", "Runtime and wakes.\nAlso the daemon."]);
+    await agentsCommand(context, ["describe", "scout", "--clear"]);
+    expect(sent).toEqual([
+      { path: "/api/agents/scout/description", body: { description: "Runtime and wakes.\nAlso the daemon." } },
+      { path: "/api/agents/scout/description", body: { description: null } },
+    ]);
+    expect(shown).toEqual(["@scout is described as:\n  │ Runtime and wakes.\n  │ Also the daemon.", "@scout has no description now."]);
+  });
+
+  it("refuses blank text, so a file that read nothing does not wipe it, and text with --clear", async () => {
+    const { sent, context } = describing();
+    await expect(agentsCommand(context, ["describe", "@scout", "  "])).rejects.toThrow(UsageError);
+    await expect(agentsCommand(context, ["describe", "@scout"])).rejects.toThrow(UsageError);
+    await expect(agentsCommand(context, ["describe", "@scout", "text", "--clear"])).rejects.toThrow(UsageError);
+    await expect(agentsCommand(context, ["describe"])).rejects.toThrow(UsageError);
+    expect(sent).toEqual([]);
+  });
+});
+
 const machine = (id: string, name: string) => ({
   id,
   name,

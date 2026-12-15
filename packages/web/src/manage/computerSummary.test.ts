@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CachedRuntimeUsageDto, RunnerDto, RunDto, RuntimeUsageWindowDto } from "@pier/shared/protocol";
 import { buildComputerRuntimeSlots } from "../runs/slots.ts";
-import { activeAgents, agentChanges, comparisonRows, weeklyQuota } from "./computerSummary.ts";
+import { activeAgents, agentChanges, comparisonRows, computerAttention, quotaGap, weeklyQuota } from "./computerSummary.ts";
 
 const now = Date.parse("2026-12-12T18:00:00Z");
 const weekly = { label: "Weekly", used_ratio: 0.96, resets_at: "2026-12-12T20:00:00Z" };
@@ -52,6 +52,44 @@ describe("the computer comparison", () => {
     expect(comparisonRows(missing, groups, [], now)[1]?.slots).toBeUndefined();
     const pi = buildComputerRuntimeSlots({ runner, runs: [run("pi", true)] });
     expect(comparisonRows(runner, pi, [], now).map((row) => row.runtime)).toContain("pi");
+  });
+
+  it("says why a runtime shows no weekly quota and marks old readings", () => {
+    expect(quotaGap(undefined, now)).toBe("Not read yet");
+    expect(quotaGap(snapshot(weekly), now)).toBeUndefined();
+    expect(quotaGap(snapshot({ ...weekly, duration_ms: 18_000_000 }), now)).toBe("No weekly limit");
+    expect(quotaGap(snapshot(weekly), Date.parse(weekly.resets_at))).toBe("Reset since read");
+    const rows = comparisonRows(runner, [], [snapshot(weekly)], now);
+    expect(rows.find((row) => row.runtime === "claude")).toMatchObject({ gap: undefined, stale: false });
+    expect(rows.find((row) => row.runtime === "codex")).toMatchObject({ gap: "Not read yet", stale: false, age: undefined });
+    const old = comparisonRows(runner, [], [{ ...snapshot(weekly), read_at: "2026-12-11T05:00:00Z" }], now);
+    expect(old.find((row) => row.runtime === "claude")).toMatchObject({ stale: true, age: "1d 13h ago" });
+  });
+
+  it("puts what needs a hand first: quota used up, then running low, then the daemon", () => {
+    const full = { remaining: "0%", level: "full" as const, reset: "4d 16h", resetAt: undefined };
+    const high = { remaining: "8%", level: "high" as const, reset: "2h", resetAt: undefined };
+    const normal = { remaining: "83%", level: "normal" as const, reset: "14h", resetAt: undefined };
+    const rows = [
+      { runtime: "claude", label: "Claude", quota: high },
+      { runtime: "codex", label: "Codex", quota: full },
+      { runtime: "pi", label: "Pi", quota: normal },
+      { runtime: "kimi", label: "Kimi", quota: undefined },
+    ];
+    const disk = { kind: "disk" as const, low: true, usedRatio: 0.934, title: "The disk" };
+    const memory = { kind: "memory" as const, low: false, usedRatio: 0.5, title: "Memory" };
+    const items = computerAttention({ online: true, rows, machine: [memory, disk], daemonChanges: 12 });
+    expect(items.map((item) => [item.text, item.tone])).toEqual([
+      ["Codex weekly quota used up", "rose"],
+      ["Claude 8% left this week", "amber"],
+      ["Disk 93% full", "amber"],
+      ["Daemon out of date", "neutral"],
+    ]);
+    expect(items[0]?.title).toBe("Resets in 4d 16h");
+    expect(computerAttention({ online: true, rows: [{ ...rows[0]!, quota: { ...high, reset: "—" } }], machine: [], daemonChanges: 0 })[0]?.title).toBeUndefined();
+    expect(items.at(-1)?.title).toBe("12 agent changes since it was built: run pier daemon upgrade on it.");
+    expect(computerAttention({ online: false, rows, machine: [disk], daemonChanges: 1 })).toEqual([]);
+    expect(computerAttention({ online: true, rows: [], machine: [memory], daemonChanges: 0 })).toEqual([]);
   });
 
   it("needs a continuous changelog from this deployment to call the daemon older", () => {

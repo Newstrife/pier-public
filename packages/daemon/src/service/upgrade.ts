@@ -50,10 +50,25 @@ export type PauseAnswer =
   /** The server is older than pauses: it cannot hold the runner while it changes version. */
   | { readonly kind: "unsupported" };
 
+/** The server's answer to announcing, under this upgrade's pause, that busy Task Runs are stopped after a while (T-737). */
+export type AnnounceAnswer =
+  | { readonly kind: "announced"; readonly interrupt_at: string; readonly announced: readonly string[]; readonly blocking: readonly string[] }
+  | { readonly kind: "not_paused" | "no_report" | "unsupported" };
+
+/** The server's answer to stopping what was announced and is due: all of it, or nothing and what blocks. */
+export type InterruptAnswer =
+  | { readonly kind: "interrupted"; readonly stopped: readonly string[] }
+  | { readonly kind: "blocked"; readonly blocking: readonly string[] }
+  | { readonly kind: "not_paused" | "no_report" | "unsupported" };
+
 export interface UpgradePorts {
   /** What the server knows of this runner now. */
   describe(): Promise<RunnerSelfResponse>;
   pause(id: string, reason: string): Promise<PauseAnswer>;
+  /** Asks the server to announce that what keeps the daemon busy is stopped after `minutes`. */
+  announce(id: string, minutes: number): Promise<AnnounceAnswer>;
+  /** Asks the server to stop what was announced and is due. */
+  interrupt(id: string): Promise<InterruptAnswer>;
   /** Lifts this upgrade's pause; nothing when it is gone already. */
   resume(id: string): Promise<void>;
   /** Fetches the package to install, checks it, and installs it into a version directory; returns that directory. */
@@ -98,6 +113,11 @@ export interface UpgradeLimits {
   /** How long a daemon that writes no drain record must look quiet from the server before it counts as quiet. */
   readonly quietFromServerMs: number;
   readonly pollMs: number;
+  /**
+   * `--interrupt-after`: how long busy Task Runs are given, once announced, before the server is asked to stop them
+   * (T-737). Absent: nothing is stopped, and the upgrade waits as long as `waitMs`.
+   */
+  readonly interruptAfterMs?: number | undefined;
 }
 
 export const UPGRADE_LIMITS: UpgradeLimits = {
@@ -202,6 +222,7 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
 
   const pauseId = `upgrade-${randomUUID()}`;
   let paused: PauseAnswer;
+  const pausedAt = clock.now();
   try {
     paused = await ports.pause(pauseId, `Changing to ${report.version}`);
   } catch (error) {
@@ -265,6 +286,7 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
   try {
     // --- 3. The old version comes to rest and, when it can, stops its Runs while it is still connected. ---
     print(`Paused this computer on the server; waiting for its daemon to finish what it is doing (at most ${Math.round(limits.waitMs / 60_000)} minutes).`);
+    const interruption = limits.interruptAfterMs === undefined ? undefined : interruptAfter(ports, pauseId, limits.interruptAfterMs);
     const waitUntil = clock.now() + limits.waitMs;
     let quietFromServerSince: number | undefined;
     let lastBusy: string[] = [];
@@ -302,6 +324,7 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
           quietFromServerSince = undefined;
         }
       }
+      if (interruption !== undefined && seen !== undefined && seen.runner.online) await interruption.step();
       if (clock.now() >= waitUntil) {
         const away = gone === undefined || gone.runner.online ? [] : [`the daemon has not been connected since ${new Date(offlineSince ?? clock.now()).toISOString()}`];
         const unanswered = gone === undefined ? ["the server did not answer"] : ["the daemon said nothing of how it stands"];
@@ -402,14 +425,20 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
       print(`The pause was lifted by ${seen.runner.pause === null ? "someone" : `pause ${seen.runner.pause.id}`} meanwhile; ${report.version} runs.`);
       return { kind: "upgraded", from, to: report.version };
     }
-    if (await liftPause(ports, pauseId, limits)) return { kind: "upgraded", from, to: report.version };
+    if (await liftPause(ports, pauseId, limits)) {
+      print(`The computer took no work for ${lasted(clock.now() - pausedAt)}.`);
+      return { kind: "upgraded", from, to: report.version };
+    }
     print(stillPaused.replace("the old daemon runs again and it", "it"));
     return { kind: "upgraded", from, to: report.version, stillPaused: pauseId };
   } catch (error) {
     if (!stopped) {
       if (error instanceof Stop) {
         // Lifted by someone else: there is nothing of ours to lift.
-        if (error.outcome.kind === "pause_lifted" || (await liftPause(ports, pauseId, limits))) return error.outcome;
+        if (error.outcome.kind === "pause_lifted" || (await liftPause(ports, pauseId, limits))) {
+          if (error.outcome.kind !== "pause_lifted") print(`The computer took no work for ${lasted(clock.now() - pausedAt)}.`);
+          return error.outcome;
+        }
         print(stillPaused.replace("the old daemon runs again and it", "it"));
         return { ...error.outcome, stillPaused: pauseId } as UpgradeOutcome;
       }
@@ -499,6 +528,65 @@ async function startWhereNothingRuns(
   }
   await undo();
   return { kind: "refused", reason: `${report.version} did not connect within ${Math.round(limits.connectMs / 1_000)} seconds, so it was stopped again; look at pier daemon logs` };
+}
+
+/** `4 min 05 s`. */
+const lasted = (ms: number): string => {
+  const seconds = Math.max(0, Math.round(ms / 1_000));
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`;
+};
+
+/**
+ * `--interrupt-after`, one step per poll of the wait (T-737): each poll has the server announce, in each busy Task's
+ * workroom, that its Run is stopped after `afterMs`. It says so once per Run and keeps the first time, so a Run that
+ * becomes busy in a Task later (one answering a side question at first, say) is announced then, with a time of its own.
+ * Once the first of those times has come, it also asks the server to stop them, each poll while something it cannot
+ * stop, or a Run not yet due, still blocks. Once the server answered that it stopped them, nothing more is asked. An
+ * answer that is lost may have stopped them all the same: the server ends each Run once, and says so in its Task,
+ * whether or not this command heard it.
+ */
+function interruptAfter(ports: UpgradePorts, pauseId: string, afterMs: number): { step(): Promise<void> } {
+  const { clock, print } = ports;
+  const minutes = afterMs / 60_000;
+  let dueAt: number | undefined;
+  let done = false;
+  let lastAnnounced = "";
+  let lastBlocking = "";
+  return {
+    async step() {
+      if (done) return;
+      const told = await ports.announce(pauseId, minutes).catch(() => undefined);
+      if (told?.kind === "unsupported") {
+        print("The server cannot stop busy Runs for an upgrade: waiting for them as without --interrupt-after.");
+        done = true;
+        return;
+      }
+      if (told?.kind === "announced") {
+        dueAt ??= clock.now() + afterMs;
+        const text = told.announced.toSorted().join(" ");
+        if (text !== lastAnnounced) {
+          print(`Announced in ${told.announced.length} Task(s): what is still busy when its time comes, from ${told.interrupt_at.slice(11, 16)} UTC, is stopped then.`);
+          if (told.blocking.length > 0) print(`Not to be stopped, and waited for:\n  ${told.blocking.join("\n  ")}`);
+        }
+        lastAnnounced = text;
+      }
+      if (dueAt === undefined || clock.now() < dueAt) return;
+      const answer = await ports.interrupt(pauseId).catch((error: unknown) => {
+        print(`Asking the server to stop what is due failed (${error instanceof Error ? error.message : String(error)}); it may have stopped them all the same, and is asked again.`);
+        return undefined;
+      });
+      if (answer?.kind === "interrupted") {
+        print(answer.stopped.length === 0 ? "Nothing was left to stop." : `Stopped ${answer.stopped.length} Run(s); each is told in its Task, and taken up again once the computer takes work.`);
+        done = true;
+      } else if (answer?.kind === "blocked") {
+        const text = answer.blocking.join("\n  ");
+        if (text !== lastBlocking) print(`Nothing stopped yet, while these keep the computer busy:\n  ${text}`);
+        lastBlocking = text;
+      } else if (answer?.kind === "unsupported") {
+        done = true;
+      }
+    },
+  };
 }
 
 /** Whether the server's last `runner:ready` came after `baseline`. */

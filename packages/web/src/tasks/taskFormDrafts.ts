@@ -18,7 +18,8 @@ import {
   type HomeFilterValue,
 } from "./board.ts";
 
-export type TaskReplyChoice = "answer" | "approve" | "decline";
+/** `discuss`: the owner answers a request for approval in words, to talk it over first; it approves nothing (T-695). */
+export type TaskReplyChoice = "answer" | "approve" | "decline" | "discuss";
 
 export interface TaskFormDraft {
   readonly decision?: { readonly choice: TaskReplyChoice; readonly request: string | null } | undefined;
@@ -64,7 +65,7 @@ export function clearPersistedTaskFormDrafts(
 }
 
 const isReplyChoice = (value: unknown): value is TaskReplyChoice =>
-  value === "answer" || value === "approve" || value === "decline";
+  value === "answer" || value === "approve" || value === "decline" || value === "discuss";
 
 const isTaskStatus = (value: unknown): value is TaskStatus =>
   value === "backlog" ||

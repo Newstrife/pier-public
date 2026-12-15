@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { MessageDto, TaskDto } from "@pier/shared/protocol";
+import { readDiscussed, type MessageDto, type TaskDto } from "@pier/shared/protocol";
 
 import { and, eq, like, or } from "drizzle-orm";
 
@@ -582,6 +582,47 @@ describe("whom a Task waits for, and approving or declining it", () => {
       .where(and(eq(messages.conversationId, task.workroom_conversation_id), or(like(messages.content, "approved%"), like(messages.content, "declined%"))));
     expect(metadata.map((row) => row.metadata)).toEqual([{ wakes_assignee: true }, { wakes_assignee: true }, { wakes_assignee: true }]);
   });
+
+  it("is answered in words by the owner to discuss it first: nothing approved, no decision, and only the request named", async () => {
+    const { owner, agent } = await seed();
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const request = "Merge PR #12 and deploy?\nIt adds a migration.";
+    const asked = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: request });
+    const answer = (caller: Caller, body: Record<string, unknown>) =>
+      api.answerTask(caller, task.ref, { answer: "Why a migration? Let's talk first.", ...body }).then((each) => [each.status, each.error?.code]);
+
+    // A plain message in the workroom first is a follow-up question: the Task still waits for the owner.
+    expect((await api.send(owner, task.ref, "Hmm, what does the migration change?")).status).toBe(201);
+    expect((await api.task(owner, task.ref)).body.task.status).toBe("waiting");
+    // Only the owner, only naming the request: an answer written for an earlier question never withdraws it.
+    expect(await answer(agent, { waiting_event_id: asked.waiting_event_id })).toEqual([403, "FORBIDDEN"]);
+    expect(await answer(owner, {})).toEqual([409, "TASK_CONFLICT"]);
+    // Asked again with the same words after a change of state, the old card's answer is refused.
+    await change(agent, task.ref, { status: "in_progress" });
+    const again = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: request });
+    expect(again.waiting_event_id).not.toBe(asked.waiting_event_id);
+    expect(await answer(owner, { waiting_event_id: asked.waiting_event_id })).toEqual([409, "TASK_CONFLICT"]);
+
+    const discussed = await api.answerTask(owner, task.ref, { answer: "Why a migration? Let's talk first.", waiting_event_id: again.waiting_event_id });
+    expect(discussed.status).toBe(200);
+    expect(discussed.body.task).toMatchObject({ status: "in_progress", waiting_on: null, waiting_note: null, decisions: [] });
+    const workroom = await messagesOf(database.db, task.workroom_conversation_id);
+    const [{ seq: requestSeq } = { seq: 0 }] = await database.db.select({ seq: messages.convSeq }).from(messages).where(eq(messages.id, again.waiting_event_id!));
+    const said = workroom.at(-1)!.content;
+    expect(said).toBe(
+      `answered: Why a migration? Let's talk first.\n\nNot approved: the owner wants to discuss ${task.ref}:${requestSeq} first ("Merge PR #12 and deploy?"). Reply here, and ask for approval again if it is still needed.; waiting → in progress`,
+    );
+    expect(readDiscussed(said.slice("answered: ".length, -"; waiting → in progress".length))).toEqual({
+      words: "Why a migration? Let's talk first.",
+      request: `${task.ref}:${requestSeq}`,
+    });
+    const [wakes] = await database.db.select({ metadata: messages.metadata }).from(messages).where(eq(messages.content, said));
+    expect(wakes?.metadata).toEqual({ wakes_assignee: true });
+    // Nothing waits any more: neither approving nor answering again finds a request.
+    expect((await api.decideTask(owner, task.ref, "approve", { waiting_event_id: again.waiting_event_id })).status).toBe(409);
+    expect(await answer(owner, { waiting_event_id: again.waiting_event_id })).toEqual([409, "TASK_CONFLICT"]);
+  });
 });
 
 const offering = (waitingOn: string, options: unknown) => ({ status: "waiting", waiting_on: waitingOn, waiting_note: "Well?", waiting_options: options });
@@ -669,6 +710,48 @@ describe("ready answers offered with what a Task waits for", () => {
     expect((await change(agent, task.ref, offering("approval", [merge[0]]))).waiting_options).toEqual([merge[0]]);
     // Asked for an answer instead, the approval's options go.
     expect((await change(agent, task.ref, { waiting_on: "answer" })).waiting_options).toEqual([]);
+  });
+});
+
+describe("a question listing answers to pick from, with no buttons (T-697)", () => {
+  const listed = "Which layout? 回 A、B 或 C";
+  const listing = (body: Record<string, unknown> = {}) => ({ status: "waiting", waiting_on: "answer", waiting_note: listed, ...body });
+
+  it("is refused when a person is asked, with how to ask it with buttons, and the earlier question still stands", async () => {
+    const { owner, agent } = await seed();
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const earlier = await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "What is the ticket number?" });
+
+    // Asked of the owner by default, or by name.
+    const refusal = await api.updateTask(agent, task.ref, listing());
+    expect([refusal.status, refusal.error?.code]).toEqual([400, "INVALID_REQUEST"]);
+    expect(refusal.error?.message).toContain(`pier task block ${task.ref} --on answer`);
+    expect(await refused(agent, task.ref, listing({ waiting_for: owner.handle }))).toEqual([400, "INVALID_REQUEST"]);
+    const still = (await api.task(owner, task.ref)).body.task;
+    expect([still.status, still.waiting_note, still.waiting_event_id]).toEqual(["waiting", "What is the ticket number?", earlier.waiting_event_id]);
+    expect((await api.answerTask(owner, task.ref, { answer: "23109", waiting_event_id: earlier.waiting_event_id })).status).toBe(200);
+
+    // With buttons, or as an open question, it is asked.
+    const options = [{ text: "A" }, { text: "B" }, { text: "C" }];
+    expect((await change(agent, task.ref, listing({ waiting_options: options }))).waiting_options).toEqual(options);
+    const cards = [{ text: "Which layout?", options }];
+    expect((await change(agent, task.ref, listing({ waiting_note: "Two things", waiting_questions: cards }))).waiting_questions).toEqual(cards);
+    expect((await change(agent, task.ref, listing({ waiting_note: "合并后回 'merged'" }))).status).toBe("waiting");
+    // Renamed while it waits, the question stands and is not judged again.
+    expect((await change(owner, task.ref, { title: "Pick a layout" })).waiting_note).toBe("合并后回 'merged'");
+  });
+
+  it("is refused when the question moves from an agent to a person, and not refused when an agent is asked", async () => {
+    const { owner, agent } = await seed();
+    const reviewer = await inTx((tx) => createActor(tx, "agent"));
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const toAgent = await change(agent, task.ref, listing({ waiting_for: reviewer.handle }));
+    expect(toAgent.waiting_for_kind).toBe("agent");
+    expect(await refused(agent, task.ref, { status: "waiting", waiting_for: owner.handle })).toEqual([400, "INVALID_REQUEST"]);
+    // An approval has its own buttons, and is not judged.
+    expect((await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: listed })).waiting_on).toBe("approval");
   });
 });
 
@@ -1610,5 +1693,59 @@ describe("where a Task's code is worked on", () => {
     expect(await toSettle(workspace)).toHaveLength(1);
     expect(await settled(workspace, task, "removed")).toBe(task.workroom_conversation_id);
     expect(await shownWorkspaces(workspace.owner, task)).toEqual([]);
+  });
+});
+
+describe("a request asked as urgent (T-699)", () => {
+  const urgent = "Prod returns 500 for every sign-in until this merges";
+
+  it("is kept with the event that asks it, said in it, and kept while the same request is asked again", async () => {
+    const { owner, agent } = await seed();
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const asked = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #9?", waiting_urgent: urgent });
+    expect(asked.waiting_urgent).toBe(urgent);
+    expect((await api.task(owner, task.ref)).body.task.waiting_urgent).toBe(urgent);
+    expect((await events(task)).at(-1)?.[1]).toContain(`May I merge PR #9?\n\nUrgent: ${urgent}`);
+
+    // The same request again is the same event, and so is a rename while it waits.
+    const again = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #9?", waiting_urgent: urgent });
+    expect([again.waiting_event_id, again.waiting_urgent]).toEqual([asked.waiting_event_id, urgent]);
+    const renamed = await change(owner, task.ref, { title: "Fix sign-in" });
+    expect([renamed.waiting_event_id, renamed.waiting_urgent]).toEqual([asked.waiting_event_id, urgent]);
+
+    // Asked anew without it, the request is ordinary, and a decision on the urgent card is refused.
+    const ordinary = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #10 instead?" });
+    expect(ordinary.waiting_event_id).not.toBe(asked.waiting_event_id);
+    expect(ordinary.waiting_urgent).toBeNull();
+    const stale = await api.decideTask(owner, task.ref, "approve", { waiting_event_id: asked.waiting_event_id });
+    expect([stale.status, stale.error?.code]).toEqual([409, "TASK_CONFLICT"]);
+
+    // Marking the same request urgent asks it anew; once answered, nothing is urgent.
+    const marked = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #10 instead?", waiting_urgent: urgent });
+    expect(marked.waiting_event_id).not.toBe(ordinary.waiting_event_id);
+    const approved = await api.decideTask(owner, task.ref, "approve", { waiting_event_id: marked.waiting_event_id });
+    expect([approved.status, approved.body.task?.waiting_urgent]).toEqual([200, null]);
+  });
+
+  it("is only for what a person is asked, in one line", async () => {
+    const { owner, agent } = await seed();
+    const other = await inTx((tx) => createActor(tx, "agent"));
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    expect(await refused(agent, task.ref, { status: "waiting", waiting_on: "external", waiting_note: "CI", waiting_urgent: urgent })).toEqual([400, "INVALID_REQUEST"]);
+    expect(
+      await refused(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_for: other.handle, waiting_urgent: urgent }),
+    ).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_urgent: "one\ntwo" })).toEqual([
+      400,
+      "INVALID_REQUEST",
+    ]);
+    expect(await refused(agent, task.ref, { status: "in_progress", waiting_urgent: urgent })).toEqual([400, "INVALID_REQUEST"]);
+    const asked = await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_urgent: urgent });
+    expect(asked.waiting_urgent).toBe(urgent);
+    // Handed to another agent's answer, it is not urgent any more.
+    const handed = await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_for: other.handle });
+    expect(handed.waiting_urgent).toBeNull();
   });
 });

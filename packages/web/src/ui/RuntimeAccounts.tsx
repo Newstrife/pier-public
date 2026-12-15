@@ -3,23 +3,69 @@ import { useState } from "react";
 import type { RunnerDto, RuntimeAccountDto, RuntimeAccountsResponse } from "@pier/shared/protocol";
 
 import { runtimeName } from "../agents/agentDetails.ts";
-import { accountLabel, accountsSay } from "../agents/runtimeAccounts.ts";
-import { ALERT, CHIP, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
+import { ACCOUNTS_GUIDE_URL, accountCommands, accountLabel, accountsSay, needsSetup } from "../agents/runtimeAccounts.ts";
+import { ALERT, CHIP, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
+const COMMAND = "font-mono wrap-anywhere text-ink-800 dark:text-ink-200";
+
+/** What Switch account depends on and does, folded away until asked for (T-709); the full guide is in the repository's docs. */
+function HowItWorks({ computer, name, runtime }: { readonly computer: string; readonly name: string; readonly runtime: string }) {
+  const commands = accountCommands(runtime);
+  return (
+    <div className="mt-1.5 space-y-1.5 text-xs leading-5 text-ink-600 dark:text-ink-400">
+      <p>
+        <a href="https://github.com/yetone/magpie" target="_blank" rel="noreferrer" className={LINK}>
+          magpie
+        </a>
+        , an open-source app on {computer}, keeps your {name} accounts. When you ask, the daemon there runs{" "}
+        <code className={COMMAND}>{commands.list}</code> to list them and <code className={COMMAND}>{commands.switchTo}</code> to switch, then checks with a new{" "}
+        <code className={COMMAND}>{commands.check}</code>.
+      </p>
+      <p>
+        Pier stores no password or token and never switches by itself. Sessions at work finish their turn first, then go on with the new account.
+      </p>
+      <p>
+        To set it up, install magpie on {computer} (<code className={COMMAND}>curl -fsSL https://usemagpie.ai/install.sh | sh</code>), then run{" "}
+        <code className={COMMAND}>{commands.add}</code> for each account. While a Mac&apos;s keychain is locked, magpie gives up after about 15 seconds.{" "}
+        <a href={ACCOUNTS_GUIDE_URL} target="_blank" rel="noreferrer" className={LINK}>
+          Setup guide
+        </a>
+      </p>
+    </div>
+  );
+}
+
+function HowItWorksToggle({ shown, onToggle }: { readonly shown: boolean; onToggle(): void }) {
+  return (
+    <button type="button" className={`${QUIET_BUTTON} -ml-1.5 text-xs`} aria-expanded={shown} onClick={onToggle}>
+      How this works
+    </button>
+  );
+}
 
 /**
  * For the owner: the accounts magpie keeps for the runtime on this computer, read from the computer when asked, and
- * switching to another (T-649). `onSwitched` is told once the runtime is signed in to another account.
+ * switching to another (T-649; the same for each runtime Pier switches, T-749). `onMoved` is told once the runtime is, or may be, signed in to another account.
  */
-export function RuntimeAccounts({ runner, runtime, onSwitched }: { readonly runner: RunnerDto; readonly runtime: string; onSwitched(): void }) {
+export function RuntimeAccounts({
+  runner,
+  runtime,
+  onMoved,
+}: {
+  readonly runner: RunnerDto;
+  readonly runtime: string;
+  /** The sign-in changed or may have: what was read of the account before, or begun on it, such as spending a limit reset, is not gone on with. */
+  onMoved(): void;
+}) {
   const { api } = useSession();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"listing" | "switching" | undefined>(undefined);
   const [answer, setAnswer] = useState<RuntimeAccountsResponse | undefined>(undefined);
   const [failure, setFailure] = useState<string | undefined>(undefined);
   const [chosen, setChosen] = useState<RuntimeAccountDto | undefined>(undefined);
+  const [explain, setExplain] = useState(false);
   const name = runtimeName(runtime);
 
   const list = async (): Promise<void> => {
@@ -28,7 +74,9 @@ export function RuntimeAccounts({ runner, runtime, onSwitched }: { readonly runn
     setFailure(undefined);
     setChosen(undefined);
     try {
-      setAnswer(await api.runtimeAccounts(runner.id, runtime));
+      const listed = await api.runtimeAccounts(runner.id, runtime);
+      setAnswer(listed);
+      if (needsSetup(listed)) setExplain(true);
     } catch (error) {
       setFailure(messageOf(error));
     } finally {
@@ -43,7 +91,8 @@ export function RuntimeAccounts({ runner, runtime, onSwitched }: { readonly runn
       const result = await api.switchRuntimeAccount(runner.id, runtime, account.id);
       setAnswer(result);
       setChosen(undefined);
-      if (result.outcome === "switched") onSwitched();
+      if (needsSetup(result)) setExplain(true);
+      if (result.outcome === "switched" || result.outcome === "unknown") onMoved();
     } catch (error) {
       setFailure(messageOf(error));
     } finally {
@@ -51,11 +100,19 @@ export function RuntimeAccounts({ runner, runtime, onSwitched }: { readonly runn
     }
   };
 
+  const toggle = <HowItWorksToggle shown={explain} onToggle={() => setExplain(!explain)} />;
+  const howItWorks = explain && <HowItWorks computer={runner.name} name={name} runtime={runtime} />;
   if (!open) {
     return (
-      <button type="button" className={`${QUIET_BUTTON} -ml-1.5 mt-1 text-xs`} onClick={() => void list()} disabled={!runner.online}>
-        Switch account
-      </button>
+      <div className="mt-1">
+        <div className="flex flex-wrap items-center gap-x-3">
+          <button type="button" className={`${QUIET_BUTTON} -ml-1.5 text-xs`} onClick={() => void list()} disabled={!runner.online}>
+            Switch account
+          </button>
+          {toggle}
+        </div>
+        {howItWorks}
+      </div>
     );
   }
   const accounts = answer?.accounts ?? [];
@@ -110,6 +167,10 @@ export function RuntimeAccounts({ runner, runtime, onSwitched }: { readonly runn
           </div>
         </div>
       )}
+      <div className="mt-2 border-t border-ink-200 pt-1 dark:border-ink-800">
+        {toggle}
+        {howItWorks}
+      </div>
     </section>
   );
 }

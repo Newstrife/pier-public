@@ -11,6 +11,9 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { DRAIN_REPORT_EVERY_MS, type DrainBusyKind, type RunnerDrainFrame } from "@pier/shared/protocol";
+
+import type { RunBusy } from "../runs/runSupervisor.ts";
 import { runnerDirectory } from "./versions.ts";
 
 export const drainStatusPath = (pierHome: string): string => join(runnerDirectory(pierHome), "drain.json");
@@ -75,4 +78,37 @@ export async function readDrainStatus(pierHome: string): Promise<DrainStatus | u
   } catch {
     return undefined;
   }
+}
+
+/** The last `runner:drain` a daemon sent on its connection, and when. */
+export interface DrainReported {
+  readonly text: string;
+  readonly at: number;
+}
+
+/**
+ * The `runner:drain` to send now for the pause `held` drains for, when what keeps the daemon busy changed since the
+ * last one or `DRAIN_REPORT_EVERY_MS` passed; undefined otherwise. Records it in `held` as sent.
+ */
+export function drainReport(held: { readonly pause: { readonly id: string }; reported?: DrainReported | undefined }, busy: readonly RunBusy[], quiet: boolean, now: number): RunnerDrainFrame | undefined {
+  const report: RunnerDrainFrame = { type: "runner:drain", pause_id: held.pause.id, busy: busy.map((run) => ({ run_id: run.runId, why: drainBusyKind(run.why) })), quiet };
+  const text = JSON.stringify(report);
+  if (held.reported !== undefined && held.reported.text === text && now - held.reported.at < DRAIN_REPORT_EVERY_MS) return undefined;
+  held.reported = { text, at: now };
+  return report;
+}
+
+/** Why a session is not quiet (`busyWith`), in words a person reads in `pier daemon upgrade`. */
+export const BUSY = {
+  turn: "a turn is running",
+  inputOnItsWay: "input is on its way to the runtime",
+  inputWaits: "input waits for its next turn",
+  background: "the runtime still runs tasks of its own",
+} as const;
+
+/** What kind of business a Run's `why` is, as `runner:drain` reports it. */
+export function drainBusyKind(why: string): DrainBusyKind {
+  if (why === BUSY.turn) return "turn";
+  if (why === BUSY.inputOnItsWay || why === BUSY.inputWaits) return "input";
+  return why === BUSY.background ? "background" : "other";
 }

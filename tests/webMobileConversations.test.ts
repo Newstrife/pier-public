@@ -236,6 +236,13 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       expect(await sidebar.getByRole("button", { name: "Reorder sidebar" }).innerText()).toBe("Reorder");
       const grid = sidebar.locator("[data-mobile-dm-grid]");
       const tiles = grid.locator("a[data-mobile-dm-tile]");
+      // Direct messages fold into one row (T-693): the ones with something new are already in Active above.
+      const dms = sidebar.locator('button[data-sidebar-section="dms"]');
+      expect(await dms.getAttribute("aria-expanded")).toBe("false");
+      expect(await tiles.count()).toBe(0);
+      expect(await activeSection.locator(`a[href="#/dm/${dmUnreadAgent.handle}"]`).count()).toBe(1);
+      await dms.click();
+      expect(await dms.getAttribute("aria-expanded")).toBe("true");
       await grid.waitFor();
       expect(await tiles.count()).toBe(13);
       const order = await tiles.evaluateAll((els) => els.map((el) => el.getAttribute("data-mobile-dm-tile")));
@@ -259,14 +266,6 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
         expect(new Set(positions.map((tile) => tile.x)).size).toBe(columns);
       };
       await assertGrid(3);
-      const dms = sidebar.locator('button[data-sidebar-section="dms"]');
-      await dms.click();
-      expect(await dms.getAttribute("aria-expanded")).toBe("false");
-      expect(await tiles.count()).toBe(0);
-      expect(await dms.locator('[aria-label="1 unread"]').count()).toBe(1);
-      expect(await activeSection.locator(`a[href="#/dm/${dmUnreadAgent.handle}"]`).count()).toBe(1);
-      await dms.click();
-      await grid.waitFor();
 
       // 4. Compact 32-36px density for quiet rows & section headers (no 44px bloat).
       const sectionHeaderBox = await sidebar.locator('button[data-sidebar-section="channels"]').boundingBox();
@@ -325,6 +324,9 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       expect(await dSidebar.locator('a[href="#/activity"]').isVisible()).toBe(true);
       expect(await dSidebar.locator('#sidebar-section-pinned a[href="#/c/dogfooding"]').count()).toBe(1);
       expect(await dSidebar.locator('#sidebar-section-channels a[href="#/c/ops"]').count()).toBe(1);
+      // A direct message with nothing new waits behind the fold row (T-693).
+      expect(await dSidebar.locator(`#sidebar-section-dms a[href="#/dm/${taskBusyAgent.handle}"]`).count()).toBe(0);
+      await dSidebar.locator("button[data-dm-fold]").click();
       expect(await dSidebar.locator(`#sidebar-section-dms a[href="#/dm/${taskBusyAgent.handle}"]`).count()).toBe(1);
     } finally {
       await desktopContext.close();

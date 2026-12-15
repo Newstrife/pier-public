@@ -32,7 +32,6 @@ import {
   HANDLE_PATTERN,
   type PairingClaimBody,
   type PairingStartBody,
-  type UpdateAgentBody,
   type UpdateRunnerBody,
   BACKGROUND_LIMITS,
   BACKGROUND_NAME_PATTERN,
@@ -44,6 +43,7 @@ import {
   LIMIT_RESET_OUTCOMES,
   RUNTIME_USAGE_LIMITS,
   RUNNER_PAUSE_BY,
+  DRAIN_BUSY_KINDS,
   RUNNER_PAUSE_LIMITS,
   type LimitResetBody,
   type LoginBody,
@@ -89,10 +89,11 @@ import { docFolder, publishDocsAction } from "./docs.ts";
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
 import { runtimeAccountRequestSchema, runtimeAccountResultSchema } from "./runtimeAccounts.ts";
 import { grantMcpAction } from "./mcp.ts";
-import { waitingOptions, waitingQuestions } from "./taskWaiting.ts";
+import { waitingOptions, waitingQuestions, waitingUrgent } from "./taskWaiting.ts";
 export { taskDecisionBodySchema } from "./taskWaiting.ts";
 
 export * from "./docs.ts";
+export * from "./agents.ts";
 export { revokeMcpGrantBodySchema } from "./mcp.ts";
 export { runtimeAccountSwitchBodySchema } from "./runtimeAccounts.ts";
 export * from "./sidebar.ts";
@@ -265,13 +266,6 @@ export const createAgentBodySchema: z.ZodType<CreateAgentBody, unknown> = z.stri
   runner: z.string().min(1).max(100).optional(),
   channels: z.array(nameSchema).max(50).optional(),
 });
-export const updateAgentBodySchema: z.ZodType<UpdateAgentBody> = z.strictObject({
-  runtime: z.enum(AGENT_RUNTIMES).optional(),
-  model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).nullable().optional(),
-  effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).nullable().optional(),
-  runner: z.string().min(1).max(100).optional(),
-  role: z.enum(["admin", "member"]).optional(),
-});
 export const createChannelBodySchema: z.ZodType<CreateChannelBody, unknown> = z.strictObject({
   name: nameSchema,
   private: z.boolean(),
@@ -405,6 +399,7 @@ export const updateTaskBodySchema: z.ZodType<UpdateTaskBody> = z.strictObject({
   waiting_for: z.string().min(1).max(40).optional(),
   waiting_options: waitingOptions.optional(),
   waiting_questions: waitingQuestions.optional(),
+  waiting_urgent: waitingUrgent.optional(),
   waiting_action: waitingAction.optional(),
   result: z.string().trim().min(1).max(MAX_TASK_RESULT_LENGTH).optional(),
   assignee: z.string().min(1).max(40).nullable().optional(),
@@ -771,6 +766,12 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
   pingSchema,
   pongSchema,
   z.object({ type: z.literal("runner:draining") }),
+  z.object({
+    type: z.literal("runner:drain"),
+    pause_id: z.string().min(1).max(RUNNER_PAUSE_LIMITS.id),
+    busy: z.array(z.object({ run_id: z.string().min(1).max(100), why: z.enum(DRAIN_BUSY_KINDS) })).max(1_000),
+    quiet: z.boolean(),
+  }),
   z.object({ type: z.literal("runtime:usage"), request_id: requestId, runtime: runtimeName, usage: runtimeUsageSchema }),
   runtimeAccountResultSchema,
   z.object({

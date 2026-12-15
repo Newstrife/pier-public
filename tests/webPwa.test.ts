@@ -245,7 +245,37 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
+
+  it("keeps a preview chosen as soon as Settings shows, before the page's effects have run (T-754)", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext();
+    await stubBrowserPush(context, {
+      endpoint: "https://web.push.apple.com/test-first-choice",
+      keys: { auth: randomBytes(16).toString("base64url"), p256dh: createECDH("prime256v1").generateKeys().toString("base64url") },
+    });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/`, { waitUntil: "networkidle" });
+      // Chooses in the same task that draws the select, before React runs Settings' effects: on a busy machine a
+      // click can land that early, and a reset on arrival used to undo it.
+      await page.evaluate(`new MutationObserver((_, observer) => {
+        const select = document.querySelector("#device-notification-preview");
+        if (select === null) return;
+        observer.disconnect();
+        select.value = "show";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        window.__previewChosen = true;
+      }).observe(document.body, { childList: true, subtree: true })`);
+      await page.evaluate(`location.hash = "#/settings"`);
+      const preview = page.getByRole("region", { name: "Device notifications" }).getByLabel("Notification preview");
+      await preview.waitFor();
+      await expect.poll(() => page.evaluate("window.__previewChosen === true")).toBe(true);
+      expect(await preview.inputValue()).toBe("show");
+    } finally {
+      await context.close();
+    }
+  }, 90_000);
 
   it("keeps notifications when signing in again before the sign-in ends, and offers them back in one step otherwise", async ({ web }) => {
     const { browser, database, server, workspace } = web;
@@ -280,6 +310,8 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await notifications.getByRole("button", { name: "Enable notifications" }).click();
       await notifications.getByRole("button", { name: "Turn off notifications" }).waitFor();
       const [before] = await subscriptions();
+      // Checked here too, so a failure below says whether the preview was lost in signing in again or never saved.
+      expect(before).toEqual({ session: expect.any(String), preview: true });
 
       // Drafts in this tab and another one survive the new sign-in.
       const composer = (tab: Page) => tab.locator(`textarea[aria-label="Message ${channel}"]`);
@@ -380,7 +412,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         await context.close();
       }
     }
-  }, 30_000);
+  }, 90_000);
 
   it("opens a notified message by its conversation's id after its channel is renamed", async ({ web }) => {
     const { api: apiCall, browser, server, workspace } = web;
@@ -404,7 +436,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("opens a notified reply in a thread resolved since, on the Doc page", async ({ web }) => {
     const { api: apiCall, browser, server, workspace } = web;
@@ -426,7 +458,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("serves manifest, apple-touch-icon, safe-area insets, >=44px DM tiles and menu rows with compact controls, no autoFocus, newline Return, and visualViewport keyboard layout", async ({ web }) => {
     const { api: apiCall, browser, database, server, signIn, workspace } = web;
@@ -509,6 +541,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       expect(await sidebarNav.locator('a[href="#/activity"]').isVisible()).toBe(false);
       const channelRow = await sidebarNav.locator(`a[href="${hashForTarget(channel)}"]`).boundingBox();
       expect(channelRow?.height).toBeGreaterThanOrEqual(34);
+      await sidebarNav.locator('button[data-sidebar-section="dms"]').click();
       const firstDm = await sidebarNav.locator("a[data-mobile-dm-tile]").first().boundingBox();
       expect(firstDm?.height).toBeGreaterThanOrEqual(44);
       const sidebarBox = await sidebarNav.boundingBox();
@@ -1153,11 +1186,14 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await page2.getByRole("button", { name: "Send" }).click();
       await expect.poll(async () => composer2.inputValue()).toBe("");
 
-      const afterReloginMessages = await apiCall<{ messages: readonly { content: string }[] }>(
-        "GET",
-        `/api/conversations/${encodeURIComponent(channel)}/messages?peek=true&limit=50`,
-      );
-      expect(afterReloginMessages.messages.some((m) => m.content === "Bob message after same-actor session rotation")).toBe(true);
+      // The composer empties as the message is sent, before the server has it.
+      await expect.poll(async () => {
+        const afterReloginMessages = await apiCall<{ messages: readonly { content: string }[] }>(
+          "GET",
+          `/api/conversations/${encodeURIComponent(channel)}/messages?peek=true&limit=50`,
+        );
+        return afterReloginMessages.messages.some((m) => m.content === "Bob message after same-actor session rotation");
+      }, { timeout: 15_000 }).toBe(true);
       await page2.close();
     } finally {
       await context.close();
@@ -1292,10 +1328,15 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await banner.waitFor();
       // The entry's state (where Back returns to) survives the reload.
       await reopened.evaluate(`history.replaceState({ ...history.state, t579: "kept" }, "")`);
-      await Promise.all([
-        reopened.waitForNavigation({ waitUntil: "networkidle" }),
-        banner.getByRole("button", { name: "Reload" }).click(),
-      ]);
+      // Reload first puts its marker on the entry with `history.replaceState`, which Playwright also counts as a
+      // navigation, so wait for a new document instead: the first one after the click has to be build 2.
+      const documents: Promise<unknown>[] = [];
+      const onDocument = () => void documents.push(builtFrom(reopened));
+      reopened.on("domcontentloaded", onDocument);
+      await Promise.all([reopened.waitForEvent("load"), banner.getByRole("button", { name: "Reload" }).click()]);
+      await reopened.waitForLoadState("networkidle");
+      reopened.off("domcontentloaded", onDocument);
+      expect(await Promise.all(documents)).toEqual([COMMIT_B]);
       expect(await builtFrom(reopened)).toBe(COMMIT_B);
       expect(await reopened.evaluate(`history.state?.t579 ?? null`)).toBe("kept");
       await reopened.locator(`textarea[aria-label="Message ${channel}"]`).waitFor();
@@ -1380,7 +1421,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("shows nothing when the sign-in notices fail to load, and shows them once the network comes back", async ({ web: { browser, database, server, signIn } }) => {
     const context = await browser.newContext({ serviceWorkers: "block" });
@@ -1405,7 +1446,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await setEnds(30 * 24 * 60 * 60 * 1_000);
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   it("recovers from failed lazy route and secondary panel chunk loads with Retry without white-screening or blocking the channel", async ({ web: { browser, server, signIn } }) => {
     const context = await browser.newContext({

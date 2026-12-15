@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -12,18 +11,14 @@ import {
   formatManageUsageSummary,
   type AgentListFilter,
 } from "../manage/manageView.ts";
-import { repeatingWakes, thenEvery } from "../runs/wakesSummary.ts";
-import { AGENT_REVIEW_HASH, hashForConversation, hashForTarget, MANAGE_USAGE_HASH, type ManageSection } from "../routes.ts";
+import { MANAGE_USAGE_HASH, type ManageSection } from "../routes.ts";
 import { metricValue } from "../usage/workspaceUsage.ts";
 import {
   BackLink,
-  formatTime,
   HEADER,
   Icon,
-  LINK,
   PAGE_TITLE,
 } from "./bits.tsx";
-import { StopButton } from "./StopButton.tsx";
 import {
   useActors,
   useDisplayTimeZone,
@@ -33,7 +28,6 @@ import {
   useRefreshWhenLimitsEnd,
   useRunners,
   useRuns,
-  useSession,
   useWakes,
   useWorkspaceUsage,
 } from "./session.ts";
@@ -43,7 +37,7 @@ import { ComputerPane } from "./ComputerPane.tsx";
 import { usePane } from "./PaneContext.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { Computers } from "./ManageComputers.tsx";
-import { NOTE, SectionHead } from "./ManageShared.tsx";
+import { RepeatingWakes } from "./ManageWakes.tsx";
 
 /** Workspace settings: token usage entry, the computers that run agents, the agents, and who is in which channel. */
 interface ManageProps {
@@ -123,13 +117,6 @@ export function Manage({ pairCode, section }: ManageProps) {
           <div className="mx-auto w-full max-w-4xl space-y-6 px-3 py-4 sm:px-5 sm:py-5">
             <div className="space-y-2">
               <TokenUsageEntry summary={usageSummary} days={usageQuery.data?.days.map(({ total }) => metricValue(total.tokens, "all").value) ?? []} />
-              <a href={AGENT_REVIEW_HASH} className={ENTRY}>
-                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="font-semibold text-ink-900 dark:text-ink-100">Agent review</span>
-                  <span className="text-xs text-ink-500 dark:text-ink-400">Review deliveries, costs and collaboration.</span>
-                </span>
-                <Icon name="next" className="size-4 shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5" />
-              </a>
             </div>
 
             <Computers
@@ -161,7 +148,7 @@ export function Manage({ pairCode, section }: ManageProps) {
               onFilterOpenChange={setAgentFilterOpen}
             />
 
-            <RepeatingWakes query={wakesQuery} showEmpty={section === "repeating-wakes"} />
+            <RepeatingWakes query={wakesQuery} showEmpty={section === "repeating-wakes"} nowMs={nowMs} />
 
             <Channels
               initiallyOpen={section === "channels"}
@@ -183,55 +170,6 @@ export function Manage({ pairCode, section }: ManageProps) {
         />
       )}
     </>
-  );
-}
-
-/**
- * The wakes agents set to come back again and again (`pier wake --every`), wherever the owner can see: one list
- * to find them all and call any off. The rule is in UTC, as the agent set it; the next time in this browser's.
- */
-function RepeatingWakes({ query, showEmpty }: { readonly query: ReturnType<typeof useWakes>; readonly showEmpty: boolean }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
-  const all = query.data?.wakes;
-  const wakes = useMemo(() => repeatingWakes(all ?? []), [all]);
-  if (wakes.length === 0 && !showEmpty) return null;
-  return (
-    <section id="manage-repeating-wakes" aria-labelledby="manage-repeating-wakes-heading" className="border-t border-ink-200 pt-4 dark:border-ink-800">
-      <SectionHead id="manage-repeating-wakes-heading" title="Repeating wakes" count={wakes.length} />
-      {wakes.length === 0 && (
-        <p className={NOTE}>{query.isPending ? "Loading wakes…" : query.isError ? "Could not load wakes." : "No repeating wakes are scheduled."}</p>
-      )}
-      <p className={NOTE}>Agents come back to these conversations by a rule they set with pier wake --every, until it is called off.</p>
-      <ul className="mt-2 divide-y divide-ink-100 dark:divide-ink-900">
-        {wakes.map((wake) => (
-          <li key={wake.number} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-            <StopButton
-              label="Call off"
-              ariaLabel={`Call off wake ${wake.number} of @${wake.agent_handle}`}
-              confirm="Call it off now"
-              busy="Calling off…"
-              stop={() => api.cancelWake(wake.number).then(() => queries.invalidateQueries({ queryKey: ["wakes"] }))}
-            >
-              <p className="text-sm break-words text-ink-600 dark:text-ink-400">
-                <a className="font-medium text-ink-900 hover:underline dark:text-ink-100" href={hashForTarget(`@${wake.agent_handle}`)}>
-                  @{wake.agent_handle}
-                </a>{" "}
-                comes back to{" "}
-                <a className={LINK} href={hashForConversation(wake.conversation)}>
-                  {wake.conversation.target}
-                </a>{" "}
-                at <time dateTime={wake.due_at}>{formatTime(wake.due_at)}</time>
-                {thenEvery(wake)} <span className="text-ink-400">(wake {wake.number})</span>
-              </p>
-              <p className="line-clamp-2 text-xs break-words text-ink-500" title={wake.reason}>
-                {wake.reason}
-              </p>
-            </StopButton>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

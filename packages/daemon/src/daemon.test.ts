@@ -461,10 +461,51 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
+  });
+
+  it("the daemon counts a Run still being started among those it has, so that the server does not take it for lost", async () => {
+    const runtime = heldTurns();
+    const { promise: loaded, resolve: finishLoading } = Promise.withResolvers<void>();
+    await daemon(runtime.driver, {
+      loadDriver: async () => {
+        await loaded;
+        return runtime.driver;
+      },
+    });
+    cleanups.push(async () => finishLoading());
+    start();
+    deliverNumbered(2, "work");
+    // The start has been taken in hand by the time the daemon answers what was sent after it.
+    server.send({ type: "ping" });
+    await server.until(() => server.connections[0]?.pongs === 1);
+
+    server.drop();
+    await untilSent("runner:ready", 2);
+    expect(sentOf("runner:ready")[1]).toMatchObject({ active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 2 } });
+
+    // Once started, it is counted once.
+    finishLoading();
+    await runtime.untilTurn(1);
+    server.drop();
+    await untilSent("runner:ready", 3);
+    expect(sentOf("runner:ready")[2]).toMatchObject({ active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 2 } });
+  });
+
+  it("the daemon does not count a Run whose start failed", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver, {
+      loadDriver: () => Promise.reject(new Error("no such runtime here")),
+    });
+    start();
+    await untilSent("run:turn_end");
+
+    server.drop();
+    await untilSent("runner:ready", 2);
+    expect(sentOf("runner:ready")[1]?.active_run_ids).toEqual([]);
   });
 
   it("the server is told again how each Run's last turn ended and that a Run stopped, since what was sent as the connection went may not have arrived", async () => {
@@ -1164,6 +1205,9 @@ onThisPlatform("a daemon whose runner is paused", () => {
     expect(running.quiet()).toBe(false);
 
     expect(busy?.released).toBe(false);
+    // The server is told too, by kind only, so that a person sees what the computer waits for.
+    await server.until(() => sentOf("runner:drain").length > 0);
+    expect(sentOf("runner:drain")[0]).toEqual({ type: "runner:drain", pause_id: "upgrade-1", busy: [{ run_id: RUN_ID, why: expect.stringMatching(/^(turn|input)$/) }], quiet: false });
 
     runtime.finishTurn();
     await untilSent("run:turn_end");
@@ -1175,6 +1219,7 @@ onThisPlatform("a daemon whose runner is paused", () => {
     expect(types.indexOf("run:turn_end")).toBeLessThan(types.indexOf("run:stopped"));
     expect(running.connected).toBe(true);
     expect(running.quiet()).toBe(true);
+    await server.until(() => sentOf("runner:drain").some((frame) => frame.busy.length === 0 && frame.quiet));
 
     server.send({ type: "runner:resumed" });
     await untilStanding((status) => status === undefined);
@@ -1317,5 +1362,60 @@ onThisPlatform("a switch of Claude's account, when the server asks for the owner
     await untilSent("runtime:account_result");
     expect(await untilStanding((status) => status?.quiet === true)).toMatchObject({ in_flight: { accounts: 0 } });
     expect(sentOf("runtime:account_result")).toMatchObject([{ request_id: "a-2", outcome: "switched" }]);
+  });
+
+  it("switches Codex by the same frames, checked by a usage read of its own, and spends no limit reset while it does (T-749)", async () => {
+    const listed = JSON.stringify([
+      { agent: "codex", user: "ada@example.com", active: true },
+      { agent: "codex", user: "bob@example.com", active: false },
+    ]);
+    const ran: string[] = [];
+    const held: { switched?: () => void; spent?: () => void } = {};
+    const holding = (what: "switched" | "spent") => expect.poll(() => held[what]).toBeDefined();
+    const exec: DaemonOptions["accountsExec"] = async (_file, args) => {
+      ran.push(args.join(" "));
+      if (args[1] === "switch") await new Promise<void>((resolve) => (held.switched = resolve));
+      return { code: 0, stdout: args[1] === "switch" ? "✓" : listed, stderr: "", timedOut: false, missing: false };
+    };
+    await daemon(
+      {
+        ...scriptedDriver(() => undefined),
+        accountUsage: async () => {
+          ran.push("usage read");
+          return { status: "available", account: "bob@example.com", rate_limited: false, windows: [] };
+        },
+        redeemLimitReset: async ({ idempotencyKey }) => {
+          ran.push(`reset ${idempotencyKey}`);
+          if (idempotencyKey === "key-1") await new Promise<void>((resolve) => (held.spent = resolve));
+          return { outcome: "reset" };
+        },
+      },
+      { accountsExec: exec },
+    );
+
+    // A reset asked for first is spent on the account there is, and the switch waits for it.
+    server.send({ type: "runtime:limit_reset", request_id: "r-1", runtime: "codex", idempotency_key: "key-1" });
+    await holding("spent");
+    server.send({ type: "runtime:account_request", request_id: "a-3", runtime: "codex", switch_to: "bob@example.com" });
+    // One asked for while the switch waits or runs is not tried: it would be spent on an account nobody chose.
+    server.send({ type: "runtime:limit_reset", request_id: "r-2", runtime: "codex", idempotency_key: "key-2" });
+    await sleep(20);
+    expect(ran).toEqual(["reset key-1"]);
+    held.spent?.();
+    await untilSent("runtime:limit_reset_result", 2);
+    expect(sentOf("runtime:limit_reset_result")).toMatchObject([
+      { request_id: "r-1", outcome: "reset" },
+      { request_id: "r-2", outcome: "not_attempted", reason: expect.stringContaining("switching") },
+    ]);
+    await holding("switched");
+    held.switched?.();
+    await untilSent("runtime:account_result");
+    expect(sentOf("runtime:account_result")).toMatchObject([{ request_id: "a-3", runtime: "codex", outcome: "switched", from: "ada@example.com" }]);
+    expect(ran).toEqual(["reset key-1", "accounts codex --json", "accounts switch codex bob@example.com", "usage read"]);
+
+    // Once it is over a reset is spent again, on the account the owner now sees.
+    server.send({ type: "runtime:limit_reset", request_id: "r-3", runtime: "codex", idempotency_key: "key-3" });
+    await untilSent("runtime:limit_reset_result", 3);
+    expect(ran.at(-1)).toBe("reset key-3");
   });
 });

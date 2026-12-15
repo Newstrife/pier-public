@@ -4,13 +4,14 @@
  *
  * Asking: only the agent that has the Task, from the Task's own Run, for at most `MAX_PUBLISH_DOCS` Docs it sees
  * that each have a saved draft. The Docs are locked in ascending id order, as approving locks them, and each draft is
- * run through preflight as the asker sees it: a blocking finding refuses the request, naming the Doc and the rule. The
+ * run through preflight as the asker sees it: a blocking finding refuses the request, naming every such Doc and rule. The
  * request holds each Doc's id, `draft_revision`, `content_sha256` and `approval_nonce` then. It holds no warnings: the
  * private-conversation checks depend on who looks, so the owner confirms the warnings they see when approving.
  *
  * Seeing it: the note, the workroom's record and the source post give only how many Docs and what happens to them in
  * general, never a Doc's title, number or warnings, so a Doc in a private channel stays out of a public Task. The owner
- * reads the list from `GET /api/tasks/:ref/waiting-action` (only the Docs they see), and the Task's page shows each
+ * reads the list from `GET /api/tasks/:ref/waiting-action` (only the Docs they see, each with its draft's public title
+ * and whether that draft is still the one asked about: a light read the page repeats when Docs change), and the Task's page shows each
  * draft's full public text and warnings from `GET /api/docs/:ref/publication`, marking one whose revision, hash or
  * confirmation code no longer matches the request.
  *
@@ -24,11 +25,12 @@
  * and each draft is published by `publishReviewedDraft` with the values held and the warnings confirmed. Each Doc gets
  * its own audit event naming the Task. If any Doc's draft was saved again, published, its link revoked (each changes
  * the confirmation code), it is blocked now, or its warnings differ from those confirmed, nothing is published: the
- * savepoint rolls back every earlier Doc's publication, link and event, and the workroom says which position failed.
- * Revoking a link stays the owner's one click on the Doc's page; it is not a request.
+ * savepoint rolls back every earlier Doc's publication, link and event. The Docs after the first that fails are then
+ * only checked, and the workroom says the position of each that fails; what blocked each is kept for the agent that
+ * asked, as when the owner declines (docs/publishBlocks.ts). Revoking a link stays the owner's one click on the Doc's page; it is not a request.
  */
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 
 import {
   MAX_PUBLISH_DOCS,
@@ -44,7 +46,7 @@ import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { docPublicationDrafts, docPublicLinks } from "../db/schema.ts";
+import { docPublicationDrafts, docPublicLinks, docs as docsTable } from "../db/schema.ts";
 import {
   DocNotFoundError,
   ForbiddenError,
@@ -55,8 +57,9 @@ import {
   TaskConflictError,
 } from "../errors.ts";
 import { lockDoc, type LockedDoc } from "./docLock.ts";
-import { getDoc } from "./docView.ts";
+import { findDocs, getDoc } from "./docView.ts";
 import type { PublicPreviewOptions } from "./publicPreview.ts";
+import { blockingFindings, checkHeldDoc, describeFailedDocs, storedBlocks, type FailedDoc } from "./publishBlocks.ts";
 import { applyAuthorPrivateExcerptBlock, publishReviewedDraft } from "./publishDraft.ts";
 import { runPublicationPreflight } from "./publicPreflight.ts";
 
@@ -107,6 +110,7 @@ export async function holdPublishDocs(tx: DbTx, actor: Actor, asked: PublishDocs
     seen.push({ id: doc.id, ref: doc.ref, homeKind: doc.home?.kind ?? null });
   }
   const held = new Map<string, HeldDoc>();
+  const blocked: string[] = [];
   for (const doc of byId(seen)) {
     await lockDoc(tx, actor, doc.id);
     const [draft] = await tx
@@ -128,14 +132,20 @@ export async function holdPublishDocs(tx: DbTx, actor: Actor, asked: PublishDocs
       draft.authorPrivateExcerptBlockedBy,
     );
     if (preflight.blocked) {
-      const found = preflight.findings.filter((finding) => finding.severity === "block").map((finding) => `${finding.rule}${finding.line === null ? "" : ` (line ${finding.line})`}`);
-      throw new InvalidRequestError(`${doc.ref}'s draft cannot be published: ${found.join(", ")}. Change it with pier doc preview-draft ${doc.ref}, then ask again.`);
+      const found = blockingFindings(preflight.findings).map((finding) => `${finding.rule}${finding.line === null ? "" : ` (line ${finding.line})`}`);
+      blocked.push(`${doc.ref} (${found.join(", ")})`);
+      continue;
     }
     const [link] = await tx
       .select({ id: docPublicLinks.id })
       .from(docPublicLinks)
       .where(and(eq(docPublicLinks.docId, doc.id), isNull(docPublicLinks.revokedAt)));
     held.set(doc.id, { id: doc.id, ref: doc.ref, revision: draft.revision, contentSha256: draft.contentSha256, approvalNonce: draft.approvalNonce, newLink: link === undefined });
+  }
+  if (blocked.length > 0) {
+    throw new InvalidRequestError(
+      `Preflight blocks ${blocked.length === 1 ? "this draft" : "these drafts"}: ${blocked.join("; ")}. Change each with pier doc preview-draft, which shows the lines, then ask again.`,
+    );
   }
   return {
     kind: "publish_docs",
@@ -173,8 +183,18 @@ export function refuseUnreviewedApproval(actor: Actor, ref: string, held: HeldPu
   }
 }
 
-/** Refused while doing it: the savepoint is rolled back and the reason said. */
-export class PublishNotDone extends Error {}
+/**
+ * Refused while doing it: the savepoint is rolled back and the reason said. `record` is what the record of the
+ * decision keeps of what blocked, for the agent that asked (docs/publishBlocks.ts).
+ */
+export class PublishNotDone extends Error {
+  readonly record: Readonly<Record<string, unknown>> | undefined;
+
+  constructor(message: string, record?: Readonly<Record<string, unknown>>) {
+    super(message);
+    this.record = record;
+  }
+}
 
 /**
  * Publishes every Doc held, as held and with the warnings confirmed, or none: what fails is thrown as
@@ -201,8 +221,18 @@ export async function publishHeldDocs(
   await lockConversationsInOrder(tx, [...[...locked.values()].map((doc) => doc.conversationId), context.workroomConversationId]);
   const events: MessageDto[] = [];
   let fresh = 0;
+  const failed: FailedDoc[] = [];
+  const failedAs = (doc: HeldDoc, outcome: FailedDoc["outcome"]): void => {
+    failed.push({ docId: doc.id, position: held.docs.indexOf(doc) + 1, outcome });
+  };
   for (const doc of byId(held.docs)) {
     const seen = context.ack.find((each) => each.doc_id.toLowerCase() === doc.id);
+    // Once one has failed, nothing is published: the rest are only checked, so that the record names every one that fails.
+    if (failed.length > 0) {
+      const outcome = await checkHeldDoc(tx, context.approvedBy, doc, { homeKind: locked.get(doc.id)!.homeKind, acknowledged: seen?.warnings_sha256 ?? null, preview: context.preview });
+      if (outcome.kind !== "ok") failedAs(doc, outcome);
+      continue;
+    }
     try {
       const published = await publishReviewedDraft(
         tx,
@@ -215,19 +245,16 @@ export async function publishHeldDocs(
       events.push(published.event);
       if (published.createdNewLink) fresh += 1;
     } catch (error) {
-      const why =
-        error instanceof PublicationDraftChangedError
-          ? "changed since it was asked: its draft was saved again, published, or its link revoked"
-          : error instanceof PublicationBlockedError
-            ? "is blocked by preflight now"
-            : error instanceof PublicationWarningsUnconfirmedError
-              ? "has other preflight warnings than those you confirmed"
-              : error instanceof InvalidRequestError
-                ? "has no draft any more"
-                : undefined;
-      if (why === undefined) throw error;
-      throw new PublishNotDone(`${position(doc)} ${why}; none was published. Ask again.`);
+      if (error instanceof PublicationDraftChangedError) failedAs(doc, { kind: "changed" });
+      else if (error instanceof PublicationBlockedError) failedAs(doc, { kind: "blocked", revision: doc.revision, findings: blockingFindings(error.details.preflight.findings) });
+      else if (error instanceof PublicationWarningsUnconfirmedError) failedAs(doc, { kind: "warnings" });
+      else if (error instanceof InvalidRequestError) failedAs(doc, { kind: "no_draft" });
+      else throw error;
     }
+  }
+  if (failed.length > 0) {
+    const said = describeFailedDocs(failed, total, held.task.ref, "; none was published. Ask again");
+    throw new PublishNotDone(said, storedBlocks(held.agent.id, failed));
   }
   const updated = total - fresh;
   return {
@@ -238,17 +265,40 @@ export async function publishHeldDocs(
 
 /** The owner's view of the Docs a request holds: those they see, in the order asked, and how many they do not. */
 export async function reviewHeldDocs(db: DbPool, actor: Actor, held: HeldPublishDocs): Promise<{ readonly docs: readonly PublishDocHeldDto[]; readonly unseen: number }> {
+  const ids = held.docs.map((doc) => doc.id);
+  const visible = new Map((await findDocs(db, actor.id, inArray(docsTable.id, ids), ids.length)).map((doc) => [doc.id, doc]));
+  // Each one's draft now, read at once: its public title, and whether it is still the one asked about.
+  const drafts = new Map(
+    visible.size === 0
+      ? []
+      : (
+          await db
+            .select({
+              docId: docPublicationDrafts.docId,
+              title: docPublicationDrafts.title,
+              revision: docPublicationDrafts.revision,
+              contentSha256: docPublicationDrafts.contentSha256,
+              approvalNonce: docPublicationDrafts.approvalNonce,
+            })
+            .from(docPublicationDrafts)
+            .where(and(inArray(docPublicationDrafts.docId, [...visible.keys()]), isNull(docPublicationDrafts.discardedAt)))
+        ).map((row) => [row.docId, row]),
+  );
   const shown: PublishDocHeldDto[] = [];
-  let unseen = 0;
   for (const doc of held.docs) {
-    const view = await getDoc(db, actor.id, doc.id).catch((error: unknown) => {
-      if (error instanceof DocNotFoundError) return undefined;
-      throw error;
+    const view = visible.get(doc.id);
+    if (view === undefined) continue;
+    const draft = drafts.get(doc.id);
+    shown.push({
+      doc_id: doc.id,
+      ref: view.ref,
+      draft_revision: doc.revision,
+      content_sha256: doc.contentSha256,
+      approval_nonce: doc.approvalNonce,
+      new_link: doc.newLink,
+      title: draft?.title ?? view.title,
+      changed: draft === undefined || draft.revision !== doc.revision || draft.contentSha256 !== doc.contentSha256 || draft.approvalNonce !== doc.approvalNonce,
     });
-    if (view === undefined) unseen += 1;
-    else {
-      shown.push({ doc_id: doc.id, ref: view.ref, draft_revision: doc.revision, content_sha256: doc.contentSha256, approval_nonce: doc.approvalNonce, new_link: doc.newLink });
-    }
   }
-  return { docs: shown, unseen };
+  return { docs: shown, unseen: held.docs.length - shown.length };
 }

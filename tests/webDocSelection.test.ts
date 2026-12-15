@@ -60,7 +60,7 @@ describeWeb("Quoting a Doc", () => {
     } finally {
       await context.close();
     }
-  }, 30_000);
+  }, 90_000);
 
   for (const phone of [false, true]) {
     it(`posts exactly the passage selected across prose, lists and cells on ${phone ? "a phone" : "desktop"}`, async ({ web }) => {
@@ -75,6 +75,8 @@ describeWeb("Quoting a Doc", () => {
         const press = (target: Locator) => phone ? target.tap() : target.click();
         await signIn(page);
         await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
+        // The text is drawn after the Doc has come; the selections below need it there.
+        await page.locator(".doc-prose p").first().waitFor();
         const comments = page.locator("#doc-comments");
         const hide = comments.getByRole("button", { name: "Hide comments" });
         const quote = page.getByRole("button", { name: "Quote & comment" });

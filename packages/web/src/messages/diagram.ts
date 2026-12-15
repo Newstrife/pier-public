@@ -36,18 +36,20 @@ export interface MarkdownNode {
   readonly children?: readonly MarkdownNode[] | undefined;
 }
 
-/** What marks a fenced block as a diagram: ```mermaid. */
-const DIAGRAM_CLASS = "language-mermaid";
-
-/** The source of the diagram a `pre` element holds, or undefined when it holds code to show as code. */
-export function diagramSource(pre: MarkdownNode | undefined): string | undefined {
+/** The source of a `pre` element that holds one fenced block marked with `language`, or undefined. */
+export function blockSource(pre: MarkdownNode | undefined, language: string): string | undefined {
   const [code, ...others] = pre?.children ?? [];
   if (code === undefined || others.length > 0 || code.tagName !== "code") return undefined;
   const classes = code.properties?.className;
-  if (!Array.isArray(classes) || !classes.includes(DIAGRAM_CLASS)) return undefined;
+  if (!Array.isArray(classes) || !classes.includes(`language-${language}`)) return undefined;
   const source = (code.children ?? []).map((child) => child.value ?? "").join("");
-  // An empty block is nothing to draw, and nothing went wrong in it either.
+  // An empty block is nothing to show, and nothing went wrong in it either.
   return source.trim() === "" ? undefined : source;
+}
+
+/** The source of the diagram a `pre` element holds (```mermaid), or undefined when it holds code to show as code. */
+export function diagramSource(pre: MarkdownNode | undefined): string | undefined {
+  return blockSource(pre, "mermaid");
 }
 
 export const NOT_LOADED = "The diagram could not be drawn: what draws it did not load. Reloading the page may help.";

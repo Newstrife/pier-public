@@ -366,7 +366,7 @@ function CollabItem({ item, until }: { readonly item: CollabItemDto; readonly un
           </span>
         )}
         {item.kind === "ask" && item.task !== null && (
-          <a href={hashForTaskView(item.task, "flow")} className={LINK}>
+          <a href={hashForTaskView(item.task, "links")} className={LINK}>
             Flow
           </a>
         )}

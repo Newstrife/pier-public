@@ -636,9 +636,62 @@ describe("an agent's wakes coming back again and again (T-629)", () => {
     ]);
   });
 
-  it("are counted as events when another agent's or another kind of event is among them", () => {
+  it("are said by kind when another agent's or another kind of event is among them", () => {
     expect(describeActivityGroup(timeline([back(1, 522), back(2, 600, { sender_id: "a-keel" })]).flatMap((item) => (item.kind === "activity_group" ? item.entries : [])))).toBe(
-      "2 events",
+      "Came back ×2",
     );
+  });
+});
+
+const summaryOf = (contents: string[]) =>
+  timeline(contents.map((content, index) => makeMessage(index + 1, "event", content))).flatMap((item) => (item.kind === "activity_group" ? [item.summary] : []));
+
+describe("a fold of other events (T-706)", () => {
+  it("says what kinds of events it holds", () => {
+    expect(summaryOf([
+      "will come back here at 2026-12-14 12:55 UTC, in 30 min (wake 757): PR #425: rebase",
+      "is back, as it said at 2026-12-14 12:25 UTC (wake 757): PR #425: rebase",
+    ])).toEqual(["Wake set · came back"]);
+    expect(summaryOf([
+      "in progress → done; merged: o/r#425 (3dfaefb); result: shipped",
+      "the worktree at /w/T-693/pier was removed; its branch pier/T-693 stays in /r/pier",
+    ])).toEqual(["In progress → done · worktree removed"]);
+    expect(summaryOf(["something new", "the worktree at /w/T-1/r was left in place because it has changes"])).toEqual(["Worktree kept · 1 more event"]);
+    expect(summaryOf(["something new", "something else"])).toEqual(["2 events"]);
+  });
+});
+
+/** T-693's pull request events as they were said, with the two other events between them. */
+const T693 = [
+  "watches acme/app#425 (https://github.com/acme/app/pull/425) for T-7: when its checks finish, Codex reviews it, or it is merged or closed, it is said here and whoever has the Task is woken. No pier wake is needed for these.",
+  "sees Codex's code review of acme/app#425 at 5d7c009: it found nothing.",
+  "sees Codex's security review of acme/app#425 at 5d7c009: it is done.",
+  "sees the checks on acme/app#425 fail at 5d7c009: check (failure).",
+  "sees the checks on acme/app#425 fail at 56c9944: check (failure).",
+  "sees the checks on acme/app#425 fail at 2a719a0: check (failure).",
+  "@will come back here at 2026-12-14 12:55 UTC, in 30 min (wake 757): rebase",
+  "@is back, as it said at 2026-12-14 12:25 UTC (wake 757): rebase",
+  "sees the checks on acme/app#425 pass at 269f8cc: all 4 checks GitHub listed at the time. Checks not created by then are not counted: before merging, make sure the required ones are among them.",
+  "sees Codex's code review of acme/app#425 at 269f8cc: it found nothing.",
+  "sees Codex's security review of acme/app#425 at 269f8cc: it is done.",
+  "sees Codex's code review of acme/app#425 at 28beb42: it found nothing.",
+  "sees Codex's security review of acme/app#425 at 28beb42: it is done.",
+  "sees the checks on acme/app#425 pass at 28beb42: all 4 checks GitHub listed at the time. Checks not created by then are not counted: before merging, make sure the required ones are among them.",
+];
+
+const prEvent = (seq: number, content: string): MessageDto =>
+  content.startsWith("@") ? makeMessage(seq, "event", content.slice(1)) : makeMessage(seq, "event", content, { by_server: true });
+
+describe("a run of pull request events in the timeline (T-706)", () => {
+  it("folds into a row that says where the pull request stands, apart from other events", () => {
+    expect(timeline(T693.map((content, index) => prEvent(index + 1, content))).map((item) => (item.kind === "activity_group" ? item.summary : item.kind))).toEqual([
+      "PR #425 @2a719a0 · checks fail: check · 6 updates",
+      "Wake set · came back",
+      "PR #425 @28beb42 · checks 4/4 pass · Codex: code found nothing, security done · 6 updates",
+    ]);
+  });
+
+  it("shows one alone as it is", () => {
+    expect(timeline([prEvent(1, T693[1]!), makeMessage(2, "chat", "hi"), prEvent(3, T693[2]!)]).map((item) => item.kind)).toEqual(["activity", "chat", "activity"]);
   });
 });

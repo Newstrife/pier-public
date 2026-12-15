@@ -2,11 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ComponentProps, type FormEvent } from "react";
 import {
   formatWakeWait, MAX_TASK_SLOTS, RUNNER_PAUSE_LIMITS,
-  type CredentialLimitDto, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto, type RunnersResponse,
+  type CachedRuntimeUsageDto, type CredentialLimitDto, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto, type RunnersResponse,
 } from "@pier/shared/protocol";
 import { describeComputerStatus, shortBuildSha } from "../manage/manageView.ts";
+import type { ComputerMachineItem } from "../manage/computerMachine.ts";
 import { describeComputerMachine } from "../manage/computerMachine.ts";
-import { agentChanges } from "../manage/computerSummary.ts";
+import { agentChanges, comparisonRows, computerAttention } from "../manage/computerSummary.ts";
+import { summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { managePaneHash } from "../paneRoute.ts";
 import { hashForConversation, isPlainLeftClick } from "../routes.ts";
 import {
@@ -17,6 +19,7 @@ import {
 } from "../runs/slots.ts";
 import { CHIP, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, Working } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
+import { AttentionChips, Warning } from "./ComputerAttention.tsx";
 import { reportFailure } from "./kit.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { LazyAgentDetailsPane } from "./LazyPanels.tsx";
@@ -94,7 +97,7 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
           </>
         ) : (
           <ComputerDetails
-            runner={runner} totalComputers={runnersQuery.data!.runners.length}
+            runner={runner} totalComputers={runnersQuery.data!.runners.length} usage={runnersQuery.data?.usage ?? []}
             onFilterAgents={onFilter ? () => onFilter(runner.id) : undefined} {...work}
           />
         )}
@@ -120,6 +123,12 @@ function ComputerAgent({ handle, ...props }: ComponentProps<"a"> & { handle: str
 
 const INITIAL_COMPUTER_AGENT_CHIPS = 10;
 
+/** A runtime with nothing at work, waiting or held back says so in one line, not a card of its own. */
+function quiet(group: ComputerRuntimeSlotGroup): boolean {
+  return group.runtime !== null && group.atWork.length === 0 && group.queued.length === 0 && group.idle.length === 0 &&
+    group.limit === null && !(group.counts?.overTaskLimit || group.counts?.overTotalLimit);
+}
+
 function ComputerDetails({
   runner,
   totalComputers,
@@ -128,10 +137,12 @@ function ComputerDetails({
   queued,
   limits,
   nowMs,
+  usage,
   onFilterAgents,
 }: Work & {
   readonly runner: RunnerDto;
   readonly totalComputers: number;
+  readonly usage: readonly CachedRuntimeUsageDto[];
   readonly onFilterAgents: (() => void) | undefined;
 }) {
   const { server, changes } = useAgentChanges(runner);
@@ -157,6 +168,16 @@ function ComputerDetails({
 
   const status = describeComputerStatus(runner, (iso) => formatTime(iso));
   const { pause } = runner;
+  const machine = describeComputerMachine(runner, new Date(nowMs), (iso) => formatTime(iso));
+  const attention = computerAttention({
+    online: runner.online,
+    rows: comparisonRows(runner, slotGroups, usage, nowMs),
+    machine: machine?.items ?? [],
+    daemonChanges: changes.length,
+  });
+  const busyGroups = slotGroups?.filter((group) => !quiet(group)) ?? [];
+  const quietGroups = slotGroups?.filter(quiet) ?? [];
+  const dot = { emerald: "bg-emerald-500", amber: "bg-amber-500", muted: "bg-ink-300 dark:bg-ink-600" }[status.dotTone];
   const shownAgentHandles = showAllAgents ? runner.agents : runner.agents.slice(0, INITIAL_COMPUTER_AGENT_CHIPS);
   const hiddenAgentsCount = runner.agents.length - shownAgentHandles.length;
 
@@ -205,15 +226,12 @@ function ComputerDetails({
 
   return (
     <div className="space-y-4 px-3.5">
-      {runner.speaks === false && (
-        <p className={`mx-3.5 mb-2.5 rounded-md px-3 py-2 text-xs ring-1 ring-inset ${TONE.amber}`}>
-          Its daemon speaks no protocol version this server does, so it is given no work. Upgrade it: on the computer,
-          run <code className="font-mono">pier daemon upgrade</code>.
+      <div className="space-y-2">
+        <p className="flex items-center gap-1.5 text-sm font-medium text-ink-800 dark:text-ink-200">
+          <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dot}`} />
+          {status.detail}
         </p>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className={NOTE}>{status.detail}</span>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {runner.runtimes !== null && (
             <button
               type="button"
@@ -252,29 +270,6 @@ function ComputerDetails({
         </div>
       </div>
 
-      <ComputerMachine runner={runner} nowMs={nowMs} />
-      {(server || runner.build_sha || runner.version) && (
-        <div className={NOTE}>
-          Daemon <code title={runner.build_sha ?? undefined}>{runner.version || status.shortSha || "unknown"}</code>
-          {runner.version && status.shortSha && !runner.version.includes(status.shortSha) && <> · <code>{status.shortSha}</code></>}
-          {server && <> · Server <code title={server}>{shortBuildSha(server)}</code></>}
-          {changes.length > 0 && (
-            <details className="mt-1">
-              <summary className="cursor-pointer font-medium">Agent changes since this daemon was built ({changes.length})</summary>
-              <ul className="mt-2 list-disc space-y-1 pl-4">
-                {changes.map((entry, index) => <li key={index}>#{entry.pr} · {entry.text}</li>)}
-              </ul>
-            </details>
-          )}
-        </div>
-      )}
-      <p className={NOTE}>
-        Its service, on {runner.name}: <code className="font-mono">pier daemon status</code> shows it,{" "}
-        <code className="font-mono">pier daemon logs -f</code> follows its log,{" "}
-        <code className="font-mono">pier daemon upgrade</code> moves it to the version this server offers, and{" "}
-        <code className="font-mono">pier daemon uninstall</code> stops and removes it.
-      </p>
-
       {renaming && <ComputerRename runner={runner} onDone={() => setRenaming(false)} />}
 
       {confirmingPause && pause === null && (
@@ -310,6 +305,41 @@ function ComputerDetails({
           </div>
         </form>
       )}
+
+      {runner.speaks === false && (
+        <p className={`rounded-md px-3 py-2 text-xs ring-1 ring-inset ${TONE.amber}`}>
+          Its daemon speaks no protocol version this server does, so it is given no work. Upgrade it: on the computer,
+          run <code className="font-mono">pier daemon upgrade</code>.
+        </p>
+      )}
+      <AttentionChips
+        name={runner.name}
+        items={attention}
+        slots={summarizeComputerSlotGroups(slotGroups)}
+        className="flex flex-wrap gap-1.5"
+      />
+
+      {/* Who works here now, by runtime; runtimes with nothing going on share one line. */}
+      {slotGroups !== undefined && slotGroups.length > 0 && (
+        <section aria-label={`Work on ${runner.name}`} className="space-y-2">
+          {busyGroups.map((group) => (
+            <RuntimeSlotCard key={group.runtime ?? "__none__"} group={group} />
+          ))}
+          {quietGroups.length > 0 && (
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
+              <span>{busyGroups.length === 0 ? "Nothing at work on" : "Nothing at work on the others:"}</span>
+              {quietGroups.map((group) => (
+                <span key={group.runtime} className="inline-flex items-center gap-1 text-ink-700 dark:text-ink-300">
+                  {group.runtime !== null && <RuntimeIcon runtime={group.runtime} className="size-3.5" />}
+                  {group.label}
+                </span>
+              ))}
+            </p>
+          )}
+        </section>
+      )}
+
+      {machine !== null && <MachineMeters items={machine.items} updated={machine.updated} />}
 
       {/* Assigned agents strip */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -354,77 +384,98 @@ function ComputerDetails({
         )}
       </div>
 
-      {/* Concurrency & per-runtime slots */}
-      <div className="border-t border-ink-200/70 pt-3 dark:border-ink-800/80">
-        <form className="flex flex-wrap items-center gap-x-2.5 gap-y-2" onSubmit={saveSlots}>
-          <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink-700 dark:text-ink-300">
-            <span>Task slots per runtime</span>
-            <input
-              type="number"
-              min={0}
-              max={MAX_TASK_SLOTS}
-              step={1}
-              inputMode="numeric"
-              aria-label={`Task slots per runtime on ${runner.name}`}
-              className={`${FIELD} w-20 max-w-full text-right tabular-nums`}
-              value={shownSlots}
-              onChange={(event) => setSlotsDraft(event.target.value)}
-            />
-          </label>
-          <button type="submit" className={PRIMARY_BUTTON} disabled={savingSlots || !dirtySlots || !parsedSlots.ok}>
-            {savingSlots ? "Saving…" : "Save"}
+      {/* The one setting: how many Task turns each runtime may run at once. */}
+      <form className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-t border-ink-200/70 pt-3 dark:border-ink-800/80" onSubmit={saveSlots}>
+        <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink-700 dark:text-ink-300">
+          <span>Task slots per runtime</span>
+          <input
+            type="number"
+            min={0}
+            max={MAX_TASK_SLOTS}
+            step={1}
+            inputMode="numeric"
+            aria-label={`Task slots per runtime on ${runner.name}`}
+            className={`${FIELD} w-20 max-w-full text-right tabular-nums`}
+            value={shownSlots}
+            onChange={(event) => setSlotsDraft(event.target.value)}
+          />
+        </label>
+        <button type="submit" className={PRIMARY_BUTTON} disabled={savingSlots || !dirtySlots || !parsedSlots.ok}>
+          {savingSlots ? "Saving…" : "Save"}
+        </button>
+        {slotsDraft !== undefined && (
+          <button
+            type="button"
+            className={QUIET_BUTTON}
+            disabled={savingSlots}
+            onClick={() => setSlotsDraft(undefined)}
+          >
+            Cancel
           </button>
-          {slotsDraft !== undefined && (
-            <button
-              type="button"
-              className={QUIET_BUTTON}
-              disabled={savingSlots}
-              onClick={() => setSlotsDraft(undefined)}
-            >
-              Cancel
-            </button>
-          )}
-          <p className={`w-full ${NOTE} break-words`}>
-            {parsedSlots.ok ? (
-              describeTaskSlotsCap(parsedSlots.value)
-            ) : (
-              <span role="alert" className="text-red-700 dark:text-red-400">
-                {parsedSlots.error}
-              </span>
-            )}
-          </p>
-        </form>
-
-        {slotGroups !== undefined && slotGroups.length > 0 && (
-          <div className="mt-3 space-y-2">
-            {slotGroups.map((group) => (
-              <RuntimeSlotCard key={group.runtime ?? "__none__"} group={group} />
-            ))}
-          </div>
         )}
-      </div>
+        <p className={`w-full ${NOTE} break-words`}>
+          {parsedSlots.ok ? (
+            describeTaskSlotsCap(parsedSlots.value)
+          ) : (
+            <span role="alert" className="text-red-700 dark:text-red-400">
+              {parsedSlots.error}
+            </span>
+          )}
+        </p>
+      </form>
+
+      {(server || runner.build_sha || runner.version) && (
+        <div className={`border-t border-ink-200/70 pt-3 dark:border-ink-800/80 ${NOTE}`}>
+          Daemon <code title={runner.build_sha ?? undefined}>{runner.version || status.shortSha || "unknown"}</code>
+          {runner.version && status.shortSha && !runner.version.includes(status.shortSha) && <> · <code>{status.shortSha}</code></>}
+          {server && <> · Server <code title={server}>{shortBuildSha(server)}</code></>}
+          {changes.length > 0 && (
+            <details className="mt-1.5">
+              <summary className="cursor-pointer font-medium">Agent changes since this daemon was built ({changes.length})</summary>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                {changes.map((entry, index) => <li key={index}>#{entry.pr} · {entry.text}</li>)}
+              </ul>
+            </details>
+          )}
+          <details className="mt-1.5">
+            <summary className="cursor-pointer font-medium">Service commands</summary>
+            <p className="mt-1.5">
+              Its service, on {runner.name}: <code className="font-mono">pier daemon status</code> shows it,{" "}
+              <code className="font-mono">pier daemon logs -f</code> follows its log,{" "}
+              <code className="font-mono">pier daemon upgrade</code> moves it to the version this server offers, and{" "}
+              <code className="font-mono">pier daemon uninstall</code> stops and removes it.
+            </p>
+          </details>
+        </div>
+      )}
     </div>
   );
 }
 
-/** Its memory and disk as last read, each with how long ago; nothing for a daemon that never reported them. */
-function ComputerMachine({ runner, nowMs }: { readonly runner: RunnerDto; readonly nowMs: number }) {
-  const view = describeComputerMachine(runner, new Date(nowMs), (iso) => formatTime(iso));
-  if (view === null) return null;
+/** Its memory and disk as last read, as two meters like the list's, a low one in amber. */
+function MachineMeters({ items, updated }: { readonly items: readonly ComputerMachineItem[]; readonly updated: string | null }) {
   return (
-    <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-500 tabular-nums dark:text-ink-400">
-      {view.items.map((item) => (
-        <span
-          key={item.kind}
-          title={item.title}
-          className={item.low ? "font-medium text-amber-800 dark:text-amber-300" : undefined}
-        >
-          {item.text}
-          {view.updated === null && <span className="text-ink-400 dark:text-ink-500"> · {item.updated}</span>}
-        </span>
+    <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs tabular-nums">
+      {items.map((item) => (
+        <div key={item.kind} title={item.title} className="min-w-0">
+          <div className={`flex flex-wrap items-center justify-between gap-x-1 ${item.low ? "font-semibold text-amber-800 dark:text-amber-300" : ""}`}>
+            <span className={`inline-flex items-center gap-1 ${item.low ? "" : "text-ink-500 dark:text-ink-400"}`}>
+              {item.low && <Warning />}{item.label}
+            </span>
+            <span className={item.low ? "" : "font-medium text-ink-800 dark:text-ink-200"}>{item.value}</span>
+          </div>
+          <div aria-hidden="true" className="mt-1 h-1 overflow-hidden rounded-full bg-ink-200/75 dark:bg-ink-800">
+            <div
+              style={{ width: `${Math.min(1, item.usedRatio) * 100}%` }}
+              className={`h-full rounded-full ${item.low ? "bg-amber-600 dark:bg-amber-400" : "bg-ink-400"}`}
+            />
+          </div>
+          {updated === null && !item.current && <p className="mt-0.5 text-ink-400 dark:text-ink-500">{item.updated}</p>}
+        </div>
       ))}
-      {view.updated !== null && <span className="text-ink-400 dark:text-ink-500">{view.updated}</span>}
-    </p>
+      {/* A current reading needs no date; an old one, or one from a computer now offline, says how old it is. */}
+      {updated !== null && items.some((item) => !item.current) && <p className="col-span-2 text-ink-400 dark:text-ink-500">{updated}</p>}
+    </div>
   );
 }
 
